@@ -1,3 +1,4 @@
+import { decide } from './bot.js'
 import { randomInt } from 'node:crypto'
 import { z } from 'zod'
 import { ensure } from './runtime.js'
@@ -219,4 +220,4 @@ function reduce(s,{seat,action:a}){
   if(s.events.length>30)s.events.shift()
   return s.phase==='finished'?{scores:s.scores}:{}
 }
-export default {min:2,max:10,action,view,setup,reduce,project}
+export default {bot:decide,min:2,max:10,action,view,setup,reduce,project}

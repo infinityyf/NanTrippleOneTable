@@ -274,3 +274,17 @@ test('SDK 身份绑定支持空席、长字符串代号、同名同头像、玩�
   for(let i=0;i<8;i++)assert.equal(portraitIndex(i),i)
   for(const invalid of [null,undefined,12,23,-1,'1',1.5])assert.equal(portraitIndex(invalid),null)
 })
+
+test('机器人首席发牌、非行动席等待、阻止下家收尾并报单',()=>{
+  const seats=[2,7],r=run(driver,{op:'setup',seats,bots:[2]})
+  const decideFor=(seat,view)=>run(driver,{op:'bot',seats,seat,view}).action
+  assert.equal(decideFor(7,r.views[2]),null)
+  assert.equal(decideFor(2,r.views[1]).type,'deal')
+  const t=fixture(['r2','rskip'],['b2'],[1,3])
+  const view=driver.project(t.s,1)
+  const a=run(driver,{op:'bot',seats:t.s.seats,view,seat:1}).action
+  assert.deepEqual(a,{type:'play',id:1,signal:true})
+  t.apply(1,a)
+  assert.equal(t.s.turn,1)
+  assert.equal(t.s.loose,null)
+})
