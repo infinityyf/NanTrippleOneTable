@@ -2,6 +2,11 @@
 import {landmarks} from './landmarks.js'
 const art={
   ...landmarks,
+  camera:'<path d="M5 18V9a4 4 0 0 1 4-4h9M30 5h9a4 4 0 0 1 4 4v9M43 30v9a4 4 0 0 1-4 4h-9M18 43H9a4 4 0 0 1-4-4v-9" stroke-width="5"/><path d="M12 24l12-9 12 9-12 9z" fill="#6bfaff"/>',
+  audio:'<path fill="currentColor" d="M5 17h8L24 7v34L13 31H5Z"/><path d="M31 16q8 8 0 16m6-23q15 15 0 30" stroke-width="4" class="waves"/><path d="M32 18l12 12m0-12L32 30" stroke-width="5" class="mute"/>',
+  menu:'<path d="M6 10h36M6 24h36M6 38h36" stroke-width="6"/>',
+  swap:'<path d="M9 30C-1 10 25 0 36 13l4 6M30 19h10V9" stroke="#ffeb6d" stroke-width="6"/><path d="M40 25C46 42 22 48 11 35l-4-6m10 0H7v10" stroke="#9affef" stroke-width="6"/>',
+  crown:'<path d="M6 13l11 9 7-15 8 15 10-9-4 24H10Z" fill="#ffdc32"/><path d="M11 32h26"/><circle cx="24" cy="24" r="3" fill="#ff7b37"/>',
   paw:'<g fill="currentColor" stroke="none"><ellipse cx="9" cy="19" rx="5" ry="6.5"/><ellipse cx="19" cy="11" rx="5" ry="6.5"/><ellipse cx="31" cy="12" rx="5" ry="6.5"/><ellipse cx="40" cy="21" rx="5" ry="6.5"/><path d="M13 28Q24 10 36 29Q45 43 30 41Q24 39 17 41Q2 43 13 28Z"/></g>',
   ledger:'<rect x="9" y="6" width="31" height="38" rx="4" fill="#ffde91"/><path fill="#fffef3" d="M14 12h21v27H14z"/><path d="M19 19h11m-11 6h11m-11 6h6M5 14h7m-7 9h7m-7 9h7"/>',
   fund:'<rect x="5" y="11" width="38" height="30" rx="2" fill="#84c8ab"/><path fill="#fffdf0" d="M10 12v-6h28v6z"/><path d="M6 20h36"/><circle cx="24" cy="26" r="10" fill="#ffe28d"/><path d="M19 21l5 5 5-5m-5 5v6m-4-5h8m-8 3h8"/>',

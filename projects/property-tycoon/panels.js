@@ -5,7 +5,7 @@ import {model} from './buildings.js'
 import {icon,symbolFor} from './icons.js'
 import {portrait,avatarIndex} from './identity.js'
 import {colorOf} from './table.js'
-import {figure,roles,selectedRole,selectRole} from './characters.js'
+import {roles,selectedRole,greetings,paints} from './characters.js'
 const dialog=$('dialog'),sheet=$('#sheet')
 const text=words=>make('p','',words)
 const sub=words=>make('h3','',words)
@@ -27,6 +27,25 @@ function expandable(items){
 }
 export function panels(ctx){
   const {act,can,name,get,me}=ctx
+  const settingsList=$('#settings'),motion=$('#motion')
+  dialog.addEventListener('close',()=>{
+    settingsList.hidden=true
+    document.body.append(settingsList)
+  })
+  function options(){
+    open('牌桌设置')
+    settingsList.hidden=false
+    sheet.append(settingsList)
+    const label=()=>motion.textContent='减弱动态　'+(ctx.reduce()?'已开启':'已关闭')
+    label()
+    motion.onclick=()=>{ctx.toggle();label()}
+    sheet.append(text('拖动棋盘可以看远处的街区，点「全图」查看完整路线。点棋子可以看玩家，点地块可以看地契。'))
+  }
+  function history(){
+    open('对局记录')
+    for(const row of get().data.log)
+      sheet.append(make('div','entry',row.replace(/@(\d+)/g,(_,s)=>name(Number(s)))))
+  }
   function close(){dialog.close();$('#tip').hidden=true}
   $('#close').onclick=close
   dialog.onclick=e=>{
@@ -115,22 +134,46 @@ export function panels(ctx){
     const top=make('div','roleOwner '+colorOf(v,p.seat))
     top.append(portrait(p),make('strong','',name(p.seat)),make('small','','第 '+p.seat+' 席'))
     const options=make('div','wardrobe '+colorOf(v,p.seat))
+    const greeting=make('p','greeting')
+    const preview=make('div','preview'),model=make('canvas','figure')
+    model.width=model.height=240
+    preview.append(model,greeting)
+    let choice=selected
+    const paint=paints[v.players.indexOf(p)]
+    const confirm=button('',()=>{
+      if(!can()||get().me.id!==p.id)return
+      if(selectedRole(get(),p).id!==choice.id)act({type:'chooseRole',role:choice.id})
+      close()
+      $('#role').focus({preventScroll:true})
+    },'primary wide')
+    function choose(role){
+      choice=role
+      const index=roles.indexOf(role)
+      for(const [k,el]of [...options.children].entries())el.setAttribute('aria-pressed',String(k===index))
+      greeting.textContent=greetings[index]
+      confirm.textContent=choice===selected?'继续使用'+role.name:'换成'+role.name
+      ctx.hello(index)
+      ctx.portraits.draw(model,p,choice,paint,false,0,'happy',1)
+    }
     for(const role of roles){
-      const tile=button('',()=>{
-        if(v!==get()||!can())return
-        if(selectRole(v,role.id)){
-          ctx.refreshLooks()
-          close()
-          $('#role').focus({preventScroll:true})
-        }
-      },'roleOption')
+      const tile=button('',()=>choose(role),'roleOption')
       tile.style.setProperty('--tint',role.tint)
       tile.setAttribute('aria-label',role.name)
-      tile.setAttribute('aria-pressed',String(selected.id===role.id))
-      tile.append(figure(p,role),make('span','',role.name))
+      tile.append(ctx.portraits.figure(p,role,paint),make('span','',role.name))
       options.append(tile)
     }
-    sheet.append(top,options,make('p','roleNote','只改变本局在此页面的外观，头像和昵称保持不变。'))
+    choose(selected)
+    sheet.append(top,preview,options,make('p','roleNote','全桌和观众都能看见。账号头像和昵称保持不变。'),confirm)
+    let last=0
+    function update(now){
+      if(!dialog.open||!model.isConnected)return
+      if(!ctx.reduce()&&now-last>60){
+        ctx.portraits.draw(model,p,choice,paint,false,now*.001,'',1)
+        last=now
+      }
+      requestAnimationFrame(update)
+    }
+    requestAnimationFrame(update)
   }
   function book(seat){
     const v=get(),s=v.data,p=v.players.find(p=>p.seat===seat)
@@ -169,7 +212,7 @@ export function panels(ctx){
     for(const p of living(s))if(p.seat!==self)options.add(new Option(name(p.seat),p.seat))
     if(initial)options.value=initial
     const area=make('div','offerFields')
-    sheet.append(text('选择交易对象'),options,area)
+    sheet.append(text('选择一位伙伴，勾选双方愿意交换的地契或出狱卡。对方确认后才会成交。'),options,area)
     const refresh=()=>{
       area.replaceChildren()
       const other=Number(options.value)
@@ -210,7 +253,16 @@ export function panels(ctx){
       dir.add(new Option('我支付','pay'));dir.add(new Option('我收取','ask'))
       if(s.debt)dir.value='ask'
       amount.type='number';amount.value=0;amount.min=0;amount.setAttribute('aria-label','交易金额')
-      area.append(sub('现金差额'),dir,amount,button('发送报价',()=>{
+      const summary=make('p','offerSummary')
+      function quote(){
+        const from=give.lots.size+give.coupons.size,to=take.lots.size+take.coupons.size
+        const cash=Number(amount.value)
+        summary.textContent='你交出 '+from+' 项，收到 '+to+' 项'+(cash?'，另'+(dir.value==='pay'?'支付':'收取')+money(cash):'，不补差价')+'。'
+      }
+      area.oninput=quote
+      area.onchange=quote
+      quote()
+      area.append(sub('现金差额'),dir,amount,summary,button('发送报价',()=>{
         if(!give.lots.size&&!take.lots.size&&!give.coupons.size&&!take.coupons.size)return toast('请选择地契或出狱卡')
         if(!amount.checkValidity())return toast('金额须为非负整数')
         act({type:'offer',other,give:[...give.lots],take:[...take.lots],giveCards:[...give.coupons],takeCards:[...take.coupons],redeem:[...redeem],pay:0,ask:0,[dir.value]:Number(amount.value)})
@@ -223,6 +275,7 @@ export function panels(ctx){
     if(!t)return
     open('交易清单')
     const s=get().data,redeem=new Set()
+    sheet.append(text(name(t.by)+' 向 '+name(t.other)+' 发起交易。请核对双方交出的内容，接受后立即结算。'))
     for(const [seat,items,passes,cash]of [[t.by,t.give,t.giveCards,t.pay],[t.other,t.take,t.takeCards,t.ask]]){
       sheet.append(sub(name(seat)+' 交出'))
       const names=items.map(i=>{
@@ -285,5 +338,5 @@ export function panels(ctx){
     add('确认退出本局',{type:'bankrupt'},true)
     sheet.append(button('返回',close))
   }
-  return {close,deed,book,trade,reply,rules,news,bankruptcy,usePass,wardrobe}
+  return {history,options,close,deed,book,trade,reply,rules,news,bankruptcy,usePass,wardrobe}
 }
