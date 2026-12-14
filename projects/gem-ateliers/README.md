@@ -87,3 +87,7 @@ node dist/local.mjs
 驱动 `gem-ateliers-v4` 的权威入口是 worker.js。runtime.js 处理 setup、act、project，按观众和实际席位顺序返回投影。服务器在本局状态中保留牌堆和手牌。actions 包括 collect、draw、reserve、purchase、claim。claim 仅用于回合末同时满足多位人物时作选择。积分按实际席位顺序返回。客户端通过 SDK 的 MessageChannel 提交带 window 和唯一 commandId 的动作。结果未知时先查回执，必要时原号重试。控制权丢失、断线或结算后禁止行动。
 
 更新通过网站仓库的单游戏 PR 交付。构建产物由 CI 生成，授权负责人单独验签和批准。4.0.0 不写个人持久化存档。仅在本游戏空闲时切换或回退，旧房间的牌堆、手牌、控制权和未完成的命令不跨版本迁移。
+
+## 4.1.0 房间机器人
+
+平台与本地试玩共用本工程的 bot.js。根据三层公开市集、本人预留、可支付成本、贵族需求和末轮目标评估购买、预留、拿取与退筹。支持 bot v1，无个人存档，空闲时可回退。

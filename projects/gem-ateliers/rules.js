@@ -1,3 +1,4 @@
+import {choose} from './bot.js'
 import {z} from 'zod'
 import {ensure} from './runtime.js'
 import {faceUp,deckSizes} from './catalogue.js'
@@ -128,4 +129,4 @@ function reduce(s,{seat,action:a}){
   if(s.choice.length)visit(s.choice[0])
   return advance()
 }
-export default {min:2,max:4,setup,reduce,project,action,view}
+export default {bot:choose,min:2,max:4,setup,reduce,project,action,view}

@@ -366,7 +366,9 @@ for(const n of [2,3,4])test(n+' 人独立完整对局，逐步核对隐藏手牌
   let r=fresh(seats)
   for(let k=0;k<180&&!r.out.scores;k++){
     const turn=r.state.turn,actor=seats.indexOf(turn)
-    const a=choose(r.views[actor+1],turn)
+    const a=run(game,{op:'bot',seats,seat:turn,view:r.views[actor+1]}).action
+    const other=(actor+1)%n
+    assert.equal(run(game,{op:'bot',seats,seat:seats[other],view:r.views[other+1]}).action,null)
     r=attempt(r.state,a,turn)
     assert.equal(r.error,undefined,JSON.stringify(a))
     invariant(r.views[0])
@@ -462,4 +464,16 @@ test('38 张增补画按分组核验像素、格式、内容唯一性及获选�
     assert.ok(!seen.has(hash))
     seen.add(hash)
   }
+})
+
+test('机器人会优先购买能立即触发贵族来访并达到目标的牌',()=>{
+  const view=fresh().views[1],p=view.players[0]
+  const cards=view.rows.flat()
+  const target=cards[0],other=cards.find(c=>c.color!==target.color)
+  view.rows=[[target,other]]
+  target.price=other.price=[0,0,0,0,0]
+  target.points=0;other.points=2
+  p.score=12
+  view.portraits=[{need:p.discount.map((n,i)=>Number(i===target.color))}]
+  assert.equal(choose(view,p.seat).id,target.id)
 })
