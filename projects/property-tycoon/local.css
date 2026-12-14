@@ -1,10 +1,16 @@
 *{box-sizing:border-box}body{margin:0;height:100dvh;display:flex;flex-direction:column;background:#ebe9dc;color:#172f29;font:14px "Microsoft YaHei UI",sans-serif}header,nav,.brand{display:flex;align-items:center;gap:12px}header{padding:0 clamp(14px,3.5vw,70px);height:58px;background:#fffdf4;border-bottom:1px solid #172f2933}.brand{font-weight:900;font-size:20px;letter-spacing:2px}small{border-left:1px solid #172f2955;padding-left:14px;color:#59645e;letter-spacing:1px}nav{margin-left:auto}select,button{font:inherit;font-size:13px;padding:7px 12px;border:1px solid #31494166;border-radius:6px;color:inherit;background:#fffdf4;cursor:pointer}button:hover,select:hover{background:#e1ecdf}iframe{border:0;width:100%;flex:1;min-height:0}section{margin:auto;text-align:center}dialog{padding:24px 32px;border-radius:12px;background:#fffdf4;color:inherit;border:1.5px solid #25362e}dialog::backdrop{background:#031b1d70}dialog h2{margin-top:0}dialog p{color:#525f53}button[value=restart]{color:white;background:#1b614d} [hidden]{display:none!important}
 @media(max-width:700px){header{height:48px;padding:0 10px}header,nav,.brand{gap:6px}.brand{font-size:16px;letter-spacing:1px}.brand svg{width:24px}small{display:none}select,button{font-size:12px;padding:7px 8px}}
 @media(max-height:560px){header{height:43px}}
-body{background:#e0efe8;color:#244550}
-header{background:#fffdf3;border-bottom:2px solid #7caaaa}
-.brand{color:#214b5c}
-.brand svg{transform:rotate(-7deg)}
-button,select{border:1.5px solid #6d908c;border-radius:20px;font-weight:650;background:#f1faef}
-button{background:#ffecb6;color:#61472e;border-color:#a58355}
+
+body{background:#113869}
+header{background:#0d3261;color:#fff;border-bottom:2px solid #57c5ed;height:48px}
+small{color:#bcf2ff;border-color:#6193ba}
+.brand{font-size:16px}
+.brand svg{width:25px}
+button,select{border:1px solid #5899cd;border-radius:16px;font-weight:650;background:#194979;color:#fff}
+select{background:#143864}
+select:hover{background:#265987}
+button{background:#ffdb70;color:#613c1c;border-color:#ffebbf}
+button:hover{background:#ffecac}
 dialog{border-radius:22px}
+@media(max-width:700px),(max-height:560px){header{height:42px}.brand{font-size:14px}select,button{padding:5px 8px}}
