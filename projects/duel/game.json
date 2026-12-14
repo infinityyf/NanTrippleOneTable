@@ -1,0 +1,10 @@
+{
+  "id": "duel",
+  "version": "1.1.0",
+  "name": "暗牌对决",
+  "description": "六张手牌，同时亮牌。猜准对手的选择，拿下更多轮。",
+  "genre": "卡牌博弈",
+  "driver": "duel-v1",
+  "sdk": 1,
+  "theme": "cards"
+}
