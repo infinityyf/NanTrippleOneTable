@@ -607,3 +607,34 @@ test('同窗口预按转向不吞掉已接受的直行首步，反向仍立即�
     assert.equal(p.pos,147)
   }
 })
+
+test('首席 AI 等待真人选图，指定的空席不自动补齐，实际席位能行动并计分',()=>{
+  const seats=[1,4],bots=[1]
+  const setup=run(driver,{op:'setup',seats,bots})
+  assert.equal(run(driver,{op:'bot',seat:1,seats,view:setup.views[1]}).action,null)
+  const map=run(driver,{op:'act',seats,state:setup.state,seat:4,action:{type:'map',mapId:2}})
+  const r=run(driver,{op:'act',seats,state:map.state,seat:4,action:{type:'start',fill:true}})
+  assert.deepEqual(r.views[0].actors.map(p=>p.seat),seats)
+  assert.deepEqual(r.views[0].bots,bots)
+  assert.equal(run(driver,{op:'bot',seats,seat:1,view:r.views[1]}).action.type,'pulse')
+  const clone=structuredClone(r.state)
+  clone.seed=987654;clone.hidden={}
+  steps(r.state,80);steps(clone,80)
+  assert.ok(r.state.actors[0].moveAt>0)
+  assert.equal(r.state.actors[0].pos,clone.actors[0].pos)
+  assert.deepEqual(r.state.bombs,clone.bombs)
+  r.state.tick=LIMIT-1;r.state.clock=Date.now()-150
+  const end=run(driver,{op:'act',seats,state:r.state,seat:1,action:{type:'pulse'}})
+  assert.equal(end.out.scores.length,2)
+  assert.deepEqual(end.out.scores,scores(end.state))
+})
+test('全机器人席位可自动开局，只有一个时钟发送者',()=>{
+  const seats=[1,2,3,4],r=run(driver,{op:'setup',seats,bots:seats})
+  const action=run(driver,{op:'bot',seats,seat:1,view:r.views[1]}).action
+  assert.deepEqual(action,{type:'start',fill:false})
+  const played=run(driver,{op:'act',seats,state:r.state,seat:1,action})
+  assert.equal(run(driver,{op:'bot',seats,seat:2,view:played.views[2]}).action,null)
+  steps(played.state,LIMIT+60)
+  assert.equal(played.state.phase,'over')
+  assert.ok(played.state.actors.every(a=>a.moveAt>0))
+})

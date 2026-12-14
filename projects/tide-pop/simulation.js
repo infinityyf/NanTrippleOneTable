@@ -162,7 +162,11 @@ function mechanisms(s) {
 }
 // Find a route to safety before placing a water bomb. Otherwise pursue
 // nearby upgrades, opponents and intact obstacles in that order.
-function auto(s,p) {
+export function planBot(s,seat) {
+  // Break equally valued paths deterministically from public information.
+  const p=s.actors.find(a=>a.seat===seat)
+  let key=(s.tick+1)*109+seat*53+p.pos
+  const tie=()=>((key=(Math.imul(1664525,key)+1013904223)>>>0)/4294967296)
   const level=mapFor(s.mapId)
   const unsafe=new Set(s.waves.map(w=>w.pos))
   if(ventWarning(s.tick))for(const pad of level.pads)if(pad.c==='f')unsafe.add(pad.pos)
@@ -170,7 +174,7 @@ function auto(s,p) {
   const foes=s.actors.filter(a=>a.hp&&a!==p)
   const targets=footprint(s.map,p.pos,p.range)
   const shouldPlant=targets.some(pos=>s.map[pos]!=='.'||foes.some(a=>a.pos===pos))
-  const plant=shouldPlant && !unsafe.has(p.pos) && s.tick>=p.plantAt && s.bombs.filter(b=>b.seat===p.seat).length<p.capacity
+  const plant=shouldPlant && !unsafe.has(p.pos) && s.bombs.filter(b=>b.seat===p.seat).length<p.capacity
   if(plant)for(const pos of targets)unsafe.add(pos)
   const escape=unsafe.has(p.pos)
   const queue=[[p.pos,0,0]], seen=new Set([p.pos])
@@ -181,11 +185,11 @@ function auto(s,p) {
       if(escape) {dir=first;break}
       const reward=s.items.some(i=>i.pos===pos)?18:0
       const nearby=footprint(s.map,pos,p.range).some(i=>s.map[i]!=='.')?3:0
-      const score=reward+nearby-depth*0.8-Math.min(...foes.map(a=>distance(a.pos,pos)))+random(s)*2
+      const score=reward+nearby-depth*0.8-Math.min(...foes.map(a=>distance(a.pos,pos)))+tie()*2
       if(score>best){dir=first;best=score}
     }
     if(depth>=8)continue
-    const start=Math.floor(random(s)*4)
+    const start=Math.floor(tie()*4)
     for(let k=0;k<4;k++){
       const d=(k+start)%4+1, entry=next(pos,d)
       const belt=beltDir[level.floor[pos]]
@@ -198,9 +202,15 @@ function auto(s,p) {
       queue.push([n,first||d,depth+1])
     }
   }
-  if(plant && dir && place(s,p))p.plantAt=s.tick+48+Math.floor(random(s)*28)
+  return {dir,drop:plant&&!!dir,escape}
+}
+function auto(s,p){
+  const {tick,map,mapId,items,bombs,waves}=s
+  const actors=s.actors.map(({seat,pos,hp,capacity,range})=>({seat,pos,hp,capacity,range}))
+  const {dir,drop,escape}=planBot({tick,map,mapId,items,bombs,waves,actors},p.seat)
+  if(drop&&tick>=p.plantAt&&place(s,p))p.plantAt=tick+48+(tick+p.skin*7)%28
   walk(s,p,dir)
-  p.botAt=Math.max(s.tick+2,p.moveAt)+(escape||beltDir[level.floor[p.pos]]?0:Math.floor(random(s)*4))
+  p.botAt=Math.max(tick+2,p.moveAt)+(escape||beltDir[mapFor(mapId).floor[p.pos]]?0:(tick+p.skin)%4)
 }
 export function scores(s) {
   return s.actors.map(p=>p.hp*10000+p.points)
@@ -212,7 +222,7 @@ export function tick(s,turning=null) {
   mechanisms(s)
   for(const p of s.actors){
     if(!p.hp)continue
-    if(p.seat<0){
+    if(p.seat<0||s.bots?.includes(p.seat)){
       if(p.moveAt>s.tick)continue
       if(p.glide)walk(s,p,0)
       else if(p.botAt<=s.tick)auto(s,p)

@@ -30,7 +30,7 @@ const sdk=connect({host:config.default,onView:update,onStatus(value){
 }})
 sdk.connected.catch(e=>notify(e.message))
 function controls(){
-  const s=v.data,waiting=s.phase==='waiting'&&v.status==='active',first=v.players[0]?.seat===v.me.seat
+  const s=v.data,waiting=s.phase==='waiting'&&v.status==='active',first=v.players.find(p=>!p.bot)?.seat===v.me.seat
   const spectator=v.me.seat===null,canStart=waiting&&first&&enabled()
   mapButton(s.mapId??0,canStart,waiting&&pending)
   $('#start').hidden=!waiting
@@ -207,7 +207,7 @@ setInterval(()=>{
   if(local||now<nextPulse||now<holdAt)return
   // Only the leading seat ticks while its views keep arriving. Delay backups
   // enough to cover a round trip and avoid racing the leader on every window.
-  const rank=v.players.findIndex(p=>p.seat===v.me.seat)
+  const rank=v.players.filter(p=>!p.bot).findIndex(p=>p.seat===v.me.seat)
   const delay=rank===0?100:400+(rank-1)*190
   if(rank>=0&&now-lastView>=delay && now-lastAction>=210){
     nextPulse=now+210
@@ -290,12 +290,13 @@ for(const event of ['pointerup','pointercancel','lostpointercapture'])panel.addE
 $('#mapChoice').onclick=()=>{
   if(!v)return
   const id=v.data.mapId??0
-  if(enabled()&&v.data.phase==='waiting'&&v.players[0]?.seat===v.me.seat){
+  if(enabled()&&v.data.phase==='waiting'&&v.players.find(p=>!p.bot)?.seat===v.me.seat){
     chooseMap(id,mapId=>submit({type:'map',mapId}))
   }else describeMap(id)
 }
 $('#start').onclick=()=>{
   const n=v.players.length
+  if(!local&&n>1)return submit({type:'start',fill:false})
   if(n>1&&n<4){
     dialog('选择对战人数',el('p','房间里有 '+n+' 位玩家。'),el('button','仅真人对战','primary',()=>{modal.close();submit({type:'start',fill:false})}),
       el('button','加入电脑，补满四人','secondary',()=>{modal.close();submit({type:'start',fill:true})}))
