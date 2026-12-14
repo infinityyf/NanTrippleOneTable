@@ -27,7 +27,7 @@ function mark(g,x,y,skin,self){
   for(const [dx,str] of [[-3,'111101111100100'],[1,digits[skin+1]]])
     for(let i=0;i<15;i++)if(str[i]==='1')box(g,self?ink:'#fff',x+(self?7:0)+dx+i%3,top+(self?5:3)+Math.floor(i/3),1,1)
 }
-export function arena(canvas,sky,direction) {
+export function arena(canvas,sky,direction,corner) {
   canvas.width=BW;canvas.height=BH
   const g=canvas.getContext('2d'),scenery=surface(BW,BH)
   let level=mapFor(0),base=terrain(level.style)
@@ -114,7 +114,8 @@ export function arena(canvas,sky,direction) {
     const labels=[]
     for(const p of ordered){
       const own=p.seat===v.me.seat
-      const [col,row]=frame(positions.get(p.seat),s,p,now,own?direction():0)
+      const dir=own?direction():0
+      const [col,row]=frame(positions.get(p.seat),s,p,now,dir,own?corner():0)
       const overlaps=ordered.filter(a=>a.pos===p.pos)
       const shift=overlaps.indexOf(p)-(overlaps.length-1)*.5
       const x=Math.round(M+16+T*col+shift*10)
@@ -128,7 +129,8 @@ export function arena(canvas,sky,direction) {
       }
       if(tick>=0&&p.invulnerable>tick&&Math.floor(tick/2)%2)g.globalAlpha=.46
       if(p.shield){oval(g,'#55efffa3',x,y,18);oval(g,'#e9ffff90',x,y,16)}
-      const img=mascot(p.skin,p.face===4?-1:p.face===2?1:0,(time+p.skin*1107)%3900<119,user(v,p).avatar)
+      const face=dir||p.face
+      const img=mascot(p.skin,face===4?-1:face===2?1:0,(time+p.skin*1107)%3900<119,user(v,p).avatar)
       g.drawImage(img,x-16,y-20)
       g.globalAlpha=1
       const bob=own&&!reduced?Math.round(1.5*Math.sin(time/190)):0

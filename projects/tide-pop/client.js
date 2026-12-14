@@ -11,7 +11,7 @@ const render=arena($('#board'),$('#sea'),()=>{
   const dir=direction()||impulse
   impulse=0
   return mayMove()?dir:0
-})
+},()=>corner())
 let v,online=true,pending=false,lastRoster,seen=0,lastView=0,lastAction=0,lastInput=0,nextPulse=0
 let queuedTap=0,buffered=false,holdAt=0,impulse=0,wake,dirty=false,drop=false,held=new Map(),touch=new Map()
 const actor=()=>v?.data.actors.find(p=>p.seat===v.me.seat)
@@ -19,6 +19,8 @@ const enabled=()=>online&&v?.canAct&&v.status==='active'&&v.me.seat!==null
 const running=()=>enabled()&&v.data.phase==='running'
 const mayMove=()=>running()&&actor()?.hp>0&&v.data.tick>=0&&!modal.open
 const direction=()=>Array.from(held.values()).at(-1)||0
+const corner=()=>held.size>1?Array.from(held.values()).at(-2):0
+const movement=a=>a.type==='input'||a.type==='tap'||a.type==='steer'
 const sdk=connect({host:config.default,onView:update,onStatus(value){
   if(online===value)return
   online=value
@@ -61,10 +63,12 @@ function update(view){
     if(s.phase==='running'&&(local||document.hasFocus()))$('#board').focus({preventScroll:true})
   }
   const ended=view.status!=='active'&&(changed||v.status==='active')
+  const go=!changed&&v.data.tick<0&&s.tick>=0
   v=view
   lastView=performance.now()
   wake?.()
   if(!enabled()||!actor()?.hp)release()
+  else if(go&&direction()&&mayMove()){dirty=true;flush()}
   render(v)
   controls()
   const info=JSON.stringify([v.me,v.players,s.actors.map(p=>[p.seat,p.hp])])
@@ -128,7 +132,7 @@ async function syncWindow(match,target){
   const behind=()=>v.matchId===match && v.window<target && enabled()
   if(!behind())return
   await new Promise(resolve=>{
-    const timer=setTimeout(resolve,220)
+    const timer=setTimeout(resolve,65)
     wake=()=>{if(!behind()){clearTimeout(timer);resolve()}}
   })
   wake=null
@@ -140,17 +144,14 @@ async function submit(action,canResample=true){
   const id=crypto.randomUUID(),win=v.window,match=v.matchId
   let resample=false
   lastAction=performance.now()
-  if(action.type==='input'||action.type==='tap')lastInput=lastAction
+  if(movement(action))lastInput=lastAction
   if(action.type==='start'||action.type==='map')controls()
   try{
     const ack=await sdk.act(action,win,id)
     if(!local)await syncWindow(match,ack.window)
-    // An acknowledged single step is already stopped. Reserve a short gap
-    // for other seats to submit their live input before renewing this hold.
-    if(!local&&(action.once||action.type==='tap')&&match===v.matchId){
-      if(!direction()&&!queuedTap&&!drop)dirty=false
-      else if(action.dir===direction()&&!dirty)holdAt=Math.max(holdAt,performance.now()+(action.once?100:0))
-    }
+    // Measure the hold from keydown, never from the acknowledgement. A tap
+    // already stops on its own. Never discard a newer queued press.
+    if(!local&&(action.once||action.type==='tap')&&match===v.matchId&&!direction()&&!queuedTap&&!drop)dirty=false
   }catch(e){
     if(e.code==='TIMEOUT'||e.code==='NETWORK'){
       let confirmed=false
@@ -167,25 +168,30 @@ async function submit(action,canResample=true){
     if(stale)await syncWindow(match,win+1)
     else if(match===v.matchId)await sdk.refresh().then(update).catch(()=>{})
     // Re-sample live controls (including key-up) only. No old tap or drop replay.
-    resample=canResample&&stale&&(action.type==='input'||action.type==='tap')&&v.matchId===match&&
+    resample=canResample&&stale&&movement(action)&&v.matchId===match&&
       v.window>win&&mayMove()&&(direction()!==0||(!action.dir&&!action.drop))&&!dirty&&!drop
   }finally{
     pending=false
     if(v)controls()
-    if(resample)submit(sampleInput(direction(),false,action.once||action.type==='tap'),false)
-    else flush()
+    if(resample)submit(sampleInput(direction(),false,true),false)
+    else{
+      if(match===v.matchId&&direction()&&mayMove()&&holdAt&&performance.now()>=holdAt)dirty=true
+      flush()
+    }
   }
 }
 // A press starts as exactly one step. A slow ack must not turn a quick tap
 // into continuous movement while key-up is waiting for a fresh window.
 function sampleInput(dir,place,share=false){
-  if(!local&&share&&dir&&!place)return {type:'tap',dir}
   const single=dir && (!direction() || performance.now()<holdAt)
   if(!single&&(dir||!direction()))holdAt=0
-  return {type:'input',dir,drop:place,...(single?{once:true}:{})}
+  const along=corner()
+  const turn=dir&&along&&dir%2!==along%2?{corner:along}:{}
+  if(!local&&share&&!place)return {type:single?'tap':'steer',dir,...turn}
+  return {type:'input',dir,drop:place,...turn,...(single?{once:true}:{})}
 }
 function flush(){
-  if(pending||!running()||(!dirty&&!drop))return
+  if(pending||!running()||v.data.tick<0||(!dirty&&!drop))return
   const dir=drop&&!dirty&&holdAt?0:direction()||queuedTap,place=drop,share=buffered
   buffered=false
   dirty=drop=false
@@ -223,7 +229,7 @@ function press(key,dir){
   flush()
 }
 function lift(key){
-  if(!held.delete(key))return
+  if(!held.delete(key)||v?.data.tick<0)return
   dirty=true
   flush()
 }
@@ -241,7 +247,10 @@ const codes={ArrowUp:1,ArrowRight:2,ArrowDown:3,ArrowLeft:4,KeyW:1,KeyD:2,KeyS:3
 window.addEventListener('keydown',e=>{
   if(e.altKey||e.ctrlKey||e.metaKey||modal.open||!Object.hasOwn(codes,e.code)||!running())return
   e.preventDefault()
-  if(!e.repeat)press(e.code,codes[e.code])
+  if(e.repeat)return
+  const dir=codes[e.code]
+  if(dir&&actor()?.hp&&v.data.tick<0)held.set(e.code,dir)
+  else press(e.code,dir)
 })
 window.addEventListener('keyup',e=>lift(e.code))
 $('#board').addEventListener('pointerdown',()=>$('#board').focus({preventScroll:true}))

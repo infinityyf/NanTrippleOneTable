@@ -123,11 +123,12 @@ test('本机只提前一格，确认不中断，拒绝平滑归位，墙和水�
   observe(m,p,380)
   assert.deepEqual(frame(m,s,p,380,2),[1,0])
   assert.deepEqual(frame(m,s,p,505,2),[1.5,0])
-  frame(m,s,p,1120,2)
-  assert.deepEqual(frame(m,s,p,1230,2),[1,0])
+  assert.deepEqual(frame(m,s,p,1120,2),[2,0])
+  assert.deepEqual(frame(m,s,p,1230,2),[2,0])
   frame(m,s,p,1240,0)
+  assert.deepEqual(frame(m,s,p,1340,0),[1,0])
   s.bombs.push({pos:2})
-  frame(m,s,p,1250,2)
+  frame(m,s,p,1350,2)
   assert.deepEqual(frame(m,s,p,1400,2),[1,0])
   observe(m,{pos:164},1420,true)
   assert.deepEqual(frame(m,s,p,1420),[14,10])
@@ -146,7 +147,7 @@ test('确认到达后沿用原始起步时间，远端跳过一格仍连续移�
 })
 test('短按只走一格，连续输入受移速限制，失联自动停止',()=>{
   const s=match(),p=s.actors[0]
-  control(s,p,2,false);control(s,p,0,false);steps(s,6)
+  control(s,p,2,false,true);control(s,p,0,false);steps(s,6)
   assert.equal(p.pos,1)
   control(s,p,2,false);tick(s)
   assert.equal(p.pos,2)
@@ -354,7 +355,7 @@ test('房主才能选图，开局锁图，重复回执、旁观、刷新和再�
 test('传送带推动角色和水弹，允许侧出，运送时不重置引爆时间或叠弹',()=>{
   const s=stage(1),p=s.actors[0]
   p.pos=tile(2,2)
-  control(s,p,4,true)
+  control(s,p,0,true)
   tick(s)
   assert.equal(p.pos,tile(3,2))
   steps(s,4)
@@ -435,5 +436,174 @@ test('20 图电脑对局推进至结算，所有快照可验证并从 JSON 恢�
     }
     assert.equal(s.phase,'over',m.name)
     assert.ok(s.actors.some(a=>a.points>0),m.name)
+  }
+})
+test('D 切 A 时不补走旧方向，长按逐格向左，松开不补步',()=>{
+  for(const delay of [260,370,810,1400]){
+    const s=match(),p=s.actors[0]
+    s.map.fill('.');s.items=[];p.pos=10
+    input(s,p,{dir:2,drop:false})
+    assert.equal(p.pos,11)
+    s.clock=Date.now()-delay
+    driver.reduce(s,{seat:1,action:{type:'input',dir:4,drop:false}})
+    assert.deepEqual([p.pos,p.face],[10,4])
+    for(let i=0;i<3;i++){
+      steps(s,5)
+      assert.equal(p.pos,9-i)
+    }
+    s.clock=Date.now()-360
+    driver.reduce(s,{seat:1,action:{type:'input',dir:0,drop:false}})
+    steps(s,10)
+    assert.equal(p.pos,7)
+  }
+})
+test('同窗口转向和松键只写本席，短按可被新方向取代，连续方向会超时停止',()=>{
+  const s=match(),p=s.actors[0]
+  s.map.fill('.');s.items=[];p.pos=9
+  const original=driver.project(s)
+  function act(type,dir){
+    assert.equal(driver.reduce(s,{seat:1,action:{type,dir}}).private,true)
+  }
+  act('tap',2);act('steer',4)
+  assert.deepEqual(driver.project(s),original)
+  steps(s,6)
+  assert.equal(p.pos,7)
+  act('steer',0)
+  steps(s,8)
+  assert.equal(p.pos,7)
+  act('steer',4)
+  steps(s,30)
+  assert.equal(p.pos,3)
+  steps(s,10)
+  assert.equal(p.pos,3)
+  for(const bad of [-1,5,1.5,null])assert.ok(!driver.action.safeParse({type:'steer',dir:bad}).success)
+  assert.ok(!driver.action.safeParse({type:'steer',dir:2,drop:true}).success)
+})
+test('长按 A 超过 720ms 不向右回弹，遇到新障碍或释放后以服务器为准',()=>{
+  const s=driver.project(match()),p=s.actors[0]
+  p.pos=2
+  const m=track(2)
+  let x=2
+  for(let now=0;now<=1650;now+=25){
+    const [next]=frame(m,s,p,now,4)
+    assert.ok(next<=x&&next>=1)
+    x=next
+  }
+  assert.equal(x,1)
+  p.pos=1;observe(m,p,1670)
+  frame(m,s,p,1670,4)
+  assert.equal(frame(m,s,p,1920,4)[0],0)
+  s.bombs.push({pos:0})
+  frame(m,s,p,1930,4)
+  assert.equal(frame(m,s,p,2040,4)[0],1)
+})
+test('传送带和冰面可逆行、受阻不反推，松键恢复地形',()=>{
+  const s=stage(1),p=s.actors[0]
+  p.pos=tile(3,2)
+  input(s,p,{dir:4,drop:false})
+  assert.equal(p.pos,tile(2,2))
+  s.map[tile(1,2)]='#'
+  steps(s,6)
+  assert.equal(p.pos,tile(2,2))
+  input(s,p,{dir:0,drop:false})
+  tick(s)
+  assert.equal(p.pos,tile(3,2))
+  const ice=stage(3),a=ice.actors[0]
+  a.pos=tile(7,3);a.glide=3
+  input(ice,a,{dir:1,drop:false})
+  assert.deepEqual([a.pos,a.glide],[tile(7,2),1])
+  input(ice,a,{dir:0,drop:false})
+  steps(ice,3)
+  assert.equal(a.pos,tile(7,1))
+})
+
+test('换向后迟到的反向确认不会把本机拉回，远端仍按实际位置播放',()=>{
+  for(const [dir,end] of [[4,1],[1,W]]){
+    const s=driver.project(match()),p=s.actors[0],m=track(0),remote=track(0)
+    const axis=dir===4?0:1
+    frame(m,s,p,0,dir===4?2:3)
+    frame(m,s,p,250,dir===4?2:3)
+    frame(m,s,p,270,dir)
+    let last=frame(m,s,p,340,dir)[axis]
+    assert.ok(last>0&&last<1)
+    p.pos=end
+    observe(m,p,342)
+    observe(remote,p,342)
+    for(let now=350;now<=1100;now+=10){
+      const pos=frame(m,s,p,now,dir)[axis]
+      assert.ok(pos<=last&&pos>=0)
+      last=pos
+    }
+    assert.equal(last,0)
+    assert.equal(frame(remote,s,p,1100)[axis],1)
+    assert.equal(p.pos,end)
+    p.pos=0
+    observe(m,p,1110)
+    assert.equal(frame(m,s,p,1120,dir)[axis],0)
+  }
+})
+
+test('预按垂直方向可再直走一格到路口后转弯，未松键也不重复拐弯',()=>{
+  for(const [dir,corner,start,via,exit] of [[3,2,1,2,W+2],[1,4,163,162,162-W]]){
+    const s=match(),p=s.actors[0]
+    Object.assign(p,{pos:start,face:corner,moveAt:1})
+    const action={type:'steer',dir,corner}
+    assert.ok(driver.action.safeParse(action).success)
+    const view=driver.project(s),local=view.actors[0],m=track(start)
+    frame(m,view,local,0,dir,corner)
+    assert.equal(m.target,via)
+    driver.reduce(s,{seat:1,action})
+    assert.deepEqual(driver.project(s),view)
+    tick(s)
+    assert.equal(p.pos,via)
+    steps(s,5)
+    assert.equal(p.pos,exit)
+    assert.equal(p.face,dir)
+  }
+})
+test('提前转弯不能穿过水弹或墙体，也不允许相反方向或单键带动',()=>{
+  for(const mode of ['bomb','wall','exit','opposite','single','stop']){
+    const s=match(),p=s.actors[0]
+    Object.assign(p,{pos:1,face:2,moveAt:1})
+    if(mode==='bomb')s.bombs.push({seat:4,pos:2,range:1,due:50})
+    if(mode==='wall')s.map[2]='#'
+    if(mode==='exit')s.map[W+2]='#'
+    if(mode==='opposite')s.map[0]='#'
+    input(s,p,{dir:mode==='opposite'?4:3,corner:mode==='single'?0:2,drop:false})
+    if(mode==='stop')input(s,p,{dir:0,drop:false})
+    steps(s,8)
+    assert.equal(p.pos,1,mode)
+  }
+  for(const corner of [0,5,1.5,'4'])assert.ok(!driver.action.safeParse({type:'steer',dir:2,corner}).success)
+})
+test('转向时先走完尚未确认的一段，到路口再转，不斜穿墙角',()=>{
+  const s=driver.project(match()),p=s.actors[0],m=track(1)
+  Object.assign(p,{pos:1,face:2,moveAt:1})
+  frame(m,s,p,0,2)
+  for(let t=150;t<=300;t+=10)assert.deepEqual(frame(m,s,p,t,3),[Math.min(2,1+t/250),0])
+  p.pos=2
+  observe(m,p,310)
+  frame(m,s,p,310,3)
+  assert.deepEqual(frame(m,s,p,435,3),[2,.5])
+})
+
+test('同窗口预按转向不吞掉已接受的直行首步，反向仍立即取消',()=>{
+  for(const kind of ['public','private','reverse']){
+    const s=match(),p=s.actors[1]
+    const act=action=>driver.reduce(s,{seat:4,action})
+    act({type:'tap',dir:4})
+    if(kind==='reverse'){
+      act({type:'steer',dir:2,corner:4})
+      steps(s,8)
+      assert.equal(p.pos,164)
+      continue
+    }
+    if(kind==='public')act({type:'input',dir:1,drop:false,corner:4})
+    else {act({type:'steer',dir:1,corner:4});tick(s)}
+    assert.equal(p.pos,163)
+    steps(s,5)
+    assert.equal(p.pos,162)
+    steps(s,5)
+    assert.equal(p.pos,147)
   }
 })
