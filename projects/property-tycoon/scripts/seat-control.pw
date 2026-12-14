@@ -1,0 +1,64 @@
+async page=>{
+  // Run against this game's isolated preview. No real accounts or platform URLs.
+  const origin=new URL(page.url()).origin
+  if(new URL(origin).hostname!=='127.0.0.1')throw Error('需要本机试玩环境')
+  const p=await page.context().newPage()
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  try{
+    await p.route(origin+'/test-seat',r=>r.fulfill({contentType:'text/html',body:'<iframe src="/index.html" width="1100" height="700"></iframe>'}))
+    const view=await page.evaluate(async()=>{
+      const read=async seat=>(await (await fetch('/step',{method:'POST',body:JSON.stringify({method:'view',seat})})).json()).view
+      return read((await read(1)).data.actor)
+    })
+    await p.addInitScript(view=>{
+      if(window!==top||location.pathname!=='/test-seat')return
+      let channel
+      const user=view.me
+      const test=window.seatTest={calls:[],set(patch,announce=true){
+        Object.assign(view,patch)
+        if(announce)channel.postMessage({type:'view',view})
+      },restore(){this.set({me:user,canAct:true})}}
+      addEventListener('message',e=>{
+        if(channel||e.origin!==location.origin||e.data?.type!=='nan.ready')return
+        const pair=new MessageChannel()
+        channel=pair.port1
+        channel.onmessage=({data:{method,id}})=>{
+          test.calls.push(method)
+          if(method==='act'){
+            test.set({canAct:false},false)
+            channel.postMessage({type:'reply',id,error:{code:'CONTROL_LOST',message:'控制权已变更'}})
+          }else if(method==='view'){
+            channel.postMessage({type:'reply',id,result:view})
+          }else throw Error('unexpected SDK method '+method)
+        }
+        e.source.postMessage({type:'nan.connect',sdk:1},location.origin,[pair.port2])
+        channel.postMessage({type:'view',view})
+      })
+    },view)
+    await p.goto(origin+'/test-seat')
+    const game=p.frameLocator('iframe')
+    const roll=game.getByRole('button',{name:'掷骰子',exact:true})
+    const lost=game.getByText('请点页面顶部的「接管座位」',{exact:true})
+    const wait=el=>el.waitFor({timeout:3000})
+    await roll.click({timeout:3000})
+    await wait(lost)
+    // Simulate a missed takeover push. Refresh must recover the same window.
+    await p.evaluate(()=>window.seatTest.set({canAct:true},false))
+    await game.getByRole('button',{name:'刷新状态'}).click({timeout:3000})
+    await wait(roll)
+    await p.evaluate(()=>window.seatTest.set({canAct:false}))
+    await wait(lost)
+    await p.evaluate(()=>window.seatTest.set({canAct:true},false))
+    await p.frames().find(f=>f.url().endsWith('/index.html')).evaluate(()=>dispatchEvent(new Event('focus')))
+    await wait(roll)
+    await p.evaluate(()=>window.seatTest.set({me:{seat:null,name:'旁观',id:'guest',avatar:0},canAct:false}))
+    await wait(game.getByText('旁观中',{exact:true}))
+    if(await roll.count()||await lost.count())throw Error('observer has controls')
+    await p.evaluate(()=>window.seatTest.restore())
+    await wait(roll)
+    const calls=await p.evaluate(()=>window.seatTest.calls)
+    if(errors.length||calls.filter(m=>m==='act').length!==1||calls.length>18)throw Error(JSON.stringify({errors,calls}))
+    return {result:'PASS',calls}
+  }finally{await p.close()}
+}

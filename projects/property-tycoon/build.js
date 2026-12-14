@@ -43,6 +43,7 @@ const media=resourceView(manifest.id,resources)
 media.html(files['index.html'])
 media.expand(files['game.css'])
 const packet = {
+  compatibility: JSON.parse(read('compatibility.json')),
   resources,
   format: 1,
   manifest: { ...manifest, theme },

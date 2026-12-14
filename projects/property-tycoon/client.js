@@ -4,6 +4,7 @@ import {panels,housing} from './panels.js'
 import {animate,showDice,audioSwitch,tick,fly} from './motion.js'
 import {icon,symbolFor} from './icons.js'
 import {portrait} from './identity.js'
+import {needsControl} from './seat.js'
 import {model} from './buildings.js'
 import {harbor} from './harbor.js'
 import {figure,selectedRole} from './characters.js'
@@ -244,6 +245,16 @@ function prompt(){
       break
   }
   if(v.status==='aborted'){title='对局已中止';msg='';box.replaceChildren();choice('返回房间',link.back,true)}
+  if(needsControl(v)){
+    const rolling=s.phase==='roll'||s.phase==='utility'||(s.phase==='end'&&s.doubles)
+    title=rolling?'轮到你掷骰了':'轮到你操作了'
+    msg='请点页面顶部的「接管座位」'
+    const sync=button('刷新状态',link.sync)
+    sync.dataset.recovery='sync'
+    const back=button('返回房间',link.back)
+    back.dataset.recovery='back'
+    box.replaceChildren(sync,back)
+  }
   if(!box.children.length)box.append(make('small','','等待 '+name(who)+' 操作'))
   $('#decision').textContent=title
   $('#message').textContent=msg
@@ -255,12 +266,16 @@ function locks(){
   const s=v.data
   $('#role').disabled=!can()
   $('#offer').disabled=!can()||!canOffer(s,me())
-  for(const control of document.querySelectorAll('#actions button,#actions input')){
-    control.disabled=!!control.dataset.blocked||(s.trade?false:v.status==='active'?!can():false)
-  }
   const msg=$('#message')
   if(link.status()){msg.dataset.notice='1';msg.textContent=link.status()}
-  else if(msg.dataset.notice){delete msg.dataset.notice;prompt()}
+  else if(msg.dataset.notice&&!animating){delete msg.dataset.notice;prompt()}
+  for(const control of document.querySelectorAll('#actions button,#actions input')){
+    if(control.dataset.recovery){
+      control.disabled=control.dataset.recovery==='sync'&&link.syncing()
+      continue
+    }
+    control.disabled=!!control.dataset.blocked||(s.trade?false:v.status==='active'?!can():false)
+  }
 }
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 async function sequence(old,round,isRoll){
