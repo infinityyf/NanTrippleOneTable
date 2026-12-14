@@ -1,136 +1,48 @@
-import {board,grid,player,living,money,titles,activeSeat,nameOf,colorOf,districts,liquid,settings,cards,decks,describeCard,canBid,canOffer,utilityRate} from './table.js'
+import {board,player,living,money,titles,activeSeat,nameOf,colorOf,districts,liquid,settings,cards,decks,describeCard,canBid,canOffer,utilityRate} from './table.js'
 import {make,button,$,bridge,toast} from './ui.js'
-import {panels,housing} from './panels.js'
-import {animate,showDice,audioSwitch,tick,fly} from './motion.js'
-import {icon,symbolFor} from './icons.js'
-import {portrait} from './identity.js'
+import {panels} from './panels.js'
+import {animate,showDice,audioSwitch,fly,reduce,reduceMotion,cue} from './motion.js'
+import {icon} from './icons.js'
 import {needsControl} from './seat.js'
-import {model} from './buildings.js'
-import {harbor} from './harbor.js'
-import {figure,selectedRole} from './characters.js'
-let v,animating=false,stamp=0
-const squares=[],pieces=new Map()
+import {selectedRole,roles,paints} from './characters.js'
+import {portraits} from './dolls.js'
+import {scene} from './scene.js'
+let v,animating=false
 const me=()=>v?.me.seat,get=()=>v,name=seat=>nameOf(v,seat)
 const can=()=>!!(v&&link.active()&&!player(v.data,me())?.out&&!animating)
 const act=a=>{if(can())link.send(a)}
-const panel=panels({me,get,name,act,can,refreshLooks})
-function populate(){
-  const root=$('#board')
-  $('.mat').prepend(harbor())
-  $('#role').prepend(icon('paw'))
-  $('.ledger h2').prepend(icon('ledger'))
-  board.forEach((b,i)=>{
-    const el=button('',()=>panel.deed(i),'square '+b.kind+(b.name.length>3?' long':''))
-    const [x,y]=grid[i]
-    el.style.gridColumn=x;el.style.gridRow=y
-    const cost=b.price??b.amount
-    el.setAttribute('aria-label',b.name+(cost?' '+money(cost):'')+' 第'+(i+1)+'格')
-    const stripe=make('div','stripe')
-    if(b.price)stripe.style.backgroundColor=districts[b.g][1]
-    const symbol=make('div','symbol')
-    symbol.append(icon(symbolFor(b)),make('div','tokens'))
-    el.append(stripe,make('b','',b.name),symbol,make('span','value',cost?money(cost):b.kind==='start'?'+'+money(settings.salary):(b.caption??'翻卡')))
-    if(b.kind==='start')el.append(make('i','arrow','→'))
-    squares.push(el);root.append(el)
-  })
-  $('#news').prepend(icon('news'));$('#fund').prepend(icon('fund'))
-  $('#manage').prepend(icon('key'));$('#offer').prepend(icon('trade'))
-}
-// Only rebuild a street when its construction stage changes. The SDK owns all levels.
-function updateLot(t,b,l,i,previous){
-  const level=l.level, label=level?housing(level):''
-  const details=b.name+' '+money(b.price)+' 第'+(i+1)+'格'+(l.owner?' · '+name(l.owner):'')+(label?' · '+label:'')
-  t.setAttribute('aria-label',details)
-  t.title=details
-  if(Number(t.dataset.level||0)===level)return
-  const symbol=t.querySelector('.symbol')
-  symbol.querySelector(':scope > svg').remove()
-  t.querySelector('.countBuild')?.remove()
-  t.dataset.level=String(level)
-  t.classList.toggle('developed',level>0)
-  if(!level){
-    symbol.prepend(icon(symbolFor(b)))
-    return
-  }
-  const scene=model(b,level)
-  symbol.prepend(scene)
-  t.append(make('span','countBuild',level===5?'酒店':level+'栋'))
-  if(previous!==undefined&&level>previous){
-    animate(scene,[{transform:'translateY(-9%) scale(.72)',opacity:.4},
-      {transform:'scale(1.055)',opacity:1,offset:.62},{transform:'none'}],390)
-  }
-}
-function updateBoard(previous){
-  const s=v.data
-  pieces.clear()
-  for(const [i,t]of squares.entries()){
-    const l=s.lands[i],b=board[i]
-    t.querySelector('.tokens').replaceChildren()
-    const tag=t.querySelector('.stripe')
-    tag.replaceChildren()
-    t.classList.toggle('mortgaged',l.mortgaged)
-    t.classList.toggle('landing',i===(s.auction?.at??player(s,s.turn).at))
-    if(l.owner){
-      const owner=make('span','tag '+colorOf(v,l.owner),String(l.owner))
-      owner.title=name(l.owner)
-      tag.append(owner)
-    }
-    if(b.kind==='lot')updateLot(t,b,l,i,previous?.lands[i].level)
-    if(b.price)t.querySelector('.value').textContent=l.mortgaged?'已抵押':money(b.price)
-  }
-  for(const p of living(s)){
-    const el=make('i','pawn '+colorOf(v,p.seat)+(s.turn===p.seat?' current':''),String(p.seat))
-    el.setAttribute('aria-label',name(p.seat)+'的棋子')
-    el.title=name(p.seat)
-    pieces.set(p.seat,el)
-    squares[p.at].querySelector('.tokens').append(el)
-  }
-}
-function refreshLooks(){
-  const actor=activeSeat(v.data)
-  const hero=$('#hero')
-  for(const p of v.players){
-    const role=selectedRole(v,p)
-    if(p.seat===actor){
-      hero.className=colorOf(v,p.seat)
-      hero.replaceChildren(figure(p,role))
-      hero.dataset.role=role.id
-    }
-    const pawn=pieces.get(p.seat)
-    const self=role.id==='self'
-    if(pawn){
-      pawn.dataset.role=role.id
-      pawn.classList.toggle('costumed',!self)
-      pawn.title=name(p.seat)+(self?'':' · '+role.name)
-      pawn.replaceChildren(...(self?[String(p.seat)]:[figure(p,role,true),make('span','tokenNumber',String(p.seat))]))
-    }
-    const info=$('#player-'+p.seat+' .info')
-    info.querySelector('.roleLabel')?.remove()
-    if(!self)info.querySelector('strong').append(make('span','roleLabel',role.name))
-  }
-}
+const cast=portraits()
+const panel=panels({me,get,name,act,can,portraits:cast,reduce,toggle:()=>reduceMotion(!reduce()),hello:i=>cue('hello',i)})
+const city=scene(panel,cast)
+const squares=city.spaces
+reduceMotion(reduce())
+for(const [id,symbol] of Object.entries({role:'paw',manage:'deeds',offer:'swap',news:'news',fund:'fund',camera:'camera',menu:'menu',history:'ledger',sound:'audio'}))
+  $('#'+id).prepend(icon(symbol))
 function people(){
-  const s=v.data,current=s.winner??activeSeat(s)
-  $('#summary').textContent=me()?living(s).length+'/'+v.players.length+' 人':'旁观中'
+  const s=v.data,current=activeSeat(s)
+  $('#summary').textContent=me()?'':'旁观中'
   $('#role').hidden=!me()||v.status!=='active'||player(s,me())?.out
+  $('#role').title='更换我的角色'
   const parent=$('#players');parent.replaceChildren()
-  for(const p of v.players){
-    const stat=player(s,p.seat)
+  for(const [i,p] of v.players.entries()){
+    const stat=player(s,p.seat),r=selectedRole(v,p)
     const el=button('',()=>panel.book(p.seat),'player '+colorOf(v,p.seat)+(p.seat===current?' selected':'')+(stat.out?' out':''))
     el.id='player-'+p.seat
-    const avatar=portrait(p)
+    el.dataset.role=r.id
+    const face=make('span','face')
+    face.append(cast.figure(p,r,paints[i],true),make('span','number',String(p.seat)))
     const info=make('span','info'),line=make('strong','',p.name)
     if(me()===p.seat)line.append(make('em','','我'))
-    const spot=make('small','',stat.out?'已破产':stat.jail!==null?'在押':board[stat.at].name)
-    if(!stat.out)spot.append(make('span','holding',' · '+titles(s,p.seat).length+' 张地契'+(stat.passes.length?' · 出狱卡 × '+stat.passes.length:'')))
-    info.append(line,spot)
-    el.append(avatar,info,make('b','balance',stat.out?'—':money(stat.cash)))
+    const spot=stat.out?'已破产':stat.jail!==null?'在押':titles(s,p.seat).length+' 张地契'+(stat.passes.length?' · 卡 × '+stat.passes.length:'')
+    const balance=make('b','balance',stat.out?'—':money(stat.cash))
+    info.append(line,balance,make('small','',spot))
+    el.append(face,info)
+    if(p.seat===current)el.append(icon('crown'))
+    el.title=p.name+' · '+r.name+' · '+board[stat.at].name+' · '+spot
     parent.append(el)
   }
-  const logs=$('#log')
-  logs.replaceChildren()
-  for(const row of s.log)logs.append(make('div','entry',row.replace(/@(\d+)/g,(_,seat)=>name(Number(seat)))))
-  $('#tally').textContent=s.log.length+' 条'
+  const active=parent.querySelector('.selected')
+  if(active&&active.offsetLeft+active.clientWidth>parent.offsetWidth)parent.scrollLeft=active.offsetLeft+active.clientWidth-parent.offsetWidth+8
   $('#turns').textContent='第 '+s.turns+' 回合'
 }
 function prompt(){
@@ -155,8 +67,9 @@ function prompt(){
           if(mover.passes.length)choice('用出狱卡',panel.usePass)
         }
       }else{
-        tail('准备掷骰')
-        msg='当前位置　'+b.name
+        if(you)title='轮到你啦，'+name(who)
+        else tail('准备掷骰')
+        msg='现在在'+b.name+(you?'，掷骰出发吧！':'')
         if(you)choice('掷骰子','roll',true)
       }
       break
@@ -175,7 +88,7 @@ function prompt(){
       break
     case 'rent':
       title=name(who)+' · 收租 '+money(s.claim.amount)
-      msg=name(s.turn)+' 到达'+b.name+(s.meter?' · '+(s.meter[0]+s.meter[1])+' 点 × '+utilityRate(s,spot):'')
+      msg=name(s.turn)+' 到达'+b.name+(you?'，是否收租？':'，等待业主确认')+(s.meter?' · '+(s.meter[0]+s.meter[1])+' 点 × '+utilityRate(s,spot):'')
       if(you){choice('收取租金','claim',true);choice('不收取','waive')}
       break
     case 'inherit':{
@@ -192,7 +105,9 @@ function prompt(){
       title=b.name+'　'+money(b.price)
       msg=districts[b.g][0]+'组 · '+(b.build?'基础租金 '+money(b.rents[0]):b.kind==='utility'?'另掷骰子计租':'按车站数量计租')
       if(you){
-        choice('购买','buy',true,player(s,me()).cash<b.price)
+        const left=player(s,me()).cash-b.price
+        msg+=left>=0?' · 买后剩 '+money(left):' · 还差 '+money(-left)
+        choice('购买','buy',true,left<0)
         choice('转入拍卖','auction')
       }
       break
@@ -226,7 +141,7 @@ function prompt(){
       if(you)choice(cards[s.card].pass?'收下出狱卡':'执行卡片','reveal',true)
       break
     case 'trade':
-      title=name(s.trade.by)+' 提出交易'
+      title=me()===s.trade.other?name(s.trade.by)+' 想和你交易':name(s.trade.by)+' 提出交易'
       msg='等待 '+name(s.trade.other)+' 确认'
       choice('查看报价',panel.reply,true)
       break
@@ -255,11 +170,16 @@ function prompt(){
     back.dataset.recovery='back'
     box.replaceChildren(sync,back)
   }
-  if(!box.children.length)box.append(make('small','','等待 '+name(who)+' 操作'))
+  if(!box.children.length)box.append(make('small','','等待 '+name(who)+'…'))
+  const detail=$('#detail')
+  detail.hidden=!['purchase','utility','rent','auction','end'].includes(s.phase)||v.status!=='active'||needsControl(v)
+  detail.onclick=()=>panel.deed(s.auction?.at??spot)
+  detail.textContent=board[s.auction?.at??spot].price?'看地契 ›':'看地块 ›'
+  document.body.dataset.phase=s.phase
   $('#decision').textContent=title
   $('#message').textContent=msg
   const dice=s.meter??s.dice
-  $('#points').textContent=dice?(s.meter?'计租 ':'合计 ')+(dice[0]+dice[1])+' 点':'两枚骰子'
+  $('#points').textContent=dice?(s.meter?'计租 ':'合计 ')+(dice[0]+dice[1])+' 点':'双骰'
 }
 function locks(){
   if(!v)return
@@ -270,6 +190,7 @@ function locks(){
   if(link.status()){msg.dataset.notice='1';msg.textContent=link.status()}
   else if(msg.dataset.notice&&!animating){delete msg.dataset.notice;prompt()}
   for(const control of document.querySelectorAll('#actions button,#actions input')){
+    if(control.dataset.skip)continue
     if(control.dataset.recovery){
       control.disabled=control.dataset.recovery==='sync'&&link.syncing()
       continue
@@ -277,73 +198,132 @@ function locks(){
     control.disabled=!!control.dataset.blocked||(s.trade?false:v.status==='active'?!can():false)
   }
 }
-const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
-async function sequence(old,round,isRoll){
-  const s=v.data,pawn=pieces.get(s.turn)
-  const fast=matchMedia('(prefers-reduced-motion: reduce)').matches
-  const route=[player(old.data,s.turn).at,...s.track]
-  animating=true
-  const here=squares[route[0]]
-  if(pawn)here.querySelector('.tokens').append(pawn)
-  $('#decision').textContent=name(s.turn)+(isRoll?' 掷骰中':' 移动中')
-  $('#message').textContent=''
-  $('#actions').replaceChildren()
-  if(!fast&&isRoll)await wait(500)
-  if(round!==stamp)return
-  for(const i of s.track){
-    const r=pawn.getBoundingClientRect()
-    squares[i].querySelector('.tokens').append(pawn)
-    const q=pawn.getBoundingClientRect(),x=r.x-q.x,y=r.y-q.y
-    pawn.classList.add('jump')
-    const motion=animate(pawn,[{transform:'translate('+x+'px,'+y+'px)'},{transform:'translate('+x*.5+'px,'+(y*.5-9)+'px)'},{transform:'none'}],96)
-    if(motion)await motion.finished.catch(()=>{})
-    if(round!==stamp)return
-    pawn.classList.remove('jump')
-    tick(280,.04)
+// A small reaction above the acting character leaves the decision and invoice
+// visible. It never replaces a rule message or asks for another confirmation.
+let speechTimer
+function say(line){
+  const bubble=$('#speech')
+  clearTimeout(speechTimer)
+  bubble.textContent=line
+  bubble.hidden=!line
+  if(line)speechTimer=setTimeout(()=>bubble.hidden=true,2600)
+}
+function reaction(old){
+  const s=v.data
+  const sold=s.lands.findIndex((l,i)=>l.owner&&old.lands[i].owner!==l.owner)
+  const built=s.lands.findIndex((l,i)=>l.level>old.lands[i].level)
+  let kind=''
+  if(sold>=0){
+    fly(make('span','flyingDeed',board[sold].name),squares[sold],$('#player-'+s.lands[sold].owner))
+    city.burst(sold,'buy')
+    kind='buy'
   }
-  animating=false
-  prompt();locks()
-  if(s.phase==='card')animate($('#'+cards[s.card].deck),[{transform:'rotateY(0)'},{transform:'rotateY(90deg)'},{transform:'rotateY(0)'}],290)
+  if(built>=0){kind='build';city.burst(built,'build')}
+  for(const p of s.players){
+    const delta=p.cash-player(old,p.seat).cash
+    if(!delta)continue
+    const row=$('#player-'+p.seat)
+    const label=make('span','delta'+(delta>0?' gain':''),(delta>0?'+':'−')+money(Math.abs(delta)))
+    row.append(label)
+    animate(label,[{opacity:0,transform:'translateY(10px)'},{opacity:1,offset:.18},{opacity:1,offset:.75},{opacity:0,transform:'translateY(-10px)'}],1800)
+    setTimeout(()=>label.remove(),1800)
+    if(activeSeat(s)===p.seat&&!kind)kind=delta>0?'gain':'sad'
+  }
+  if(s.phase==='card'){
+    animate($('#'+cards[s.card].deck),[{transform:'rotateY(0)'},{transform:'rotateY(90deg)'},{transform:'rotateY(0)'}],360)
+    kind='card'
+  }
+  if(s.phase==='trade'||old.phase==='trade')kind='trade'
+  if(s.winner){kind='win';city.burst(player(s,s.winner).at,'win')}
+  if(s.phase==='debt'||player(s,s.turn).jail===0&&s.track.length)kind='sad'
+  if(!kind&&activeSeat(old)!==activeSeat(s)&&me()===activeSeat(s))kind='turn'
+  if(kind)cue(kind)
+  const at=player(s,s.turn).at
+  const line={
+    buy:'新地契到手！',build:'新楼落成啦！',gain:'又攒下一笔！',card:'来看看这张卡！',
+    turn:'轮到我啦！',win:'谢谢你们陪我玩！',trade:s.trade?'我来看看报价。':'谈好啦！'
+  }[kind]
+  if(kind==='sad')say(s.phase==='debt'?'先看看手里有哪些地契。':'下一步再接再厉！')
+  else if(old.trade&&!s.trade)say(s.log[0].includes('完成交易')?'合作愉快！':'下次再商量吧。')
+  else if(s.phase==='rent')say('有客人来啦！')
+  else if(s.phase==='purchase')say('看看这里的租金吧！')
+  else if(s.track.length&&board[at].kind==='parking')say('歇一会儿，停车免费！')
+  else if(line)say(line)
+  if(kind==='buy')toast(name(s.lands[sold].owner)+' 拿到了「'+board[sold].name+'」地契')
+  if(kind==='build')toast(board[built].name+' 建好啦！')
+  if(old.phase==='trade'&&s.phase!=='trade')toast(s.log[0].replace(/@(\d+)/g,(_,n)=>name(Number(n))))
+  city.setMood(kind==='sad'?'sad':['card','trade'].includes(kind)?'wow':'happy')
 }
 function render(next,old){
   const same=old?.matchId===next.matchId
-  if(same&&old.window===next.window&&next.me.id===old.me.id&&next.me.seat===old.me.seat&&old.status===next.status&&old.canAct===next.canAct&&JSON.stringify(old.players)===JSON.stringify(next.players))return
-  stamp++;animating=false
+  const stable=same&&next.me.id===old.me.id&&next.me.seat===old.me.seat&&old.status===next.status&&old.canAct===next.canAct&&JSON.stringify(old.players)===JSON.stringify(next.players)
+  if(stable&&old.window===next.window)return
   v=next
-  panel.close()
   const s=v.data,changed=same&&old.data.serial+1===s.serial
+  const costume=stable&&old.data.serial===s.serial
+  city.sync(v)
+  people()
+  if(costume){
+    // Never rewind a roll or destroy a trade draft for someone else's outfit.
+    const p=v.players.find(p=>selectedRole(old,p)!==selectedRole(v,p))
+    if(p){
+      const role=selectedRole(v,p)
+      city.greet(p.seat)
+      if(p.seat===activeSeat(s))say('准备好啦，一起出发！')
+      cue('hello',roles.indexOf(role))
+      city.burst(player(s,p.seat).at,'hello')
+      toast((me()===p.seat?'你':name(p.seat))+(role.id==='self'?' 换回了本人形象':' 换上了'+role.name))
+    }
+    return
+  }
+  say('')
+  city.cancel()
+  animating=false
+  panel.close()
   const rolling=changed&&!!s.dice&&(
-    (old.data.phase==='roll'&&!old.data.dice&&!!s.dice)||
+    (old.data.phase==='roll'&&!old.data.dice)||
     (old.data.phase==='end'&&old.data.doubles>0&&s.track.length>0)||
     (old.data.phase==='utility'&&s.meter!==null))
-  updateBoard(changed?old.data:null);people();refreshLooks()
   showDice(s.meter??s.dice??[1,4],rolling)
-  if(changed&&(s.track.length||rolling))sequence(old,stamp,rolling)
-  else prompt()
-  if(changed){
-    const sold=s.lands.findIndex((l,i)=>l.owner&&old.data.lands[i].owner!==l.owner)
-    if(sold>=0)fly(make('span','flyingDeed',board[sold].name),squares[sold],$('#player-'+s.lands[sold].owner))
-    for(const p of s.players){
-      const delta=p.cash-player(old.data,p.seat).cash
-      if(!delta)continue
-      const row=$('#player-'+p.seat)
-      const label=make('span','delta'+(delta>0?' gain':''),(delta>0?'+':'−')+money(Math.abs(delta)))
-      row.append(label)
-      animate(label,[{opacity:0,transform:'translateY(10px)'},{opacity:1,offset:.18},{opacity:1,offset:.75},{opacity:0,transform:'translateY(-10px)'}],1200)
-      setTimeout(()=>label.remove(),1200)
-    }
+  const ready=()=>{
+    animating=false
+    document.body.classList.remove('rolling')
+    prompt();locks()
+    if(changed)reaction(old.data)
+  }
+  if(changed&&(s.track.length||rolling)&&!reduce()&&!document.hidden){
+    animating=true
+    document.body.classList.toggle('rolling',rolling)
+    $('#decision').textContent=name(s.turn)+(rolling?' 掷骰中':' 出发啦')
+    $('#message').textContent=''
+    $('#points').textContent=rolling?'掷骰中':'移动中'
+    $('#detail').hidden=true
+    const skip=button('跳过动画',city.skip)
+    skip.dataset.skip='1'
+    $('#actions').replaceChildren(skip)
+    const route=[player(old.data,s.turn).at,...s.track]
+    city.move(route,s.turn,performance.now()+(rolling?540:0),ready)
+  }else{
+    if(changed&&s.track.length)city.burst(s.track.at(-1),'land')
+    ready()
   }
 }
-populate()
+new ResizeObserver(([entry])=>{
+  document.documentElement.style.setProperty('--promptHeight',entry.target.offsetHeight+'px')
+}).observe($('.prompt'))
 const link=bridge(render,locks)
 $('#manage').onclick=()=>panel.book(me())
-$('#help').onclick=$('#how').onclick=panel.rules
+$('#help').onclick=panel.rules
+$('#menu').onclick=panel.options
+$('#history').onclick=panel.history
 for(const kind of Object.keys(decks))$('#'+kind).onclick=()=>panel.news(kind)
 $('#offer').onclick=()=>panel.trade()
 $('#role').onclick=panel.wardrobe
 $('#sound').onclick=()=>{
   const mute=audioSwitch()
-  $('#sound').textContent=mute?'音效关':'音效开'
-  $('#sound').setAttribute('aria-pressed',!mute)
+  $('#sound').title=mute?'开启音效':'关闭音效'
+  $('#sound').setAttribute('aria-pressed',String(!mute))
+  toast(mute?'音效已关闭':'音效已开启')
 }
 $('#exit').onclick=()=>link.back()
+document.addEventListener('click',e=>{if(e.target.closest('button:not(#sound):not(:disabled)'))cue('tap')})
