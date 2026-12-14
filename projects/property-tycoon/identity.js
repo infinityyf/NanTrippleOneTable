@@ -19,7 +19,7 @@ export const avatarIndex=value=>Number.isInteger(value)&&value>=0&&value<=7?valu
 export const playerTitle=p=>'第 '+p.seat+' 席 · 局内 ID '+p.id+' · 头像编号 '+(avatarIndex(p.avatar)??'未知')
 
 // Static line art in the board's palette. Numeric avatar references never become URLs.
-const styles=[
+export const styles=[
   ['#f6d985','#f4cba7','#353f40','M10 23Q6 7 22 6Q40 3 38 23L27 14Q20 20 10 23Z'],
   ['#b0d9e7','#e9ae7f','#473731','M8 27Q3 9 22 5Q40 3 40 24L34 22L28 14L23 19L16 16L12 25Z'],
   ['#b6d9aa','#cf8864','#303c3b','M10 24Q4 21 7 14Q6 8 13 9Q16 1 23 5Q31 0 34 8Q43 9 39 18L37 24L33 17L13 17Z'],
