@@ -1,0 +1,10 @@
+{
+  "id": "dice",
+  "version": "1.1.0",
+  "name": "骰子工坊",
+  "description": "从四面骰到百分骰，和伙伴一起掷骰、记录与计分。",
+  "genre": "自由桌面",
+  "driver": "dice-v1",
+  "sdk": 1,
+  "theme": "cubes"
+}
