@@ -1,4 +1,4 @@
-export type Player = { id: string; name: string; avatar: number; seat: number | null }
+export type Player = { bot?: true; id: string; name: string; avatar: number; seat: number | null }
 export interface GameView<T> {
   matchId: string
   roomId: string
@@ -17,6 +17,7 @@ export interface GameView<T> {
     entry?: string
     bundleId?: string
     resourceFormat?: 1
+    bot?: 1
     minPlayers: number
     maxPlayers: number
   }

@@ -11,7 +11,6 @@ async (page) => {
     await page.goto(base)
     await page.getByText('星辰骰', { exact: true }).click({ timeout: 4500 })
     await page.locator('dialog button.primary').click()
-    await click('准备')
     await click('开始游戏')
     const game = page.frameLocator('iframe')
     await game.getByText('掷 D20').click({ timeout: 6000 })

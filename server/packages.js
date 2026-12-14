@@ -36,7 +36,13 @@ export const packet = z
       })
       .optional(),
     worker: z.string().min(1).max(1048576),
-    contract: z.strictObject({ min: count, max: count, action: schema, view: schema }),
+    contract: z.strictObject({
+      min: count,
+      max: count,
+      bot: z.literal(1).optional(),
+      action: schema,
+      view: schema,
+    }),
   })
   .refine(
     (x) =>

@@ -778,7 +778,7 @@
     "/api/v1/rooms/select": {
       "post": {
         "operationId": "rooms_select",
-        "summary": "更换游戏并重置座位与准备",
+        "summary": "更换游戏并重置座位",
         "tags": [
           "rooms"
         ],
@@ -869,10 +869,57 @@
         }
       }
     },
+    "/api/v1/rooms/bot": {
+      "post": {
+        "operationId": "rooms_bot",
+        "summary": "在指定空席加入或移除机器人",
+        "tags": [
+          "rooms"
+        ],
+        "x-access": "member",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/rooms_botRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/rooms_botResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求失败，参见 error.code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/rooms/ready": {
       "post": {
         "operationId": "rooms_ready",
-        "summary": "设置本席准备状态",
+        "summary": "兼容旧版，入座自动就绪，此请求不改变状态",
         "tags": [
           "rooms"
         ],
@@ -1748,6 +1795,10 @@
                 "type": "number",
                 "const": 1
               },
+              "bot": {
+                "type": "number",
+                "const": 1
+              },
               "minPlayers": {
                 "type": "integer",
                 "minimum": -9007199254740991,
@@ -1788,6 +1839,10 @@
           "me": {
             "type": "object",
             "properties": {
+              "bot": {
+                "type": "boolean",
+                "const": true
+              },
               "id": {
                 "type": "string"
               },
@@ -1825,6 +1880,10 @@
             "items": {
               "type": "object",
               "properties": {
+                "bot": {
+                  "type": "boolean",
+                  "const": true
+                },
                 "id": {
                   "type": "string"
                 },
@@ -2066,6 +2125,10 @@
                       "type": "number",
                       "const": 1
                     },
+                    "bot": {
+                      "type": "number",
+                      "const": 1
+                    },
                     "minPlayers": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -2251,6 +2314,10 @@
                   "type": "number",
                   "const": 1
                 },
+                "bot": {
+                  "type": "number",
+                  "const": 1
+                },
                 "minPlayers": {
                   "type": "integer",
                   "minimum": -9007199254740991,
@@ -2359,6 +2426,10 @@
                             "type": "number",
                             "const": 1
                           },
+                          "bot": {
+                            "type": "number",
+                            "const": 1
+                          },
                           "minPlayers": {
                             "type": "integer",
                             "minimum": -9007199254740991,
@@ -2456,6 +2527,38 @@
                         "seat",
                         "ready",
                         "online"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "bots": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "seat": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "avatar": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "ready": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "seat",
+                        "name",
+                        "avatar",
+                        "ready"
                       ],
                       "additionalProperties": false
                     }
@@ -2575,6 +2678,7 @@
                   "game",
                   "matchId",
                   "members",
+                  "bots",
                   "requests",
                   "invites",
                   "messages"
@@ -3343,6 +3447,49 @@
         ],
         "additionalProperties": false
       },
+      "rooms_botRequest": {
+        "type": "object",
+        "properties": {
+          "roomId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "seat": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12
+          },
+          "add": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "roomId",
+          "revision",
+          "seat",
+          "add"
+        ],
+        "additionalProperties": false
+      },
+      "rooms_botResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false
+      },
       "rooms_readyRequest": {
         "type": "object",
         "properties": {
@@ -3712,6 +3859,10 @@
                 "type": "number",
                 "const": 1
               },
+              "bot": {
+                "type": "number",
+                "const": 1
+              },
               "minPlayers": {
                 "type": "integer",
                 "minimum": -9007199254740991,
@@ -3752,6 +3903,10 @@
           "me": {
             "type": "object",
             "properties": {
+              "bot": {
+                "type": "boolean",
+                "const": true
+              },
               "id": {
                 "type": "string"
               },
@@ -3789,6 +3944,10 @@
             "items": {
               "type": "object",
               "properties": {
+                "bot": {
+                  "type": "boolean",
+                  "const": true
+                },
                 "id": {
                   "type": "string"
                 },

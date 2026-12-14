@@ -39,14 +39,15 @@ fields 只在参数校验失败时出现。客户端依据 code 分支，中文 
 | 链接邀请 | `rooms/invite {roomId,uses:1}` | uses 默认为 1，范围 1 至 12。返回 token 仅此一次，放入 `/#invite/<token>`。链接和好友邀请 30 分钟失效 |
 | 预览与加入 | `invites/preview` 和 `invites/accept` 各传 `{token}` 或 `{inviteId}` | 二选一，链接须持有令牌。目标好友、房主或发送者可用 revoke 撤销适用的邀请 |
 | 房号申请 | `rooms/apply {code}` → 房主 `rooms/review {roomId,userId,allow}` | code 是六位字符串，申请保留 5 分钟，审批列表只发给房主 |
-| 选游戏 | `rooms/select {roomId,revision,game:{id,version}}` | 仅房主、等待中。原成员保留，全部重新准备，房主默认坐 1 号位 |
-| 选座与准备 | `rooms/seat {roomId,revision,seat}` → `rooms/ready {roomId,revision,ready}` | seat 从 1 开始，null 旁观。每次重新读取 revision。玩家独立准备，观众不参与判定 |
+| 选游戏 | `rooms/select {roomId,revision,game:{id,version}}` | 仅房主、等待中。原成员保留，清空机器人和座位，房主默认坐 1 号位 |
+| 选座 | `rooms/seat {roomId,revision,seat}` | 从 1 开始，null 旁观。落座即就绪。旧 rooms/ready 请求兼容无操作 |
+| 机器人 | `rooms/bot {roomId,revision,seat,add}` | 房内成员在等待时指定空位添加或指定机器人移除。须 game.bot=1。room.bots 独立于真人成员 |
 | 房内消息 | `rooms/chat {roomId,text}` | 保留最近 60 条，最多 180 个代码单元。聊天本身不更新选座版本 |
-| 开局 | `rooms/start {roomId,revision}` | 仅房主。须达到最小人数，入座者全部准备，返回 matchId。已有活动局不能再开 |
+| 开局 | `rooms/start {roomId,revision}` | 仅房主。真人和机器人合计须达到最小人数，返回 matchId。已有活动局不能再开 |
 | 进入游戏 | `matches/claim {matchId}` → `matches/view {matchId,controller}` | 本席显式获取控制，观众 controller=null。进入 `/play/<matchId>` 时由宿主处理连接。允许直接访问后手动接管 |
 | 执行动作 | `matches/act {matchId,controller,window,commandId,action}` | 当前控制者专用。action 必须满足驱动 Schema，返回 {commandId,window,finished} |
 | 查回执 | `matches/receipt {matchId,commandId}` | 仅本局本人的已提交命令，在仍是房间成员时可用 |
-| 结算与返回 | 驱动返回 scores 自动结束，或房主 `matches/abort {matchId}` | 结果写入开局名单。中止不计分。成员留在原房，所有准备状态重置 |
+| 结算与返回 | 驱动返回 scores 自动结束，或房主 `matches/abort {matchId}` | 结果写入开局名单。中止不计分。成员留在原房，原有座位保持就绪 |
 | 房主管理 | `rooms/transfer {roomId,revision,userId}` | 接收者须为当前成员。主动离房时优先交给在线成员 |
 | 离开与解散 | `rooms/leave` 或房主 `rooms/close`，均传 `{roomId,revision}` | 活动对局只允许旁观者主动离房。游戏玩家可返回等待页面，结束后再离房。最后一人离开即关闭 |
 
@@ -70,7 +71,7 @@ fields 只在参数校验失败时出现。客户端依据 code 分支，中文 
 
 宿主登录后连接同源 `/api/v1/live`，线上走 WSS。握手须有有效 Cookie、匹配的 Origin 和 Host。服务端向相关成员发送 `{"type":"sync"}`，仅表示刷新。连接建立后也会发一次。大厅拉 state，游戏页拉 matches/view。不要用 WebSocket 提交业务命令或主动发文本心跳。服务端约每 15 秒进行协议 Ping，连接数每账号最多 10 条。
 
-客户端断开后从 400 毫秒退避到 8 秒重新连接，每 30 秒及页面恢复时主动同步。服务端不依赖消息历史，客户端可随时以个人快照覆盖本地状态。大约每 15 秒执行成员检查，有其他在线成员时离线房主超过 90 秒转让，等待中的离线成员超过 10 分钟释放。进行中的席位持续保留。全员离线超过 24 小时会中止并关闭房间。没有自动机器人补位。重启后的恢复依赖数据库、同一规则版本和有效账号。
+客户端断开后从 400 毫秒退避到 8 秒重新连接，每 30 秒及页面恢复时主动同步。服务端不依赖消息历史，客户端可随时以个人快照覆盖本地状态。大约每 15 秒执行成员检查，有其他在线成员时离线房主超过 90 秒转让，等待中的离线成员超过 10 分钟释放。进行中的席位持续保留。全员离线超过 24 小时会中止并关闭房间。离线不会自动补机器人。重启后的恢复依赖数据库、同一规则版本和有效账号。
 
 ## 5　错误处理表
 
@@ -80,7 +81,7 @@ fields 只在参数校验失败时出现。客户端依据 code 分支，中文 
 | 401 | BAD_LOGIN、UNAUTHORIZED | 检查账号或重新登录 |
 | 403 | HOST、BAD_ORIGIN、FORBIDDEN、HOST_ONLY、NO_ROOM、NOT_FRIEND、SPECTATOR、CONTROL_LOST、NOT_OWNER | 校验站点、资源、角色与控制权。控制丢失时经本人确认再接管 |
 | 404 / 410 | NO_PLAYER、NOT_FOUND、NO_REQUEST、ROOM_GONE、INVITE_INVALID、NO_RECEIPT、NO_MATCH、RELEASE_UNAVAILABLE | 刷新状态，按实际情况申请新邀请或选择可用版本。回执例外见前节 |
-| 409 | TAKEN、FRIEND_EXISTS、DUPLICATE、IMMUTABLE、ALREADY_IN_ROOM、ROOM_FULL、NO_GAME、NO_SEAT、BAD_SEAT、PLAYER_COUNT、NOT_READY、PLAYING、ENDED | 资源状态冲突，先查看实际状态再决定下一步 |
+| 409 | TAKEN、FRIEND_EXISTS、DUPLICATE、IMMUTABLE、ALREADY_IN_ROOM、ROOM_FULL、NO_GAME、NO_SEAT、BAD_SEAT、PLAYER_COUNT、NO_BOTS、NO_BOT、PLAYING、ENDED | 资源状态冲突，先查看实际状态再决定下一步 |
 | 409 | OCCUPIED、STALE_ROOM、STALE_WINDOW、ID_REUSED、SAVE_CHANGED、INVALID_CARD、OUT_OF_TURN | 禁止盲重试。重新获取可见状态或解决版本冲突 |
 | 413 / 429 | TOO_LARGE、STATE_LIMIT、SAVE_LIMIT、QUEUE_FULL、RATE_LIMIT、BUSY、RULE_BUSY | 缩小内容，等待容量或退避。联系维护者处理驱动状态超限 |
 | 500 / 502 / 503 | INTERNAL、BAD_RESULTS、BAD_PROJECTION、PRIVATE_LEAK、DRIVER_MISSING、RULE_UNAVAILABLE | 停止自动推进并保留错误码。检查对应版本，敏感信息不写客户端日志 |

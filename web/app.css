@@ -458,6 +458,11 @@ form,
   grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
   gap: 12px;
 }
+/* Keep five- and six-seat tables on two balanced rows at desktop width. */
+.seats:has(> :nth-child(5):last-child),
+.seats:has(> :nth-child(6):last-child) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(130px, 30%)), 1fr));
+}
 .seat {
   padding: 17px 10px;
   display: grid;
@@ -472,6 +477,30 @@ form,
 }
 .seat b {
   max-width: 100%;
+}
+.seat.vacant {
+  padding: 8px;
+  grid-template-rows: 1fr auto;
+}
+.seat.bot {
+  padding: 10px;
+  border: 1px solid #79c9df66;
+  background: #79c9df09;
+  color: #ace3ed;
+}
+.take-seat {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+  background: transparent;
+  border-color: transparent;
+  gap: 4px;
+}
+.bot-action {
+  font-size: 13px;
+  min-height: 36px;
+  padding: 6px 12px;
+  color: #ace3ed;
 }
 .seat.mine {
   border: 1px solid #ccf6809e;

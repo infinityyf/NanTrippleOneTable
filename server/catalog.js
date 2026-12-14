@@ -56,6 +56,7 @@ export function install(
   const text = JSON.stringify({
     ...m,
     minPlayers: contract.min,
+    bot: contract.bot,
     maxPlayers: contract.max,
     bundleId,
     resourceFormat: resources?.format,

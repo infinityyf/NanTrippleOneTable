@@ -13,7 +13,6 @@ async page=>{
  await click('注册并登录')
  await page.locator('dialog').getByRole('button',{name:'创建房间'}).click()
  const room=await page.getByRole('heading',{name:/房间 \d+/}).innerText()
- await click('准备')
  await click('开始游戏')
  await page.frameLocator('iframe').getByRole('button',{name:'D20',exact:true}).click()
  await page.frameLocator('iframe').getByText(/投出了/).waitFor()

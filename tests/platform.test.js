@@ -53,7 +53,6 @@ function client() {
       headers: { Cookie: cookie, Origin: app.origin },
     })
   call.guards = async () => guard(await call.room())
-  call.ready = async () => call('rooms/ready', { ...(await call.guards()), ready: true })
   call.select = async (id) => call('rooms/select', { ...(await call.guards()), game: game(id) })
   return call
 }
@@ -133,13 +132,14 @@ test('跨站桌游平台 · HTTP 和 SQLite 集成', {skip: !existsSync('samples
     assert.equal((await d.room()).members.length, 4)
     await a('rooms/start', await a.guards(), 409)
   })
-  await t.test('抢座、旧请求、保留准备状态', async () => {
+  await t.test('抢座、旧请求、落座自动就绪', async () => {
     const base = await b.guards()
     await b('rooms/seat', { ...base, seat: 2 })
     await c('rooms/seat', { ...base, seat: 2 }, 409)
     await c('rooms/seat', { ...(await c.guards()), seat: 2 }, 409)
-    await a.ready()
-    await b.ready()
+    await a('rooms/ready', { ...(await a.guards()), ready: false })
+    assert.ok((await a.room()).members.every((p) => p.ready === !!p.seat))
+    await a('rooms/bot', { ...(await a.guards()), seat: 3, add: true }, 409)
   })
   let ma, mb, first, old, matchId
   await t.test('重复开局、密选投影、动作去重、旁观和存档隔离', async () => {
@@ -215,8 +215,6 @@ test('跨站桌游平台 · HTTP 和 SQLite 集成', {skip: !existsSync('samples
     await a.select('gomoku')
     assert.equal((await a.room()).messages[0].text, '原房继续')
     await c('rooms/seat', { ...(await c.guards()), seat: 2 })
-    await c.ready()
-    await a.ready()
     const m = await a('rooms/start', await a.guards())
     assert.notEqual(m.matchId, matchId)
     assert.equal((await a('saves/read', { ...m, slot: 'ui' })).revision, 0)
@@ -234,7 +232,6 @@ test('跨站桌游平台 · HTTP 和 SQLite 集成', {skip: !existsSync('samples
     }
     assert.equal((await b('matches/view', m)).results[0].score, 1)
     await a.select('dice')
-    await a.ready()
     const solo = await a('rooms/start', await a.guards())
     const seat = await a('matches/claim', solo)
     await a('matches/act', {

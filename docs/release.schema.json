@@ -178,6 +178,10 @@
           "minimum": 1,
           "maximum": 12
         },
+        "bot": {
+          "type": "number",
+          "const": 1
+        },
         "action": {
           "type": "object",
           "propertyNames": {

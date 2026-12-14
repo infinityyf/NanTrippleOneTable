@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { ensure, Problem, hash } from './security.js'
 
 const failure = () => new Problem(503, 'RULE_UNAVAILABLE', '此游戏的规则进程暂不可用')
+const decision = z.strictObject({ action: z.record(z.string(), z.json()).nullable() })
 const reply = z.union([
   z.strictObject({
     error: z.strictObject({ code: z.string().regex(/^[A-Z_]{2,40}$/), message: z.string().min(1).max(160) }),
@@ -22,6 +23,10 @@ function decode(data, req) {
   try {
     const raw = JSON.parse(data)
     bounded(raw)
+    if (req.op === 'bot') {
+      if (Buffer.byteLength(data) > 32768) throw failure()
+      return decision.parse(raw)
+    }
     result = reply.parse(raw)
   } catch {
     throw failure()

@@ -109,6 +109,7 @@ output(
         events: 'catalog',
         modes: ['online', 'draining', 'maintenance', 'offline'],
       },
+      bots: { format: 1, endpoint: '/api/v1/rooms/bot', operation: 'bot' },
       drivers: [],
       releaseSchema: '/release.schema.json',
       resources: {

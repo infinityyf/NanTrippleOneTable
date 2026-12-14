@@ -164,6 +164,7 @@ if (mode === 'external') {
     assert(!m.theme || m.theme === theme)
     assert(!theme || ['cards', 'stones', 'cubes'].includes(theme))
     const { min, max, view, action } = p.contract
+    assert(!Object.hasOwn(p.contract, 'bot') || p.contract.bot === 1, '不支持的机器人协议')
     assert(
       Number.isInteger(min) && Number.isInteger(max) && min >= 1 && max <= 12 && min <= max && view && action,
     )

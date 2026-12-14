@@ -40,10 +40,8 @@ async (page) => {
     await b.locator('dialog').getByRole('button', { name: '进入房间' }).click()
     await click(b, '2 号位')
     await a.getByText('Bob', { exact: true }).first().waitFor()
-    step = 'ready'
-    await click(b, '准备')
-    await a.getByText('2 号 · 已准备').waitFor()
-    await click(a, '准备')
+    step = 'auto seat'
+    await a.getByText('2 号 · 已入座').waitFor()
     await a.screenshot({ path: 'output/playwright/room.png' })
     step = 'match'
     await click(a, '开始游戏')
@@ -68,7 +66,6 @@ async (page) => {
     await click(a, '更换游戏')
     await a.locator('dialog button').filter({ hasText: '骰子工坊' }).click()
     await a.getByText('骰子工坊', { exact: true }).waitFor()
-    await click(a, '准备')
     await click(a, '开始游戏')
     step = 'dice and save'
     await click(fa, 'D20')

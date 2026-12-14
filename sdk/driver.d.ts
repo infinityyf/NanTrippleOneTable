@@ -5,7 +5,9 @@ export interface RuleDriver<State, Action, View> {
   max: number
   action: ZodType<Action>
   view: ZodType<View>
-  setup(context: { seats: number[] }): State
+  /** Decide using only the private view for this seat. Null waits for the next update. */
+  bot?(view: View, seat: number): Action | null
+  setup(context: { seats: number[]; bots?: number[] }): State
   project(state: State, seat: number | null): View
   /** Mutate only state. Private responses must leave every other view unchanged. */
   reduce(state: State, command: { seat: number; action: Action }):

@@ -34,6 +34,7 @@ export const manifest = obj({
   sdk: z.literal(1),
 })
 export const game = manifest.extend({
+  bot: z.literal(1).optional(),
   minPlayers: int,
   maxPlayers: int,
   resourceFormat: z.literal(1).optional(),
@@ -54,6 +55,7 @@ const room = obj({
   game: game.nullable(),
   matchId: maybeId,
   members: z.array(member),
+  bots: z.array(obj({ seat: int, name: str, avatar: int, ready: z.literal(true) })),
   requests: z.array(player),
   invites: z.array(obj({ id, target: maybeId, expires: int, remaining: int })),
   messages: z.array(obj({ id: int, uid: id, text: str, created: int })),
@@ -68,7 +70,7 @@ const lobby = obj({
     obj({ id, game: gameId, version, seat: int, score: int.nullable(), reason: str, ended: int }),
   ),
 })
-const actor = obj({ id: str, name: str, avatar: int, seat: int.nullable() })
+const actor = obj({ bot: z.literal(true).optional(), id: str, name: str, avatar: int, seat: int.nullable() })
 export const view = obj({
   matchId: id,
   roomId: id,
@@ -172,9 +174,10 @@ export const api = {
   ),
   'invites/accept': spec('兑换邀请进入房间', ticket),
   'invites/revoke': spec('撤销或拒绝邀请', obj({ inviteId: id })),
-  'rooms/select': spec('更换游戏并重置座位与准备', obj({ ...guarded, game: choice }), ok, 'host'),
+  'rooms/select': spec('更换游戏并重置座位', obj({ ...guarded, game: choice }), ok, 'host'),
   'rooms/seat': spec('选择空位或切换为旁观', obj({ ...guarded, seat: int.positive().nullable() })),
-  'rooms/ready': spec('设置本席准备状态', obj({ ...guarded, ready: bool })),
+  'rooms/bot': spec('在指定空席加入或移除机器人', obj({ ...guarded, seat: int.min(1).max(12), add: bool })),
+  'rooms/ready': spec('兼容旧版，入座自动就绪，此请求不改变状态', obj({ ...guarded, ready: bool })),
   'rooms/chat': spec('发送同房短消息', obj({ ...roomId, text: trimmed(180) })),
   'rooms/transfer': spec('转移房主', obj({ ...guarded, userId: id }), ok, 'host'),
   'rooms/leave': spec('退出房间，进行中的玩家须先结束对局', obj(guarded)),

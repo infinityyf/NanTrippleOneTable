@@ -30,19 +30,22 @@ function canonical(data) {
 export function startMatch({ db, room, now, compute }) {
   ensure(room.game, 'NO_GAME', '请先选择游戏')
   const game = release(db, room.game, room.version, true)
-  const players = db.all('SELECT * FROM members WHERE room=? AND seat IS NOT NULL ORDER BY seat', room.id)
+  const players = db.all(
+    'SELECT uid,seat FROM members WHERE room=? AND seat IS NOT NULL ORDER BY seat',
+    room.id,
+  )
+  const bots = db.all('SELECT seat FROM room_bots WHERE room=? ORDER BY seat', room.id).map((p) => p.seat)
+  ensure(!bots.length || game.bot, 'NO_BOTS', '当前游戏版本不支持机器人')
+  const seats = [...players.map((p) => p.seat), ...bots].sort((a, b) => a - b)
   ensure(
-    players.length >= game.minPlayers && players.length <= game.maxPlayers,
+    seats.length >= game.minPlayers &&
+      seats.length <= game.maxPlayers &&
+      new Set(seats).size === seats.length,
     'PLAYER_COUNT',
     '请检查入座人数',
   )
-  ensure(
-    players.every((p) => p.ready),
-    'NOT_READY',
-    '请所有入座玩家准备',
-  )
   const id = uid()
-  const { state, views } = compute(game, { op: 'setup', seats: players.map((p) => p.seat) })
+  const { state, views } = compute(game, { op: 'setup', seats, ...(game.bot ? { bots } : {}) })
   db.run(
     'INSERT INTO matches(id,room,game,version,state,views,created) VALUES(?,?,?,?,?,?,?)',
     id,
@@ -54,6 +57,8 @@ export function startMatch({ db, room, now, compute }) {
     now,
   )
   for (const p of players) db.run('INSERT INTO participants(match,uid,seat) VALUES(?,?,?)', id, p.uid, p.seat)
+  for (const seat of bots) db.run('INSERT INTO match_bots(match,seat) VALUES(?,?)', id, seat)
+  if (bots.length) wakeBots(db, id, now)
   return { matchId: id }
 }
 export function finish(db, m, reason, now) {
@@ -62,8 +67,102 @@ export function finish(db, m, reason, now) {
     'ENDED',
     '对局已经结束',
   )
-  db.run('UPDATE members SET ready=0 WHERE room=?', m.room)
   db.run('UPDATE rooms SET updated=max(updated+1,?) WHERE id=?', now, m.room)
+}
+
+export function botProfile(seat) {
+  return { seat, name: '机器人 ' + seat, avatar: (seat + 3) % 8 }
+}
+
+const seatList = (db, id) =>
+  db.all('SELECT seat FROM roster WHERE match=? ORDER BY seat', id).map((p) => p.seat)
+
+// Every public change invalidates pending decisions. Private changes only wake their author.
+function wakeBots(db, match, now, seat = null) {
+  db.run(
+    'UPDATE match_bots SET ticket=hex(randomblob(16)),due=?,failures=0 WHERE match=? AND (? IS NULL OR seat=?)',
+    now + 450,
+    match,
+    seat,
+    seat,
+  )
+}
+
+function applyAction({ db, compute, notify, now }, game, m, seats, actor, action) {
+  const before = projections(db, compute, game, m, seats)
+  const { state, views, out } = compute(game, {
+    op: 'act',
+    state: JSON.parse(m.state),
+    seats,
+    seat: actor,
+    action,
+  })
+  const serialized = validateState(state)
+  if (out.private) {
+    for (const [index, seat] of [null, ...seats].entries()) {
+      if (seat !== actor)
+        ensure(
+          JSON.stringify(canonical(before[index])) === JSON.stringify(canonical(views[index])),
+          'PRIVATE_LEAK',
+          '私密操作改变了他人视图',
+          500,
+        )
+    }
+  }
+  const next = m.window + (out.private ? 0 : 1)
+  const ack = { window: next, finished: !!out.scores }
+  db.run(
+    'UPDATE matches SET state=?,views=?,window=? WHERE id=?',
+    serialized,
+    JSON.stringify(views),
+    next,
+    m.id,
+  )
+  if (out.scores) {
+    const list = db.all('SELECT uid,seat FROM roster WHERE match=? ORDER BY seat', m.id)
+    ensure(
+      !out.private &&
+        Array.isArray(out.scores) &&
+        out.scores.length === list.length &&
+        out.scores.every(Number.isSafeInteger),
+      'BAD_RESULTS',
+      '结算格式错误',
+      500,
+    )
+    list.forEach((row, i) =>
+      row.uid
+        ? db.run('UPDATE participants SET score=? WHERE match=? AND uid=?', out.scores[i], m.id, row.uid)
+        : db.run('UPDATE match_bots SET score=? WHERE match=? AND seat=?', out.scores[i], m.id, row.seat),
+    )
+    finish(db, m, 'finished', now)
+  }
+  if (!ack.finished && game.bot) wakeBots(db, m.id, now, out.private ? actor : null)
+  if (!out.private) notify.room(m.room)
+  return { ack, private: out.private }
+}
+
+// Called only by the server scheduler, never through a client-supplied identity.
+// createRuntime re-enters here after each isolated computation, including before commit.
+export function playBot(c, { match, seat, ticket }) {
+  const { db, now, compute } = c
+  const m = db.one(
+    'SELECT m.* FROM matches m JOIN match_bots b ON b.match=m.id WHERE m.id=? AND b.seat=? AND b.ticket=? AND m.ended IS NULL',
+    match,
+    seat,
+    ticket,
+  )
+  if (!m) return
+  admit(db, m.game, { continuing: true, now })
+  const game = release(db, m.game, m.version)
+  ensure(game.bot === 1, 'NO_BOTS', '当前版本不支持机器人')
+  const seats = seatList(db, match)
+  const view = projections(db, compute, game, m, seats)[seats.indexOf(seat) + 1]
+  const { action } = compute(game, { op: 'bot', seats, seat, view })
+  if (action === null) {
+    db.run('UPDATE match_bots SET due=NULL,ticket=NULL,failures=0 WHERE match=? AND seat=?', match, seat)
+    return
+  }
+  applyAction(c, game, m, seats, seat, action)
 }
 
 export function matchCall({ db, op, b, user, key, now, room, notify, compute }) {
@@ -79,16 +178,19 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute }) 
   if (op === 'matches/view') {
     // Spectators joining mid-match never inherit a former player's seat.
     const asActor = (a) => ({
+      ...(a.bot ? { bot: true } : {}),
       id: subject(game.id, a.id),
       name: a.name,
       avatar: a.avatar,
       seat: a.seat ?? null,
     })
     const me = asActor({ ...db.one('SELECT id,name,avatar FROM users WHERE id=?', user), seat: p?.seat })
-    const rows = db.all(
-      'SELECT users.id,name,avatar,seat,score FROM participants JOIN users ON users.id=uid WHERE match=? ORDER BY seat',
-      m.id,
-    )
+    const rows = db
+      .all(
+        'SELECT users.id,name,avatar,seat,score FROM roster LEFT JOIN users ON users.id=uid WHERE match=? ORDER BY seat',
+        m.id,
+      )
+      .map((a) => (a.id ? a : { ...a, ...botProfile(a.seat), id: 'bot:' + m.id + ':' + a.seat, bot: true }))
     return {
       matchId: m.id,
       roomId: m.room,
@@ -150,54 +252,8 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute }) 
     }
     ensure(!m.ended, 'ENDED', '对局已结束')
     ensure(m.window === b.window, 'STALE_WINDOW', '局面已更新，请重新选择')
-    const seats = db
-      .all('SELECT seat FROM participants WHERE match=? ORDER BY seat', m.id)
-      .map((row) => row.seat)
-    const before = projections(db, compute, game, m, seats)
-    const { state, views, out } = compute(game, {
-      op: 'act',
-      state: JSON.parse(m.state),
-      seats,
-      seat: p.seat,
-      action: b.action,
-    })
-    const serialized = validateState(state)
-    if (out.private) {
-      for (const [index, seat] of [null, ...seats].entries()) {
-        if (seat !== p.seat)
-          ensure(
-            JSON.stringify(canonical(before[index])) === JSON.stringify(canonical(views[index])),
-            'PRIVATE_LEAK',
-            '私密操作改变了他人视图',
-            500,
-          )
-      }
-    }
-    const next = m.window + (out.private ? 0 : 1)
-    const ack = { commandId: b.commandId, window: next, finished: !!out.scores }
-    db.run(
-      'UPDATE matches SET state=?,views=?,window=? WHERE id=?',
-      serialized,
-      JSON.stringify(views),
-      next,
-      m.id,
-    )
-    if (out.scores) {
-      const list = db.all('SELECT uid FROM participants WHERE match=? ORDER BY seat', m.id)
-      ensure(
-        !out.private &&
-          Array.isArray(out.scores) &&
-          out.scores.length === list.length &&
-          out.scores.every(Number.isSafeInteger),
-        'BAD_RESULTS',
-        '结算格式错误',
-        500,
-      )
-      list.forEach((row, i) =>
-        db.run('UPDATE participants SET score=? WHERE match=? AND uid=?', out.scores[i], m.id, row.uid),
-      )
-      finish(db, m, 'finished', now)
-    }
+    const step = applyAction({ db, compute, notify, now }, game, m, seatList(db, m.id), p.seat, b.action)
+    const ack = { commandId: b.commandId, ...step.ack }
     db.run(
       'INSERT INTO receipts VALUES(?,?,?,?,?)',
       m.id,
@@ -206,8 +262,7 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute }) 
       fingerprint,
       JSON.stringify(ack),
     )
-    if (out.private) notify.user(user)
-    else notify.room(m.room)
+    if (step.private) notify.user(user)
     return ack
   }
   if (op === 'saves/list')
@@ -260,4 +315,61 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute }) 
     now,
   )
   return { revision, data: b.data, updated: now }
+}
+
+// A persisted ticket is consumed once. Never hold SQLite locks during a worker call.
+// Bound both process fan-out and polling. A broken strategy backs off independently.
+export function scheduleBots(db, transact, batch) {
+  const busy = new Map()
+  // A game has four rule slots. Keep at least two available for interactive requests.
+  const perGame = new Map()
+  const run = async (job) => {
+    let notify
+    try {
+      await transact((compute) => {
+        notify = batch()
+        playBot({ db, compute, notify, now: Date.now() }, job)
+      })
+      notify.flush()
+    } catch (e) {
+      const delay = Math.min(30000, 500 * 2 ** Math.min(6, job.failures))
+      const result = db.run(
+        'UPDATE match_bots SET failures=failures+1,due=? WHERE match=? AND seat=? AND ticket=?',
+        Date.now() + delay,
+        job.match,
+        job.seat,
+        job.ticket,
+      )
+      if (result.changes && !job.failures) console.warn('bot paused', job.game, e.code ?? 'RULE_UNAVAILABLE')
+    }
+  }
+  const tick = () => {
+    if (busy.size >= 8) return
+    const due = db.all(
+      'SELECT b.match,b.seat,b.ticket,b.failures,m.game FROM match_bots b JOIN matches m ON b.match=m.id WHERE b.due<=? ORDER BY b.due LIMIT 128',
+      Date.now(),
+    )
+    for (const job of due) {
+      const active = perGame.get(job.game) ?? 0
+      if (busy.has(job.match) || active >= 2) continue
+      perGame.set(job.game, active + 1)
+      busy.set(
+        job.match,
+        run(job)
+          .catch(() => console.warn('bot retry could not be saved', job.game))
+          .finally(() => {
+            busy.delete(job.match)
+            const left = perGame.get(job.game) - 1
+            if (left) perGame.set(job.game, left)
+            else perGame.delete(job.game)
+          }),
+      )
+      if (busy.size >= 8) break
+    }
+  }
+  const timer = setInterval(tick, 60).unref()
+  return async () => {
+    clearInterval(timer)
+    await Promise.allSettled(busy.values())
+  }
 }

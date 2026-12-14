@@ -14,7 +14,6 @@ async (page) => {
     await p.locator('[name=password]').fill('sample-'+id)
     await click('注册并登录')
     await p.locator('dialog').getByRole('button',{name:'创建房间'}).click()
-    await click('准备')
     await click('开始游戏')
     const frame=p.frameLocator('iframe')
     await frame.getByRole('button',{name:'加一分'}).click()

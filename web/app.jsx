@@ -399,7 +399,7 @@ function App() {
           )}
           {modal.type === 'switch' && (
             <>
-              <p>更换游戏后需重新选座和准备。</p>
+              <p>换桌后移除机器人，其他成员需重新选座。</p>
               {data.games.map((g) => (
                 <button class="wide" onClick={() => choose(g)}>
                   {g.name} · {count(g)}
@@ -539,7 +539,7 @@ function Home({ maintenance, r, owner, data, open, protect, choose, run }) {
             onClick={() =>
               r && owner && !r.matchId
                 ? open('confirm', {
-                    message: '将房间游戏设为' + g.name + '，清空准备并重新选座？',
+                    message: '将房间游戏设为' + g.name + '，移除机器人并重新选座？',
                     action: () => choose(g),
                   })
                 : choose(g)
@@ -589,7 +589,8 @@ function Room({ maintenance, r, me, owner, roomId, guard, open, run, mutate }) {
     )
   const self = r.members.find((p) => p.id === me.id)
   const occupied = r.members.filter((p) => p.seat)
-  const ready = r.game && occupied.length >= r.game.minPlayers && occupied.every((p) => p.ready)
+  const seated = occupied.length + r.bots.length
+  const changeBot = (seat, add) => mutate('rooms/bot', { ...guard, seat, add })
   const confirm = (message, action) => open('confirm', { message, action })
   return (
     <div class="columns">
@@ -644,24 +645,57 @@ function Room({ maintenance, r, me, owner, roomId, guard, open, run, mutate }) {
           {r.game && (!maintenance || r.matchId) && (
             <div class="seats">
               {Array.from({ length: r.game.maxPlayers }, (_, i) => {
-                const p = occupied.find((x) => x.seat === i + 1)
-                return p ? (
-                  <div class={'seat ' + (p.id === me.id ? 'mine' : '')}>
-                    <Avatar p={p} />
-                    <b>{p.name}</b>
-                    <small>
-                      {i + 1} 号 · {r.matchId ? '对局中' : p.ready ? '已准备' : '未准备'}
-                    </small>
+                const seat = i + 1
+                const p = occupied.find((x) => x.seat === seat)
+                const bot = r.bots.find((x) => x.seat === seat)
+                if (p)
+                  return (
+                    <div key={seat} class={'seat ' + (p.id === me.id ? 'mine' : '')}>
+                      <Avatar p={p} />
+                      <b>{p.name}</b>
+                      <small>
+                        {seat} 号 · {r.matchId ? '对局中' : '已入座'}
+                      </small>
+                    </div>
+                  )
+                if (bot)
+                  return (
+                    <div key={seat} class="seat bot">
+                      <Icon i="robot" size={28} />
+                      <b>{bot.name}</b>
+                      {r.matchId ? (
+                        <small>{seat} 号 · 对局中</small>
+                      ) : (
+                        <button
+                          class="bot-action"
+                          aria-label={'移除 ' + seat + ' 号位 AI'}
+                          onClick={() => changeBot(seat, false)}
+                        >
+                          移除 AI
+                        </button>
+                      )}
+                    </div>
+                  )
+                return (
+                  <div key={seat} class="seat vacant">
+                    <button
+                      class="take-seat"
+                      disabled={!!r.matchId}
+                      onClick={() => mutate('rooms/seat', { ...guard, seat })}
+                    >
+                      <Icon i="armchair" size={24} />
+                      {seat} 号位
+                    </button>
+                    {!!r.game.bot && !r.matchId && (
+                      <button
+                        class="bot-action"
+                        aria-label={seat + ' 号位添加 AI'}
+                        onClick={() => changeBot(seat, true)}
+                      >
+                        <Icon i="robot" size={16} /> 添加 AI
+                      </button>
+                    )}
                   </div>
-                ) : (
-                  <button
-                    disabled={!!r.matchId}
-                    onClick={() => mutate('rooms/seat', { ...guard, seat: i + 1 })}
-                    class="seat"
-                  >
-                    <Icon i="armchair" size={28} />
-                    {i + 1} 号位
-                  </button>
                 )
               })}
             </div>
@@ -692,21 +726,13 @@ function Room({ maintenance, r, me, owner, roomId, guard, open, run, mutate }) {
             !maintenance && (
               <div class="actions">
                 {self.seat ? (
-                  <>
-                    <button
-                      class={self.ready ? '' : 'primary'}
-                      onClick={() => mutate('rooms/ready', { ...guard, ready: !self.ready })}
-                    >
-                      {self.ready ? '取消准备' : '准备'}
-                    </button>
-                    <button onClick={() => mutate('rooms/seat', { ...guard, seat: null })}>转为旁观</button>
-                  </>
+                  <button onClick={() => mutate('rooms/seat', { ...guard, seat: null })}>转为旁观</button>
                 ) : (
                   <small>当前旁观，选择空位即可入座</small>
                 )}
                 {owner && (
                   <button
-                    disabled={!ready}
+                    disabled={seated < r.game.minPlayers}
                     class="primary"
                     onClick={() => mutate('rooms/start', guard, ({ matchId }) => joinGame(matchId))}
                   >
@@ -717,7 +743,9 @@ function Room({ maintenance, r, me, owner, roomId, guard, open, run, mutate }) {
             )
           )}
           {r.game && !maintenance && !r.matchId && (
-            <small>至少 {r.game.minPlayers} 人入座，所有玩家准备后由房主开始。</small>
+            <small>
+              已入座 {seated} / {r.game.maxPlayers} · 至少 {r.game.minPlayers} 人，入座即就绪，由房主开始。
+            </small>
           )}
           {r.game?.entry && (
             <p>第三方游戏由 {new URL(r.game.entry).host} 提供，会收到你的局内身份及个人视图。</p>

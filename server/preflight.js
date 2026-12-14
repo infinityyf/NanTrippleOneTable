@@ -26,7 +26,7 @@ export async function verifyRelease(db, id, version, { gameOrigin, attest = fals
   )
   ensure(r && !r.paused, 'NOT_AVAILABLE', '目标不存在或规则已暂停')
   const g = JSON.parse(r.manifest)
-  const { minPlayers, maxPlayers, bundleId, resourceFormat, ...m } = g
+  const { minPlayers, maxPlayers, bundleId, resourceFormat, bot, ...m } = g
   const compatibility = JSON.parse(r.compatibility)
   ensure(
     fingerprint(r.manifest, r.files, r.worker, r.contract, compatibility) === r.digest,
@@ -58,11 +58,19 @@ export async function verifyRelease(db, id, version, { gameOrigin, attest = fals
     }
   } else ensure(g.entry && attest, 'EXTERNAL_REVIEW', '必须先人工核验外站来源、嵌入与版本路径，附 --reviewed')
   const contract = JSON.parse(r.contract)
-  ensure(contract.min === minPlayers && contract.max === maxPlayers, 'BAD_CONTRACT', '规则人数不符')
+  ensure(
+    contract.min === minPlayers && contract.max === maxPlayers && contract.bot === bot,
+    'BAD_CONTRACT',
+    '规则人数不符',
+  )
   for (const n of new Set([minPlayers, maxPlayers])) {
     const seats = Array.from({ length: n }, (_, i) => i + 1)
     const run = (input) => execute(r.worker, input, { mode: process.env.NAN_RUNNER || 'local' })
-    const { state, views } = await run({ op: 'setup', seats })
+    const { state, views } = await run({ op: 'setup', seats, ...(bot ? { bots: [1] } : {}) })
+    if (bot) {
+      const { action } = await run({ op: 'bot', seats, seat: 1, view: views[1] })
+      if (action) await run({ op: 'act', state, seats, seat: 1, action })
+    }
     ensure(Buffer.byteLength(JSON.stringify(state)) <= 524288, 'STATE_LIMIT', '初始局面过大')
     const projection = await run({ op: 'project', seats, state })
     ensure(

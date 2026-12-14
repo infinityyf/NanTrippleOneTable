@@ -112,6 +112,10 @@ view.me.id 是游戏内稳定代号。me.seat 从 1 开始，旁观者为 null�
 3. 在自己的目录构建 dist/release.json。格式见 [发布包 Schema](release.schema.json)。format 为 1，manifest 无 entry，files 为静态文件，worker 为规则源码，contract 为 min、max 和 action、view 两份 JSON Schema。JSON 最大 2 MiB。可选顶层 resources 字段引用同目录下的资源文件，校验和缓存规则见[资源包](resources.md)。正式版本不可覆盖。浏览器 SDK 副本可以直接打入 client.js。
 4. 按 [工程边界](boundaries.md) 完成测试、签名和交付。维护者按游戏 ID 验签并暂存，预检后按[单款发布流程](game-updates.md)开放。候选版本不提供公开契约。正式开放后根据发现文档 contract 读取精确版本契约。公开模板在运行实例动态列出，离线基础 OpenAPI 不包含已安装的游戏数据。
 
+### 可选机器人接口
+
+当 discovery.bots.format 为 1 时，可在 contract 增加 bot: 1，开局 setup 额外提供 bots 席位数组。隔离进程收到 {op:'bot', seats, seat, view} 时只根据本席可见信息返回 {action} 或 {action:null}。普通 act 仍要验证动作。GameView.players 的机器人带 bot: true。平台负责调度和重启恢复。私密操作只更新本席，公开动作会废弃旧决策。
+
 ## 7　交付前检查
 
 签名游戏的 CI 候选按 [开发者主动同步](game-updates.md#开发者主动同步) 审核并签名。使用 discovery.updates 检测服务是否启用。只能在本项目签名环境请求检查，禁止把密钥、同步脚本或管理能力放入游戏页面和规则代码。

@@ -2,7 +2,7 @@ import { build } from 'esbuild'
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs'
 const icons =
-  'dice-five dice-three squares-four door-open users-three user-circle bell arrow-right arrow-left arrow-up-right plus sign-in magnifying-glass x users armchair paper-plane-right check copy link-simple user-plus sign-out caret-down cards spade club diamond heart crown star lightning sun planet leaf sparkle lock-key'.split(
+  'dice-five dice-three squares-four door-open users-three user-circle bell arrow-right arrow-left arrow-up-right plus sign-in magnifying-glass x users robot armchair paper-plane-right check copy link-simple user-plus sign-out caret-down cards spade club diamond heart crown star lightning sun planet leaf sparkle lock-key'.split(
     ' ',
   )
 const symbols = icons.map((name) => {

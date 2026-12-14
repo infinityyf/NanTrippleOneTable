@@ -21,9 +21,10 @@
 | POST | invites/preview | member | 预览有效邀请 | inviteId 或 token | roomId, code, sender, count, game, expires |
 | POST | invites/accept | member | 兑换邀请进入房间 | inviteId 或 token | ok |
 | POST | invites/revoke | member | 撤销或拒绝邀请 | inviteId | ok |
-| POST | rooms/select | host | 更换游戏并重置座位与准备 | roomId, revision, game | ok |
+| POST | rooms/select | host | 更换游戏并重置座位 | roomId, revision, game | ok |
 | POST | rooms/seat | member | 选择空位或切换为旁观 | roomId, revision, seat | ok |
-| POST | rooms/ready | member | 设置本席准备状态 | roomId, revision, ready | ok |
+| POST | rooms/bot | member | 在指定空席加入或移除机器人 | roomId, revision, seat, add | ok |
+| POST | rooms/ready | member | 兼容旧版，入座自动就绪，此请求不改变状态 | roomId, revision, ready | ok |
 | POST | rooms/chat | member | 发送同房短消息 | roomId, text | ok |
 | POST | rooms/transfer | host | 转移房主 | roomId, revision, userId | ok |
 | POST | rooms/leave | member | 退出房间，进行中的玩家须先结束对局 | roomId, revision | ok |

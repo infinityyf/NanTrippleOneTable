@@ -13,6 +13,7 @@ import { signIn, ensure, Problem, principal, sessionKey, duration } from './secu
 import { dispatch, sweep } from './lobby.js'
 import { templates } from './catalog.js'
 import { createRuntime } from './runtime.js'
+import { scheduleBots } from './matches.js'
 
 const mime = {
   html: 'text/html',
@@ -372,6 +373,7 @@ export function platform({
     res.writeHead(404).end()
   })
   let closing = false
+  const stopBots = scheduleBots(db, transact, batch)
   let cursor = db.one('SELECT coalesce(max(seq),0) AS seq FROM deployment_events').seq
   const changes = setInterval(() => {
     try {
@@ -439,6 +441,7 @@ export function platform({
             }),
         ),
       )
+      await stopBots()
       db.db.close()
     },
   }

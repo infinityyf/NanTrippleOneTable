@@ -2,7 +2,7 @@ import { admit, catalogStatus } from './operations.js'
 import { randomInt } from 'node:crypto'
 import { ensure, uid, secret, hash } from './security.js'
 import { release } from './catalog.js'
-import { startMatch, matchCall, finish } from './matches.js'
+import { startMatch, matchCall, finish, botProfile } from './matches.js'
 
 const profile = 'id,login,name,avatar'
 const ok = { ok: true }
@@ -81,6 +81,9 @@ function getState({ db, user, room, now, online }) {
     revision: updated,
     matchId: active(db, id),
     game: game ? release(db, game, version) : null,
+    bots: db
+      .all('SELECT seat FROM room_bots WHERE room=? ORDER BY seat', id)
+      .map(({ seat }) => ({ ...botProfile(seat), ready: true })),
     members: members(db, id).map((p) => ({ ...p, online: online(p.id), ready: !!p.ready })),
     requests:
       host !== user
@@ -200,7 +203,7 @@ export function dispatch(c) {
       now,
     )
     addMember(db, { id }, user, now, notify)
-    if (game) db.run('UPDATE members SET seat=1 WHERE uid=?', user)
+    if (game) db.run('UPDATE members SET seat=1,ready=1 WHERE uid=?', user)
     return { roomId: id, code }
   }
   if (op === 'rooms/apply') {
@@ -215,7 +218,10 @@ export function dispatch(c) {
   ensure(room && room.id === b.roomId, 'NO_ROOM', '你不在此房间', 403)
   const id = room.id
   if (b.revision !== undefined) ensure(b.revision === room.updated, 'STALE_ROOM', '房间已更新，请重新确认')
-  if (room.game && ['rooms/seat', 'rooms/ready', 'rooms/review', 'rooms/invite', 'rooms/start'].includes(op))
+  if (
+    room.game &&
+    ['rooms/seat', 'rooms/bot', 'rooms/ready', 'rooms/review', 'rooms/invite', 'rooms/start'].includes(op)
+  )
     admit(db, room.game, { now })
   if (op === 'rooms/review') {
     hostOnly(room, user)
@@ -291,6 +297,10 @@ export function dispatch(c) {
   }
   const playing = active(db, id)
   ensure(!playing || (op === 'rooms/leave' && me.seat === null), 'PLAYING', '对局进行中')
+  if (op === 'rooms/ready') {
+    ensure(me.seat, 'NO_SEAT', '请先入座')
+    return ok
+  }
   touch(db, id, now)
   switch (op) {
     case 'rooms/close':
@@ -301,8 +311,10 @@ export function dispatch(c) {
       db.run('DELETE FROM members WHERE uid=?', user)
       db.run('UPDATE invites SET remaining=0 WHERE room=? AND sender=?', id, user)
       const rest = all.filter((p) => p.id !== user)
-      if (!rest.length) closeRoom(db, id, now, notify)
-      else if (user === room.host)
+      if (!rest.length) {
+        if (playing) finish(db, { id: playing, room: id }, 'aborted', now)
+        closeRoom(db, id, now, notify)
+      } else if (user === room.host)
         db.run('UPDATE rooms SET host=? WHERE id=?', (rest.find((p) => online(p.id)) ?? rest[0]).id, id)
       break
     }
@@ -315,20 +327,33 @@ export function dispatch(c) {
       }
       db.run('UPDATE rooms SET game=?,version=? WHERE id=?', g.id, g.version, id)
       db.run('UPDATE members SET ready=0,seat=NULL WHERE room=?', id)
-      db.run('UPDATE members SET seat=1 WHERE uid=?', user)
+      db.run('UPDATE members SET seat=1,ready=1 WHERE uid=?', user)
       break
     }
+    case 'rooms/bot':
     case 'rooms/seat': {
       const game = room.game && release(db, room.game, room.version)
       ensure(game && (b.seat === null || b.seat <= game.maxPlayers), 'BAD_SEAT', '座位不存在')
-      ensure(!b.seat || !all.some((p) => p.id !== user && p.seat === b.seat), 'OCCUPIED', '座位已被占用')
-      db.run('UPDATE members SET seat=?,ready=0 WHERE uid=?', b.seat, user)
+      const bot = b.seat && db.one('SELECT 1 FROM room_bots WHERE room=? AND seat=?', id, b.seat)
+      if (op === 'rooms/bot') {
+        ensure(game.bot, 'NO_BOTS', '当前游戏版本不支持机器人')
+        if (b.add) {
+          ensure(!bot && !all.some((p) => p.seat === b.seat), 'OCCUPIED', '座位已被占用')
+          db.run('INSERT INTO room_bots(room,seat) VALUES(?,?)', id, b.seat)
+        } else {
+          ensure(bot, 'NO_BOT', '该座位没有机器人')
+          db.run('DELETE FROM room_bots WHERE room=? AND seat=?', id, b.seat)
+        }
+        break
+      }
+      ensure(
+        !bot && (!b.seat || !all.some((p) => p.id !== user && p.seat === b.seat)),
+        'OCCUPIED',
+        '座位已被占用',
+      )
+      db.run('UPDATE members SET seat=?,ready=? WHERE uid=?', b.seat, Number(b.seat !== null), user)
       break
     }
-    case 'rooms/ready':
-      ensure(me.seat, 'NO_SEAT', '请先入座')
-      db.run('UPDATE members SET ready=? WHERE uid=?', Number(b.ready), user)
-      break
     case 'rooms/start':
       hostOnly(room, user)
       return startMatch(c)
