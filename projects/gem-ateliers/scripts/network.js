@@ -43,7 +43,7 @@ async function sample(i,album=false){
    assert.ok(!transferred.some(r=>r.path.startsWith('/media/')))
    assert.ok(files.every(r=>kind(r)&&!kind(r).startsWith('detail/')))
    if (tag==='cold')assert.ok(result.media>0&&result.total<2000000)
-   if (tag==='tab0'||tag==='warm')assert.equal(result.media,0)
+   if (tag==='overview'||tag==='warm')assert.equal(result.media,0)
    log.push(result)
    traffic.clear()
  }
@@ -52,7 +52,8 @@ async function sample(i,album=false){
  if(album){
    for(let k=1;k<4;k++){await p.click('[data-tab="'+k+'"]');await measure('gallery'+k)}
  }else if(i===1){
-   for(let k of [1,2,0]){await frame.locator('[data-op="tab:'+k+'"]').click();await measure('tab'+k)}
+   await frame.locator('[data-op=overview]').click()
+   await measure('overview')
    await p.reload();await measure('warm')
    traffic.clear()
    await p.waitForTimeout(7100)

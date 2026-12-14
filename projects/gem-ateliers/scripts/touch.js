@@ -70,7 +70,7 @@ async function check(touch){
     await query(p,'dialog [data-op^="reserve:"]').waitFor()
     await op(p,'close').click()
     assert.equal(await frame(p).locator('.hand .mini').count(),0)
-    await drag('.market .deck','.hand',async()=>{
+    await drag('.market [data-op="deck:0"]','.hand',async()=>{
       await query(p,'.hand.aim').waitFor()
       if(touch)await capture(p,'touch-deck')
     })

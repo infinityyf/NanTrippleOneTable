@@ -48,7 +48,7 @@ async function create(p,n,solo=false){
 async function checkLayout(p,width,height){
   await p.setViewportSize({width,height})
   const info=await f(p).locator('body').evaluate(b=>{
-    const issues=[...b.querySelectorAll('.toolbar,.row,.player,.balance,.cost,.bar,.trays,.ledger,.people-cards,.deck,.tabs')].filter(x=>x.scrollWidth>x.clientWidth+3)
+    const issues=[...b.querySelectorAll('.toolbar,.row,.player,.balance,.cost,.bar,.trays,.ledger,.people-cards,.deck,.market,.need')].filter(x=>x.scrollWidth>x.clientWidth+3)
     const [brand,round,nav]=['.brand','.round','header nav'].map(sel=>b.querySelector(sel).getBoundingClientRect())
     if(brand.right>round.left||round.right>nav.left)issues.push(b.querySelector('.round'))
     return {overflow:issues.map(x=>x.className),width:b.clientWidth,scroll:b.scrollWidth}
@@ -71,7 +71,15 @@ try{
   assert.match(await f(p).locator('dialog code').innerText(),/^LOCAL-/)
   await capture(p,'identity')
   await click(p,'close')
-  await click(p,'tab:2')
+  const rows=f(p).locator('.market')
+  assert.deepEqual(await rows.evaluateAll(r=>r.map(x=>[x.dataset.level,x.querySelectorAll('.painting').length])),[['2',4],['1',4],['0',4]])
+  assert.equal(await f(p).locator('.person').count(),4)
+  for(const k of [2,1,0]){
+    await click(p,'deck:'+k)
+    assert.ok(await op(p,'draw:'+k).isEnabled())
+    await click(p,'close')
+  }
+  record('three markets, 12 face-up cards and three independent decks')
   await click(p,'token:0')
   await click(p,'token:1')
   await click(p,'token:1')
@@ -169,8 +177,7 @@ try{
   assert.match(await f(p).locator('.self .balance.c5 span').first().innerText(),/2/)
   record('full wallet allows returning a color or the newly received gold')
   const buy=f(other).locator('.market .painting.afford').first()
-  if(!await buy.count())await click(other,'tab:1')
-  if(!await buy.count())await click(other,'tab:2')
+  assert.ok(await buy.count())
   const c=await buy.getAttribute('data-card')
   const color=await buy.evaluate(n=>n.classList[1])
   const self=f(other).locator('.self')
@@ -209,6 +216,15 @@ try{
   assert.deepEqual(await self.locator('.held-count').allTextContents(),held)
   record('permanent +1 in purchased color, steady height, no replay on reload')
   await create(p,4,true)
+  assert.equal(await f(p).locator('.person').count(),5)
+  for(const [w,h] of [[320,730],[375,820],[970,712],[1280,720],[1440,900]]){
+    await checkLayout(p,w,h)
+    const hit=await f(p).locator('.market .bonus').first().evaluate(el=>{
+      const r=el.getBoundingClientRect()
+      return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+    })
+    assert.ok(hit,'bonus covered at '+w)
+  }
   await capture(p,'four')
   await p.setViewportSize({width:390,height:844})
   await capture(p,'four-phone')

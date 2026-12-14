@@ -6,6 +6,7 @@ import game from './rules.js'
 import {config,comparePlayers,availablePicks,invoice,identity,permits,blank,total} from './model.js'
 import {choose,localTable} from './host.js'
 import {session} from './ui.js'
+import {catalogue,patrons} from './catalogue.js'
 import {scenes,portraits} from './collection.js'
 const read=file=>JSON.parse(readFileSync(file,'utf8'))
 const manifest=read('game.json')
@@ -32,8 +33,8 @@ const draw={type:'draw',pack:0}
 function invariant(view){
   const {players,bank,left,rows,settings}=view
   const live=rows.flat().filter(Boolean)
-  assert.equal(live.length+total(left)+total(players.map(x=>x.held+x.stock.length)),60)
-  assert.equal(view.portraits.length+total(players.map(x=>x.portraits.length)),3)
+  assert.equal(live.length+total(left)+total(players.map(x=>x.held+x.stock.length)),90)
+  assert.equal(view.portraits.length+total(players.map(x=>x.portraits.length)),players.length+1)
   for(let j=0;j<6;j++){
     assert.ok(bank[j]>=0)
     assert.equal(bank[j]+total(players.map(p=>p.wallet[j])),j===5?5:[4,5,7][players.length-2])
@@ -45,14 +46,16 @@ function invariant(view){
     assert.equal(total(p.discount),p.stock.length)
   }
 }
-test('独立 60 张发展牌，开局每区五幅不同画面，席位可以不连续',()=>{
+test('独立 90 张发展牌，开局三层各四张明牌，席位可以不连续',()=>{
   for(const group of [[1,3],[2,3,8],[2,4,9,12]]){
     const {state:s,views}=fresh(group)
     invariant(views[0])
     assert.equal(views.length,group.length+1)
     assert.equal(s.turn,group[0])
-    assert.equal(new Set([...s.rows,...s.decks].flat().map(c=>c.id)).size,60)
-    for(const row of s.rows)assert.equal(new Set(row.map(c=>c.art)).size,5)
+    assert.equal(new Set([...s.rows,...s.decks].flat().map(c=>c.id)).size,90)
+    assert.deepEqual(s.rows.map(r=>r.length),[4,4,4])
+    assert.deepEqual(views[0].left,[36,26,16])
+    for(const noble of s.portraits)assert.deepEqual(noble,patrons.find(p=>p.art===noble.art))
     assert.equal(move(s,draw).turn,group[1])
   }
   for(const bad of [[1],[1,1],[0,1],[1,13],[2,1],[1,2,3,4,5]])assert.throws(()=>fresh(bad),{code:'SEATS'})
@@ -114,7 +117,7 @@ test('暗抽私密，旧局 JSON 恢复保持抽牌顺序与各席位手牌',()=
   const s=fresh().state,secret=s.decks[0].at(-1)
   const a=attempt(s,draw)
   assert.equal(a.views[1].hand[0].id,secret.id)
-  assert.equal(a.views[1].left[0],14)
+  assert.equal(a.views[1].left[0],35)
   for(const i of [0,2]){
     const v=a.views[i]
     assert.ok(!JSON.stringify(v).includes(secret.id))
@@ -167,12 +170,69 @@ test('自选黄金替代在手彩色筹码，扣费和补牌只执行一次',()=
   const t=move(s,buy(c,gold))
   assert.equal(t.players[0].wallet[k],1)
   assert.equal(t.players[0].wallet[5],0)
-  assert.equal(t.decks[1].length,14)
+  assert.equal(t.decks[1].length,25)
+})
+test('0 分牌仍给永久减免，满足价格时可零筹码购买并补回同层',()=>{
+  const s=fresh().state,p=s.players[0]
+  const deck=[...s.rows[0],...s.decks[0]]
+  const i=deck.findIndex(c=>c.points===0)
+  ;[deck[0],deck[i]]=[deck[i],deck[0]]
+  const card=deck[0]
+  s.rows[0]=deck.slice(0,4)
+  s.decks[0]=deck.slice(4)
+  p.wallet=[...card.price,0]
+  s.bank=s.bank.map((v,j)=>v-p.wallet[j])
+  const t=move(s,buy(card))
+  assert.equal(t.players[0].score,0)
+  assert.equal(t.players[0].discount[card.color],1)
+  assert.equal(t.rows[0][0].id,deck.at(-1).id)
+  assert.deepEqual(t.players[0].wallet,blank())
+  p.wallet=blank()
+  p.discount=[...card.price]
+  const free=move(s,buy(card))
+  assert.deepEqual(free.bank,s.bank)
+  assert.equal(free.players[0].discount[card.color],p.discount[card.color]+1)
+})
+test('高阶明牌首回合即可预留，限三张，所有等级牌号都能通过动作校验',()=>{
+  for(const card of catalogue().flat())assert.ok(game.action.safeParse(buy(card)).success)
+  for(const id of ['m080','m160','m240','m105'])assert.ok(!game.action.safeParse({type:'reserve',id}).success)
+  let s=fresh().state
+  for(const k of [2,1,0]){
+    const c=s.rows[k][1],next=s.decks[k].at(-1)
+    s=move(s,{type:'reserve',id:c.id})
+    assert.equal(s.rows[k][1].id,next.id)
+    assert.equal(s.players[0].hand.at(-1).id,c.id)
+    assert.equal(total(s.players[0].discount),0)
+    s=move(s,draw)
+  }
+  reject(s,{type:'reserve',id:s.rows[2][1].id},'FULL')
+})
+test('十位贵族各有固定条件，筹码和黄金不能替代永久宝石',()=>{
+  assert.equal(new Set(patrons.map(c=>c.art)).size,10)
+  assert.equal(new Set(patrons.map(c=>c.need.join())).size,10)
+  assert.deepEqual(patrons.map(c=>total(c.need)).sort(),[8,8,8,8,8,9,9,9,9,9])
+  for(const noble of patrons){
+    assert.equal(noble.points,3)
+    const need=noble.need.filter(Boolean)
+    assert.deepEqual(need,need.length===2?[4,4]:[3,3,3])
+    const s=fresh().state,p=s.players[0]
+    s.portraits=[noble]
+    p.discount=[...noble.need]
+    const i=p.discount.findIndex(Boolean)
+    p.discount[i]--
+    p.wallet[i]=1
+    assert.equal(move(s,draw).players[0].portraits.length,0)
+    p.discount[i]++
+    const t=move(s,draw)
+    assert.equal(t.players[0].score,3)
+    assert.deepEqual(t.players[0].discount,noble.need)
+    assert.equal(t.portraits.length,0)
+  }
 })
 test('人物来访自动完成，最后一轮结束前其他玩家还有行动机会',()=>{
   const s=fresh([2,4]).state
   const p=s.players[0]
-  p.score=13
+  p.score=12
   p.discount=[4,4,4,4,4]
   s.portraits.splice(1)
   const t=move(s,draw)
@@ -197,7 +257,7 @@ test('同时满足多位时只能选一位，断线重投影保留选择，末�
   const rebuilt=run(game,{op:'project',state:t,seats:[1,3]}).views[2]
   assert.deepEqual(rebuilt.choice,t.choice)
   const result=attempt(t,{type:'claim',art:t.choice[2]})
-  assert.deepEqual(result.out.scores,[0,16])
+  assert.deepEqual(result.out.scores,[0,17])
   assert.equal(result.state.portraits.length,2)
   assert.equal(result.state.steps,2)
 })
@@ -353,19 +413,27 @@ test('本地映射文件与所有牌背、头像、筹码和音效对应',()=>{
     assert.equal(readFileSync('media/sounds/'+name+'.ogg').subarray(0,4).toString(),'OggS')
 })
 
-test('牌库与 60 张发展牌一一对应，每次洗牌都保持费用、减免、声望和插图不变',async()=>{
-  const {catalogue}=await import('./catalogue.js')
+test('发展牌的分值、费用、奖励与颜色需求分布，重洗时牌面固定',()=>{
   const all=catalogue().flat()
-  for(const property of ['id','art','name'])assert.equal(new Set(all.map(c=>c[property])).size,60)
-  for(const row of catalogue()){
-    assert.equal(row.length,20)
-    for(let i=0;i<5;i++)assert.equal(row.filter(c=>c.color===i).length,4)
+  for(const property of ['id','name'])assert.equal(new Set(all.map(c=>c[property])).size,90)
+  assert.equal(new Set(all.map(c=>c.art)).size,60)
+  assert.equal(new Set(all.map(c=>[c.pack,c.color,c.points,...c.price].join())).size,90)
+  for(const [k,row] of catalogue().entries()){
+    assert.equal(row.length,[40,30,20][k])
+    const prices=row.map(c=>total(c.price))
+    assert.deepEqual([Math.min(...prices),Math.max(...prices)],[[3,5],[5,8],[7,14]][k])
+    const histogram=Array.from({length:6},(_,p)=>row.filter(c=>c.points===p).length)
+    assert.deepEqual(histogram,[[35,5,0,0,0,0],[0,10,15,5,0,0],[0,0,0,5,10,5]][k])
+    for(let i=0;i<5;i++){
+      assert.equal(row.filter(c=>c.color===i).length,[8,6,4][k])
+      assert.equal(total(row.map(c=>c.price[i])),total(prices)/5)
+    }
   }
   const index=Object.fromEntries(all.map(c=>[c.id,c]))
   for(let i=0;i<24;i++){
     const {state:s}=fresh()
     const active=[...s.rows,...s.decks].flat()
-    assert.equal(new Set(active.map(c=>c.id)).size,60)
+    assert.equal(new Set(active.map(c=>c.id)).size,90)
     for(const c of active)assert.deepEqual(c,index[c.id])
   }
 })

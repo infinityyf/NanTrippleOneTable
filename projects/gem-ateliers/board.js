@@ -54,20 +54,20 @@ export function deck(k,n,large=false){
     <b>${shops[k]}</b><span class="draw">${n?'抽牌 '+ico('chevron-right'):'已空'}</span>
   </${tag}>`
 }
-function gallery(d,p,k){
-  return `<div class="shelf">
+function gallery(d,p){
+  return `<section class="shelf" aria-label="发展牌">
     <div class="bar market-bar"><h2>${ico('landmark')}发展牌</h2>
-    <div class="tabs">${shops.map((name,i)=>{
-      const count=p?d.rows[i].filter(c=>c&&invoice(p,c).valid).length:0
-      return `<button data-op="tab:${i}" aria-pressed="${i===k}">${name}${count?'<em title="可购买">'+count+'</em>':''}</button>`
-    }).join('')}</div>
-    <button class="sub" data-op="overview">总览 ${ico('wallet-cards')}</button></div>
-    <div class="market">${d.rows[k].map(c=>card(c,p)).join('')}${deck(k,d.left[k])}</div>
-  </div>`
+      <span class="divider"></span>
+      <button class="sub" data-op="overview">总览 ${ico('wallet-cards')}</button>
+    </div>
+    ${[2,1,0].map(k=>`<div class="market" data-level="${k}" role="group" aria-label="${shops[k]} 级发展牌">
+      ${deck(k,d.left[k])}${d.rows[k].map(c=>card(c,p)).join('')}
+    </div>`).join('')}
+  </section>`
 }
 function portraits(d,p){
-  return `<section class="patrons"><h2>${ico('crown')}人物牌</h2><div class="people-cards">
-  ${d.portraits.map(c=>`<button class="person ${p&&d.turn===p.seat&&qualify(p,c)?'lit':''}" data-op="portrait:${c.art}">
+  return `<section class="patrons"><h2>${ico('crown')}贵族</h2><div class="people-cards">
+  ${d.portraits.map(c=>`<button class="person ${p&&d.turn===p.seat&&qualify(p,c)?'lit':''}" aria-label="${c.name}，${c.points}分，需要${describe(c.need)}" data-op="portrait:${c.art}">
     <span class="canvas">${local?art(c.art):ico('crown')}</span><span class="patron-info">
       <span class="patron-label"><span>${c.name}</span><em>${ico('crown')}${c.points}</em></span>
       <span class="need">${amount(c.need)}</span></span></button>`).join('')||'<small>已全部领取</small>'}</div></section>`
@@ -160,7 +160,7 @@ export function draw(s,o){
     </nav></div></header>
   <main class="shell count-${d.players.length} ${s.mine?'my-turn':''}">
     <div class="felt">${[4,5,6,7].map(i=>image('pieces/'+i+'.png','corner k'+i)).join('')}
-    ${portraits(d,p)}${gallery(d,p,o.pack)}${bank(d,p,s.mine&&!d.choice.length,o.take)}
+    ${portraits(d,p)}${gallery(d,p)}${bank(d,p,s.mine&&!d.choice.length,o.take)}
     </div>
     <aside><div class="bar"><h2>${ico('users')}玩家 <small>${d.players.length}</small></h2>${p?'<span>声望 '+ico('crown')+'</span>':'<button data-op="observer">'+ico('eye')+' 旁观身份</button>'}</div>
       <div class="roster">${d.players.map(a=>player(v,a)).join('')}</div>

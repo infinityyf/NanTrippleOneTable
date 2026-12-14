@@ -53,6 +53,7 @@ const files = {
 const { theme } = JSON.parse(read('preview.json'))
 const packet = {
   format: 1,
+  compatibility:JSON.parse(read('compatibility.json')),
   resources,
   manifest: { ...manifest, theme },
   files,

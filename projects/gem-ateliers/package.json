@@ -1,6 +1,6 @@
 {
   "name": "nan-gem-ateliers",
-  "version": "3.0.1",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -13,7 +13,7 @@
     "start": "node preview.js",
     "keygen": "node sign.js keygen",
     "sign": "node sign.js sign",
-    "check": "node scripts/check.mjs . gem-ateliers release",
+    "check": "node scripts/check.mjs . gem-ateliers release --require-compatibility",
     "test:browser": "node scripts/browser.js",
     "test:touch": "node scripts/touch.js",
     "test:gallery": "node scripts/gallery-test.js",

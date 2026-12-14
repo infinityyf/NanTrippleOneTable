@@ -1,4 +1,4 @@
-// Stable catalogue, independent of the concealed shuffle. Each illustration is unique.
+// Stable catalogue, independent of the concealed shuffle. Companion cards share a landscape but have different bonuses and numbers.
 // 4xxxxx references a museum record. 91xxxx–93xxxx are local companion artworks.
 export const scenes=[
   [
@@ -22,23 +22,41 @@ export const scenes=[
 ]
 export const portraits=[
  [435802,'书卷青年'],[437322,'珍珠夫人'],[437241,'锦衣青年'],[436739,'佛罗伦萨夫人'],
- [437610,'黑衣绅士'],[437146,'威尼斯夫人'],[435581,'西西里青年'],[437859,'侧影夫人']
+ [437610,'黑衣绅士'],[437146,'威尼斯夫人'],[435581,'西西里青年'],[437859,'侧影夫人'],
+ [436489,'商会父子'],[436896,'窗前夫人']
 ]
 
 export const rotate=(a,n)=>a.map((_,i)=>a[(i+5-n)%5])
-// Each collection contains a mix of budgets and all resource colours.
-const series=[
- [[1,1,0,1,0,0],[2,0,2,0,2,0],[3,2,0,1,2,1],[2,0,0,3,0,0]],
- [[1,0,1,0,0,1],[3,0,3,2,0,0],[4,1,0,2,0,4],[2,0,2,1,0,1]],
- [[2,0,0,0,2,1],[3,2,1,3,0,0],[4,0,3,0,3,1],[1,0,0,2,0,0]]
-]
+export const faceUp=4
 
-// The price, point value, bonus and illustration travel together, even on a reshuffle.
+// A patron has a permanent identity and a fixed commission. The two cycles
+// favour colours separated by one step in this table's gem order.
+export const patrons=portraits.map(([art,name],i)=>({
+  art,name,points:3,need:rotate(i<5?[4,0,4,0,0]:[3,0,3,0,3],i%5)
+}))
+
+// Original price curves in this game's colour order. Within each line the
+// bonus and the five costs rotate together, keeping demand colour-neutral.
+const series=[
+ [
+  [0,0,2,0,1,0], [0,1,0,1,0,1], [0,0,1,1,0,2], [0,2,0,0,2,0],
+  [0,0,2,1,2,0], [0,0,3,0,0,2], [0,1,1,0,2,1], [1,0,0,2,0,2]
+ ],
+ [
+  [1,1,0,3,1,2], [1,0,2,2,0,4], [2,1,0,0,4,0],
+  [2,0,4,2,0,1], [2,0,2,3,3,0], [3,0,1,0,0,5]
+ ],
+ [
+  [3,0,3,2,4,2], [4,0,0,5,0,2], [4,3,0,4,5,0], [5,0,2,6,2,4]
+ ]
+]
+export const deckSizes=series.map(lines=>lines.length*5)
 export function catalogue(){
   return series.map((patterns,pack)=>patterns.flatMap(([points,...price],tier)=>
     price.map((_,color)=>{
-      const [art]=scenes[pack][tier*5+color]
-      const name=['Ⅰ','Ⅱ','Ⅲ'][pack]+' · '+String(tier*5+color+1).padStart(2,'0')
+      const number=tier*5+color
+      const [art]=scenes[pack][tier<4?number:(tier-4)*5+(color+2)%5]
+      const name=['Ⅰ','Ⅱ','Ⅲ'][pack]+' · '+String(number+1).padStart(2,'0')
       return {id:'m'+pack+tier+color,pack,color,points,price:rotate(price,color),art,name}
     })
   ))

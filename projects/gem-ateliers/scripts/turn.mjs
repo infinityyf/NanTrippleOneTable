@@ -7,19 +7,13 @@ export async function playTurn(page){
     await f.locator('dialog [data-op^="claim:"]').first().click()
     return 'visit'
   }
-  const tabs=[0,1,2]
-  const offers=[]
-  for(const tab of tabs){
-    await op('tab:'+tab)
-    const items=await f.locator('.market .painting').evaluateAll(cards=>cards.map(c=>({
+  const offers=await f.locator('.market .painting').evaluateAll(cards=>cards.map(c=>({
       op:c.dataset.op,afford:c.classList.contains('afford'),points:Number(c.querySelector('.painting-text span').innerText),
       price:[...c.querySelectorAll('.cost .quantity')].map(n=>[Number(n.firstElementChild.classList[1].slice(1)),Number(n.innerText)])
     })))
-    offers.push(...items.map(o=>({...o,tab})))
-  }
   const best=offers.filter(x=>x.afford).sort((a,b)=>b.points-a.points)[0]
   if(best){
-    await op('tab:'+best.tab);await op(best.op)
+    await op(best.op)
     await f.locator('dialog [data-op^="pay:"]:enabled').click()
     return 'purchase'
   }

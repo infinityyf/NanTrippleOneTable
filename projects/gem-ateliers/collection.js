@@ -1,5 +1,5 @@
 import {randomInt} from 'node:crypto'
-import {catalogue,portraits,rotate} from './catalogue.js'
+import {catalogue,patrons} from './catalogue.js'
 export {scenes,portraits} from './catalogue.js'
 
 function shuffle(xs){
@@ -13,8 +13,6 @@ function shuffle(xs){
 export function packs(){
   return catalogue().map(shuffle)
 }
-export function commissions(){
-  return shuffle([...portraits]).slice(0,3).map(([art,name],i)=>({
-    art,name,points:2,need:rotate([[2,1,0,0,0],[0,0,1,1,1],[0,2,0,0,1]][i],randomInt(5))
-  }))
+export function commissions(n){
+  return shuffle([...patrons]).slice(0,n+1).map(c=>({...c,need:[...c.need]}))
 }

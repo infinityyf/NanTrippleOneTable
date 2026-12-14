@@ -1,10 +1,10 @@
 {
   "id": "gem-ateliers",
   "name": "宝石牌桌",
-  "version": "3.0.1",
-  "driver": "gem-ateliers-v3",
+  "version": "4.0.0",
+  "driver": "gem-ateliers-v4",
   "sdk": 1,
   "theme": "cards",
-  "description": "收集宝石，预留牌获得万能黄金，购买发展牌积累减免。有人达到 15 声望后打完本轮。",
+  "description": "三层市集同时开张。积累永久宝石，争取贵族来访。有人达到 15 声望后打完本轮。",
   "genre": "策略桌游"
 }

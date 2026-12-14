@@ -1,5 +1,5 @@
 *{box-sizing:border-box}
-:root{color-scheme:dark;--gold:#e6c185;--muted:#baa98e;--line:#93704480;--paper:#fff1d4;--serif:"STSong","Songti SC",SimSun,serif;--height:clamp(184px,min(16.1vw,27vh),274px);--chip:clamp(66px,min(6.8vw,10vh),104px);--pad:clamp(18px,2.2vw,36px);--head:clamp(65px,8.6vh,90px)}
+:root{color-scheme:dark;--gold:#e6c185;--muted:#baa98e;--line:#93704480;--paper:#fff1d4;--serif:"STSong","Songti SC",SimSun,serif;--chip:clamp(66px,min(6.8vw,10vh),104px);--pad:clamp(18px,2.2vw,36px);--head:clamp(65px,8.6vh,90px)}
 body{margin:0;color:var(--paper);background:#201814;font:14px/1.5 "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;min-height:100dvh;font-variant-numeric:tabular-nums}
 h1,h2,h3,h4,p{margin:0}h1,h2,h3{font-family:var(--serif);font-weight:bold;letter-spacing:.08em}
 button,input,select{font:inherit;color:inherit}button{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;background:none;border:0;padding:0;transition:box-shadow .2s,transform .2s,color .2s,background-color .2s,border-color .2s;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
@@ -12,7 +12,7 @@ em,i{font-style:normal}
 .symbols{position:absolute;pointer-events:none}
 .shell{width:min(95%,max(1140px,153vh),1530px);margin:0 auto}
 header{border-bottom:1px solid var(--line);background:#18120de0;box-shadow:0 4px 26px #0004}
-header .shell,nav,.brand,.round,.bar,.bar h2,.patrons,.patrons h2,.patron-label,.patron-label em,.need,.tabs,.painting-text,.painting-text span,.deck-top,.draw,.trays,.person-row,.points,.nick,.actions,.context,.context>div,.toolbar,.heading,.bill p,.inspect,.bio,.fields label,.payment,.assets,.assets span,.trade>div>span,.list button{display:flex;align-items:center}
+header .shell,nav,.brand,.round,.bar,.bar h2,.patrons,.patrons h2,.patron-label,.patron-label em,.need,.painting-text,.painting-text span,.deck-top,.draw,.trays,.person-row,.points,.nick,.actions,.context,.context>div,.toolbar,.heading,.bill p,.inspect,.bio,.fields label,.payment,.assets,.assets span,.trade>div>span,.list button{display:flex;align-items:center}
 header .shell{height:var(--head);justify-content:space-between;position:relative}
 .brand{gap:15px;color:#f2d49a}.brand h1{font-size:24px;line-height:1.2;letter-spacing:.13em}
 .sigil,.avatar,.bonus,.emblem{display:grid;place-items:center}
@@ -33,7 +33,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) clamp(282px,24%,352px);gap
 .bar,.patron-label,.painting-text,.heading,.toolbar,.bill p,.fields label{justify-content:space-between}
 .bar{gap:14px;min-height:28px}.bar h2,.patrons h2{gap:8px;font-size:18px;white-space:nowrap}
 .bar h2 .i,.patrons h2 .i,.patron-label em,.points,.sub,.round strong,.heading h2,.bar>span{color:var(--gold)}
-.people-cards{flex:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(12px,1.3vw,25px)}
+.people-cards{flex:1;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:clamp(6px,1vw,15px)}
 .person{border:1px solid #b99153;background:linear-gradient(120deg,#433222,#251e17);box-shadow:0 4px 7px #061b1599,0 2px 0 #120f0c,inset 0 0 0 3px #302417,inset 0 0 0 4px #bb975842;border-radius:9px;height:clamp(70px,9.4vh,100px);padding:5px;justify-content:flex-start;gap:7%;min-width:0}
 .person.lit,.mini.can{border-color:#e6c07d;box-shadow:0 0 0 1px #d4ffe5,0 0 14px #76ffbc61}
 .canvas{height:100%;width:30%;background:#705637;border-radius:5px;border:1px solid #d8ac66;flex:none;overflow:hidden}
@@ -51,12 +51,9 @@ main{display:grid;grid-template-columns:minmax(0,1fr) clamp(282px,24%,352px);gap
 .stone .i{background:#261e1c;border-radius:50%;padding:2px}
 .shelf,.bank{min-width:0}
 .market-bar{border-block:1px solid #bba16c58;padding:6px 0;position:relative}
-.tabs{gap:4px}.tabs button{min-width:76px;letter-spacing:.1em;color:#c0ccbb;font-size:14px;padding:5px 14px;border:1px solid transparent;border-radius:5px}
-.tabs button[aria-pressed=true]{background:linear-gradient(#ffe8b0,#d5b075);border-color:#f5d291;color:#322310;box-shadow:0 2px 5px #09150f50;font-weight:600}
-.tabs button[aria-pressed=false]:hover{background:#ffffff12}
-.tabs em{font:600 12px Georgia;min-width:16px;line-height:16px;background:#135443;color:#d0ffe4;border-radius:50%;letter-spacing:0}
+
 .sub{font-size:13px;padding:6px}
-.market{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) minmax(0,.86fr);gap:clamp(10px,1.14vw,19px);height:var(--height);margin-top:clamp(14px,2.2vh,25px);perspective:1200px;align-items:center}
+
 .painting,.depleted,.deck,.panel-art{position:relative;width:100%;height:100%;min-width:0;isolation:isolate;display:flex;flex-direction:column;gap:0;border-radius:10px;border:1px solid #dfc291;box-shadow:0 3px 0 #8d6e45,0 5px 1px #241909,0 10px 15px #0006;overflow:hidden;background:linear-gradient(120deg,#796449,#2a1d13)}
 .painting:before{position:absolute;content:"";inset:4px;border:1px solid #efc5768a;border-radius:6px;pointer-events:none;z-index:2}
 .painting:after{position:absolute;content:"";bottom:22%;left:6px;width:16px;height:16px;opacity:.65}
@@ -184,8 +181,8 @@ dialog .actions{margin-top:20px}dialog .actions button{flex:1;min-height:43px}
 .trade b{width:28px}.win{text-align:center}.win .i{font-size:37px;color:var(--gold);margin:14px}
 .list button{width:100%;gap:7px;justify-content:start}.list button strong{color:var(--gold)}.list button>span:nth-child(3){margin-left:auto}.list .quantity{margin-right:9px}
 @media(min-width:961px) and (max-height:800px){
- :root{--head:59px;--height:clamp(145px,27vh,211px);--chip:clamp(58px,9.4vh,76px);--pad:24px}
- main{padding:14px 0;row-gap:13px}.felt{gap:14px;padding-block:19px 23px}.person{height:66px}.market{margin-top:14px}.market-bar{padding-block:3px}
+ :root{--head:59px;--chip:clamp(58px,9.4vh,76px);--pad:24px}
+ main{padding:14px 0;row-gap:13px}.felt{gap:14px;padding-block:19px 23px}.person{height:66px}.market-bar{padding-block:3px}
  .bank .bar{min-height:24px}.trays{margin-top:6px}.token{gap:12px}.toolbar{min-height:59px;padding:9px 14px}
  aside{padding:12px;gap:9px}.roster{gap:8px}.player{padding:8px;gap:7px}.slots{margin-top:6px}
  .count-4 .player{gap:3px;padding:6px 8px}.count-4 .ledger>span{gap:2px}.count-4 .avatar{width:32px}
@@ -194,13 +191,13 @@ dialog .actions{margin-top:20px}dialog .actions button{flex:1;min-height:43px}
 @media(min-width:961px) and (max-width:1190px){
  main{grid-template-columns:minmax(0,1fr) 255px;column-gap:14px}.shell{width:97%}.patrons{gap:12px}.people-cards{gap:8px}
  .person{gap:4%}.patron-info{margin-right:1%}.patron-label{font-size:12px}.patron-label em{font-size:14px}.patron-label .i{display:none}.need{gap:6%}
- .need .quantity,.cost .quantity{font-size:14px;gap:1px}.market{gap:8px}.painting-text{font-size:13px;inset-inline:6%;width:88%}
+ .need .quantity,.cost .quantity{font-size:14px;gap:1px}.painting-text{font-size:13px;inset-inline:6%;width:88%}
  .painting-text .i{display:none}.deck b{font-size:16px}.emblem .i{width:77%;height:77%}
  .bonus{width:33px}aside{padding-inline:10px}.ledger .legend{display:none}.ledger{grid-template-columns:repeat(6,1fr)}.player{padding-inline:7px}
  .context{flex-direction:column;gap:0;align-items:start}.toolbar{padding-inline:12px}
 }
 @media(max-width:960px){
- :root{--head:57px;--pad:20px;--chip:clamp(58px,8.8vw,78px);--height:clamp(160px,21.2vw,203px)}
+ :root{--head:57px;--pad:20px;--chip:clamp(58px,8.8vw,78px);}
  .shell{width:96%}main{display:flex;flex-direction:column;padding:10px 0 calc(87px + env(safe-area-inset-bottom));gap:12px}
  aside{display:contents}aside>.bar{display:none}.roster{display:flex;order:-1;gap:9px}
  .player{flex:1;padding:9px;background:#1b1712d9;gap:6px}.avatar{width:35px}.points{font-size:22px;gap:5px}.points .i{font-size:13px}
@@ -212,14 +209,14 @@ dialog .actions{margin-top:20px}dialog .actions button{flex:1;min-height:43px}
  .slots{flex:1;margin:0}.slots button{height:52px}
  .toolbar{position:fixed;bottom:0;left:0;right:0;border-radius:0;padding:10px 2.5% calc(10px + env(safe-area-inset-bottom));z-index:7;box-shadow:0 -5px 17px #08080366}
  .context{flex-direction:column;align-items:flex-start;gap:1px}.toolbar .actions{gap:6px}
- .market{gap:9px;margin-top:13px}.cost .quantity,.need .quantity{font-size:14px;gap:1px}.people-cards{gap:10px}.person{height:65px}.patrons{gap:13px}
+ .cost .quantity,.need .quantity{font-size:14px;gap:1px}.people-cards{gap:10px}.person{height:65px}.patrons{gap:13px}
  .patron-label{font-size:13px}.patron-label em{font-size:15px}.patron-label .i{width:12px}
  .felt{gap:15px;padding-block:20px}.bar h2,.patrons h2{font-size:16px;gap:5px}
  .brand{gap:8px}.brand h1{font-size:20px}.brand small{font-size:8px}.sigil{width:36px;height:36px;font-size:17px}
  nav{gap:4px}nav button{padding:9px}nav button span{display:none}nav button:last-child{border:0;margin:0}.round{font-size:13px}.round b{font-size:19px}
 }
 @media(max-width:730px){
- :root{--height:clamp(135px,35vw,194px);--chip:clamp(40px,11.4vw,69px);--pad:15px;--head:51px}
+ :root{--chip:clamp(40px,11.4vw,69px);--pad:15px;--head:51px}
  .shell{width:97%}.brand h1{font-size:17px;letter-spacing:.07em}.brand small{font-size:7px;letter-spacing:.1em}.sigil{width:28px;height:28px;font-size:13px}
  .brand{gap:6px}.round{left:46%;font-size:12px;gap:3px}.round b{font-size:16px}.round span,.round strong{display:none}
  nav{gap:1px}nav button{padding:7px}.i{width:1.18em;height:1.18em}
@@ -239,13 +236,13 @@ dialog .actions{margin-top:20px}dialog .actions button{flex:1;min-height:43px}
  .patrons h2{display:none}.person{height:55px;gap:5px;padding:3px;border-radius:6px}.people-cards{gap:6px}.canvas{width:37%}.patron-info{margin-right:3%}
  .patron-label{font-size:11px;justify-content:center}.patron-label span{display:none}.patron-label em{font-size:14px}.need{justify-content:center;gap:3%;margin-top:4px}
  .need .quantity{font-size:11px;gap:0}.need .stone{width:1em;height:1em}
- .market{height:auto;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:var(--height);gap:11px 9px;margin-top:9px}
+
  .painting,.deck{border-radius:7px}.painting:before{inset:3px}.painting-text{inset-inline:6%;width:88%;font-size:clamp(12px,3.2vw,16px)}
  .cost .quantity{font-size:clamp(13px,3.6vw,17px)}.painting-text span{font-size:1.1em;gap:2px}
  .bar{gap:7px;min-height:21px}.market-bar{padding-block:3px}.market-bar h2,.bank h2{font-size:14px}
- .tabs{gap:1px}.tabs button{font-size:12px;min-width:39px;letter-spacing:0;padding:4px 7px}.tabs em{font-size:10px;min-width:12px;line-height:13px}
+
  .sub{font-size:12px;padding:0}.sub .i{display:none}
- .market .deck{gap:2%;width:91%;height:95%;margin:auto}.deck b{font-size:15px}.deck-top,.draw{font-size:11px}
+ .deck b{font-size:15px}.deck-top,.draw{font-size:11px}
  .bonus{width:clamp(29px,8.5vw,43px)}.ready{font-size:10px;padding:2px 4px}.ready .i{width:10px}
  .trays{margin-top:7px}.token{gap:12px}.token-label{font-size:11px;letter-spacing:0}.token-label .i{width:10px}
  .stack b{font-size:12px;min-width:19px;min-height:19px}.stack i{font-size:11px}
@@ -257,19 +254,19 @@ dialog .actions{margin-top:20px}dialog .actions button{flex:1;min-height:43px}
 }
 @media(max-width:410px){
  .count-4 .player .points .i{display:none}.count-4 .player{padding-inline:4px}.count-4 .person-row{gap:4px}
- .market .painting-text .i{display:none}.market .quantity{font-size:12px}.market .cost{gap:3%}.market .painting-text{font-size:12px}
- .toolbar .actions button{font-size:12px}.tabs button{padding-inline:5px}
+
+ .toolbar .actions button{font-size:12px}
  .trade button{width:31px}.trade>div>span{gap:2px}.context>div{max-width:42vw}
 }
 @media(max-width:360px){
  .sigil,.bar h2 .i,.avatar+.namebox em,.points .i{display:none}.round{left:41%}.balance>span,.count-4 .balance>span{font-size:12px}.balance .stone{width:12px}.balance b{font-size:11px}.self .person-row{max-width:33%}
- .need .quantity{font-size:10px}.person .canvas{width:29%}.market .painting-text{font-size:11px}.market .quantity{font-size:11px}.market .cost{gap:1%}
+ .need .quantity{font-size:10px}.person .canvas{width:29%}
  .toolbar .actions button{padding-inline:5px}.context>div{font-size:10px}
 }
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
 .emblem{display:flex;align-items:center;justify-content:center;flex:none;min-height:0;width:auto;height:22%;aspect-ratio:1;margin-block:3%}
 .emblem .i{height:67%;width:67%}
-.deck-top,.deck b{margin:0}.deck{gap:7%}.market .deck{gap:7%}
+.deck-top,.deck b{margin:0}.deck{gap:7%}
 .scene{height:83%;transform:scale(1.13);transform-origin:50% 60%}
 .canvas img{transform:scale(1.12)}
 .stone.c1 img{transform:scale(1.17);filter:brightness(1.25)}
@@ -277,35 +274,32 @@ dialog .actions{margin-top:20px}dialog .actions button{flex:1;min-height:43px}
 .canvas img,.avatar img{min-height:100%}
 @media(min-width:731px){.painting-text b{font-size:.95em}}
 @media(max-width:730px){
- .market .deck{gap:6%}.market .deck .emblem{height:24%}
+
  .slots{margin:0}.hand small{line-height:1}.context>div{overflow-wrap:anywhere}
  .toolbar{min-height:58px;padding-block:7px calc(7px + env(safe-area-inset-bottom))}
 }
 @media(max-width:540px) and (min-height:695px){
- :root{--height:clamp(111px,15.2vh,164px)}
- .person{height:clamp(45px,6.4vh,55px)}
- .felt{gap:9px;padding-block:14px}
- .market .painting-text{font-size:12px}
- .market .cost .quantity{font-size:13px}
+  .felt{gap:9px;padding-block:14px}
+
  .mini b{padding:1px 0}
  .token{gap:10px}
  .trays{margin-top:4px}
 }
 @media(min-width:961px) and (max-height:735px){
- .felt{gap:11px}.market{margin-top:11px}
+ .felt{gap:11px}
  .bank .bar{min-height:22px}.person{height:60px}
  .count-4 .player{padding:4px 7px}.count-4 .avatar{width:28px}
  .count-4 .player small{font-size:10px}.count-4 .ledger>span{gap:1px}
 }
 .painting{container-type:inline-size}
-.cost:has(.quantity:nth-child(4)){gap:3%}
-.painting .cost:has(.quantity:nth-child(4)) .quantity{font-size:clamp(11px,11cqw,18px);gap:1px}
-.painting .cost:has(.quantity:nth-child(4)) .stone{width:1.12em;height:1.12em}
-.painting .cost:not(:has(.quantity:nth-child(4))) .quantity{font-size:clamp(11px,13.4cqw,20px);gap:1px}
+.inspect .cost:has(.quantity:nth-child(4)){gap:3%}
+:is(.inspect,.reveal) .painting .cost:has(.quantity:nth-child(4)) .quantity{font-size:clamp(11px,11cqw,18px);gap:1px}
+:is(.inspect,.reveal) .painting .cost:has(.quantity:nth-child(4)) .stone{width:1.12em;height:1.12em}
+:is(.inspect,.reveal) .painting .cost:not(:has(.quantity:nth-child(4))) .quantity{font-size:clamp(11px,13.4cqw,20px);gap:1px}
 @container(max-width:109px){
- .painting .cost:has(.quantity:nth-child(4)) .quantity{flex-direction:column;font-size:11px;gap:0;line-height:11px}
- .painting .cost:has(.quantity:nth-child(4)){gap:7%;height:24%}
- .painting:has(.quantity:nth-child(4)) .painting-text{bottom:24%}
+ :is(.inspect,.reveal) .painting .cost:has(.quantity:nth-child(4)) .quantity{flex-direction:column;font-size:11px;gap:0;line-height:11px}
+ :is(.inspect,.reveal) .painting .cost:has(.quantity:nth-child(4)){gap:7%;height:24%}
+ :is(.inspect,.reveal) .painting:has(.quantity:nth-child(4)) .painting-text{bottom:24%}
  .painting-text .i{display:none}
 }
 @container(max-width:130px){
@@ -371,4 +365,105 @@ body:not([data-gallery]) .inspect .stone .i{color:var(--gem)}
   .token.c5 .token-label{font-size:10px;letter-spacing:-.4px;white-space:nowrap}
   .toolbar .context>div:not(:has(button)){white-space:normal;line-height:1.3}
   .round small{white-space:nowrap}
+}
+
+/* Three permanent shelves. Card previews and hand details keep their larger format. */
+.felt{gap:clamp(10px,1.5vh,18px);padding-block:clamp(17px,2.4vh,27px)}
+.patrons{container-type:inline-size;gap:12px}
+.patrons .person{height:clamp(54px,7.6vh,82px);gap:5%;padding:4px}
+.patrons .need{gap:5%;margin-top:5px}
+.patrons .quantity{font-size:clamp(12px,1.5cqw,16px);gap:1px}
+.patrons .patron-info{margin-right:2%}
+.patrons .patron-label{font-size:clamp(12px,1.5cqw,16px)}
+.patrons .patron-label em{font-size:15px}
+.market-bar{padding:3px 0}
+.shelf{display:grid;gap:clamp(10px,1.35vh,17px)}
+.market{display:grid;grid-template-columns:.62fr repeat(4,minmax(0,1fr));gap:clamp(9px,1vw,16px);height:clamp(82px,calc((100dvh - 544px)/3),155px);perspective:1200px;align-items:center}
+.market .deck{justify-self:start;width:94%;height:94%;gap:4px}
+.market .deck .emblem{display:none}
+.market .deck b{font-size:clamp(16px,2.4vh,24px)}
+.market .bonus{width:clamp(28px,4vh,43px);right:5%;top:6%}
+.market .scene{transform:none;object-position:center 46%;height:calc(100% - 20px)}
+.market .film{background:linear-gradient(180deg,#180e0533 0%,transparent 35%,#140c05cc 80%)}
+.market .painting-text{pointer-events:none;inset:auto 6% max(26px,25%);height:auto;width:88%;font-size:clamp(12px,1vw,17px)}
+.market .painting:after{display:none}
+.market .painting .cost{height:max(24px,22%);gap:4%;padding:0}
+.market .painting .cost .quantity{font-size:clamp(12px,min(10cqw,1.95vh),18px);gap:2px;flex-direction:row}
+.market .painting .cost .stone{width:1.12em;height:1.12em}
+.market .ready{top:8%;font-size:11px;padding:2px 5px}
+.bank .token{gap:10px}
+.bank .trays{margin-top:6px}
+@container (width < 900px){
+ .people-cards:has(:nth-child(5)) .patron-label>span{display:none}
+ .people-cards:has(:nth-child(5)) :is(.need,.patron-label){justify-content:center}
+ .people-cards:has(:nth-child(5)) .quantity{font-size:11px;gap:0}
+ .people-cards:has(:nth-child(5)) .need{gap:2px}
+ .people-cards:has(:nth-child(5)) .stone{width:1.05em}
+}
+@container (width < 740px){
+ .patrons h2{display:none}
+ .people-cards{gap:6px}
+ .people-cards .patron-label>span{display:none}
+ .people-cards :is(.need,.patron-label){justify-content:center}
+}
+@media(min-width:961px){
+ :root{--head:clamp(50px,7dvh,75px);--chip:clamp(49px,7.6dvh,89px)}
+ main{padding-block:clamp(9px,1.4dvh,18px);row-gap:clamp(9px,1.2vh,15px)}
+ .toolbar{padding-block:9px;min-height:60px}
+ .felt{gap:clamp(7px,1.3vh,16px);padding-block:clamp(14px,2vh,27px)}
+ .bank .token{gap:8px}
+ .market .painting .cost:has(.quantity:nth-child(4)){gap:3%}
+}
+@media(min-width:961px) and (max-height:800px){
+ .market{height:clamp(79px,calc((100dvh - 450px)/3),125px)}
+ .felt{--chip:clamp(48px,7.6vh,61px)}
+ .bank .token{gap:7px}
+}
+@media(max-width:960px){
+ .market{height:clamp(100px,14.7vw,137px)}
+}
+@media(max-width:730px){
+ .felt{--pad:12px;padding-block:13px;gap:10px}
+ .market{height:clamp(88px,22vw,128px);gap:6px;grid-template-columns:minmax(0,.68fr) repeat(4,minmax(0,1fr))}
+ .market .deck{gap:4px;width:91%;height:92%;box-shadow:1px 2px #312315,2px 3px #dbc49b,3px 5px #36291e}
+ .market .deck:before,.market .deck:after{inset:3px;outline:none}
+ .market .draw .i,.market .painting-text b,.market .ready .i{display:none}
+ .market .painting{border-radius:7px}
+ .market .bonus{width:clamp(21px,5vw,31px);top:5%;right:5%}
+ .market .painting-text{top:6%;bottom:auto;justify-content:flex-start;inset-inline:6%;width:88%}
+ .market .painting-text span{font-size:15px;gap:1px;text-shadow:0 1px 3px #000,0 0 5px #000}
+ .market .painting-text .i{display:block;font-size:9px}
+ .market .painting .cost{height:32%;gap:5%;justify-content:center}
+ .market .painting .cost .quantity{flex-direction:column;gap:0;font-size:clamp(11px,2.9vw,14px);line-height:1}
+ .market .painting .cost .stone{width:1.05em;height:1.05em}
+ .market .film{background:linear-gradient(#140c05b8,transparent 44%)}
+ .market .ready{top:40%;font-size:10px}
+ .market .scene{height:71%}
+ .patrons .person{height:58px;gap:2px;padding:3px}
+ .patrons .canvas{width:30%}
+ .patrons .quantity{font-size:11px}
+ .patrons .patron-label em{font-size:13px}
+ .patrons .need{margin-top:3px}
+}
+@container (width < 515px){
+ .people-cards .person{position:relative;display:grid;grid-template-rows:1fr 19px;grid-template-columns:1fr auto;gap:0;padding:2px}
+ .people-cards .canvas{width:100%;height:100%;min-height:0}
+ .people-cards .patron-info{display:contents}
+ .people-cards .patron-label em{flex-flow:column;gap:0;padding-inline:2px}
+ .people-cards .need{grid-column:1/-1;gap:3%;margin:0}
+ .people-cards .need .stone{width:1.05em;height:1.05em}
+ .people-cards .person .quantity{gap:0;font-size:clamp(10px,3cqw,12px)}
+ .people-cards .canvas img{object-position:50% 15%}
+ .people-cards .person .need{gap:1px}
+}
+@media(max-width:375px){
+ .market{gap:4px}
+ .market .painting .cost{gap:1px}
+ .market .painting .cost .quantity{font-size:11px}
+ .market .painting .cost .stone{width:10px;height:10px}
+ .market .deck-top{gap:2px;font-size:10px}
+ .market .painting-text .i{display:none}
+ .people-cards{gap:4px}
+ .people-cards .person .need{gap:0}
+ .people-cards .person .need .stone{width:9px;height:10px}
 }

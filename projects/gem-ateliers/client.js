@@ -8,7 +8,7 @@ import {titles,blank,total,invoice,position,pickProblem,returnCount,reserveGift,
 
 const $=q=>document.querySelector(q)
 const root=$('#table'),dialog=$('dialog'),toast=$('output')
-const o={pack:0,panel:'',take:blank(),give:blank(),sound:true}
+const o={panel:'',take:blank(),give:blank(),sound:true}
 let state,stamp='',lastSheet='',timer
 function message(str){
   toast.textContent=str
@@ -110,7 +110,7 @@ function updateEffects(prev,v){
     if(e.next&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
       const slot=$('#table [data-card="'+e.next+'"]')
       if(slot){
-        const dx=$('.market .deck').getBoundingClientRect().left-slot.getBoundingClientRect().left
+        const dx=slot.closest('.market').querySelector('.deck').getBoundingClientRect().left-slot.getBoundingClientRect().left
         slot.animate([{transform:'translateX('+dx+'px) rotateY(110deg)',opacity:0},{transform:'none',opacity:1}],{duration:480,easing:'ease-out'})
       }
     }
@@ -148,7 +148,7 @@ function render(next){
     clear()
     if(changed&&o.panel!=='history'&&o.panel!=='rules'||!next.mine&&['trade','give','choose'].includes(o.panel))close()
   }
-  const key=JSON.stringify([next,o.pack,o.take,o.give,o.sound])
+  const key=JSON.stringify([next,o.take,o.give,o.sound])
   if(key!==stamp){
     touch.stop()
     const animate=updateEffects(prev,v)
@@ -182,7 +182,6 @@ addEventListener('keydown',e=>{
       if(touch.active())return touch.stop()
       clear();render(state)
     }
-    if(['ArrowLeft','ArrowRight'].includes(e.key)){o.pack=(o.pack+(e.key==='ArrowRight'?1:2))%3;render(state)}
   }
 })
 function send(action){close();app.act(action)}
@@ -217,13 +216,6 @@ document.addEventListener('click',e=>{
     case 'sync':return app.refresh()
     case 'retry':return app.act(null,true)
     case 'sound':o.sound=!o.sound;sound('cardSlide1');return render(state)
-    case 'tab':{
-      if(o.pack!==+arg){
-        o.pack=+arg;sound('cardSlide1');render(state)
-        if(!matchMedia('(prefers-reduced-motion: reduce)').matches)$('.market').animate([{opacity:.35,transform:'translateY(5px)'},{opacity:1,transform:'none'}],{duration:220})
-      }
-      return
-    }
     case 'choose':return show('choose')
     case 'card':case 'deck':case 'portrait':sound('cardSlide3');return show(key)
     case 'history':case 'rules':case 'profile':

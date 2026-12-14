@@ -21,12 +21,12 @@ function history(v){
 function instructions(){
   return `<div class="notes">
   <h3>先达到 15 分，打完当前轮</h3>
-  <p>每回合拿筹码、预留一张牌或购买一张牌。Ⅰ、Ⅱ、Ⅲ 是三组发展牌，可直接切换，没有解锁顺序。</p>
+  <p>每回合拿筹码、预留一张牌或购买一张牌。三层市集同时开放，每层四张明牌。购入或预留后从同层补牌，牌堆耗尽才会留空。</p>
   <p><b>取筹</b>　取三种颜色各一枚。若不足三色，每种可用颜色各取一枚。也可从至少有四枚的同色堆取两枚。点选或拖动，点击已选项可撤销。</p>
   <p><b>预留和黄金</b>　预留一张明牌，或从任一牌堆暗抽并预留。有黄金时自动拿一枚。每人最多预留三张，预留后只能自己购买。</p>
   <p><b>持有上限</b>　含黄金在内最多十枚。超额时选择退回多出的数量，可退刚拿的筹码。确认前不改变牌桌。</p>
-  <p><b>购买</b>　每买一张牌，永久宝石 +1。玩家栏白字是手中筹码，金色 +N 表示每次购牌少付 N 枚同色筹码。黄金可代替任意颜色。</p>
-  <p><b>人物</b>　行动后自动检查永久宝石。满足多人时选择其中一位，不额外占用回合。</p>
+  <p><b>购买</b>　每买一张牌，永久宝石 +1。即使是 0 分牌，减免也一直有效。玩家栏白字是手中筹码，金色 +N 表示每次购牌少付 N 枚同色筹码。黄金可代替任意颜色。</p>
+  <p><b>贵族</b>　开局展示人数加一位。行动后满足条件的贵族会自动来访，获得 3 声望，不消耗永久宝石。每回合最多一位，同时满足时必须选一位。</p>
   <p><b>计分</b>　有人达到 15 分后，所有玩家打完相同回合数。声望最高者获胜，同分时已购发展牌少者优先，仍相同则并列。</p></div>`+group(row('close','知道了',false,true))
 }
 export function panel(s,o){
@@ -59,7 +59,7 @@ export function panel(s,o){
     const c=d.portraits.find(x=>x.art===+arg)
     if(!c)return ''
     const ok=p&&d.choice.includes(c.art)
-    title='人物牌'
+    title='贵族'
     html=`<div class="inspect"><div class="panel-art">${local?art(c.art):ico('crown')}</div><div><h3>${c.name}</h3><p>${ico('crown')} +${c.points} 声望</p><small>领取时不消耗永久宝石</small></div></div>`+
       wrap(line('所需永久宝石',amount(c.need))+(p?line('还缺',amount(c.need.map((n,i)=>Math.max(0,n-p.discount[i])),'已满足')):''))+
       group(row('close','关闭')+(s.mine&&ok?row('claim:'+arg,'选择此人',false,true):'<small>行动后自动检查条件</small>'))

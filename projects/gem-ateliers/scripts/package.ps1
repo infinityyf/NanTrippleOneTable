@@ -7,7 +7,7 @@ if($manifest.id -ne 'gem-ateliers' -or $manifest.version -notmatch '^[0-9]+\.[0-
 $base=@(
   'AGENTS.md','README.md','VERIFICATION.md','.gitignore','.gitattributes','play.cmd',
   'prepare-media.js','sdk/resource-pack.mjs','sdk/resources.js','sdk/resources.d.ts','scripts/network.js','scripts/check-assets.js',
-  'game.json','package.json','package-lock.json','preview.json','board.js','build.js','client.js',
+  'game.json','compatibility.json','package.json','package-lock.json','preview.json','board.js','build.js','client.js',
   'collection.js','catalogue.js','gallery.html','gallery.css','gallery.js','game.css','gestures.js','host.js','icons.js','index.html','lab.css','lab.html','lab.js',
   'local.css','model.js','panels.js','preview.js','rules.js','rules.test.js','runtime.js','sign.js','ui.js','worker.js',
   'sdk/client.js','sdk/client.d.ts','sdk/driver.d.ts','scripts/browser.js','scripts/gallery-test.js','scripts/full-game.js','scripts/turn.mjs','scripts/touch.js','scripts/check-worker.js',
