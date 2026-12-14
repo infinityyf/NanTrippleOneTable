@@ -5,5 +5,6 @@
   "description": "20 张像素竞技地图，传送带、星门与冰道任你穿梭。放水弹、收集道具，挑战电脑或与好友四人混战。",
   "genre": "动作竞技",
   "driver": "tide-pop-v1",
-  "sdk": 1
+  "sdk": 1,
+  "theme": "cubes"
 }
