@@ -1,38 +1,58 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>街区置业</title><link rel="stylesheet" href="./game.css"></head>
 <body>
 <main>
- <section class="stage">
-  <div id="board">
-   <div class="mat">
-    <div class="mast"><span id="turns">正在入座</span><b><i>街</i><i>区</i><i>置</i><i>业</i></b><button id="help">玩法说明</button></div>
-    <div id="hero" aria-hidden="true"></div>
-    <div class="middle">
-      <button class="deck newsDeck" id="news"><span>城市快报</span></button>
-      <div class="diceUnit">
-        <div class="dice" aria-hidden="true"></div>
-        <span id="points"></span>
-      </div>
-      <button class="deck titleDeck" id="fund"><span>社区基金</span></button>
-    </div>
-    <section class="prompt" aria-live="polite"><h2 id="decision"></h2><p id="message"></p><div id="actions"></div></section>
-   </div>
+  <section id="board" aria-label="城市街区棋盘">
+    <canvas id="world" aria-hidden="true"></canvas>
+    <canvas id="sparkle" aria-hidden="true"></canvas>
+    <div id="markers"></div>
+  </section>
+  <div class="brand">
+    <svg viewBox="0 0 70 68" aria-hidden="true">
+      <g stroke="#143875" stroke-linejoin="round" stroke-width="3">
+        <circle cx="35" cy="33" r="29" fill="#ffcf45"/>
+        <path d="M23 46V9h19v38" fill="#55caff"/><path d="M42 47V18h14v31" fill="#f1fcff"/>
+        <path d="M29 16h7m-7 6h7m-7 6h7m12-3h4m-4 6h4"/>
+        <path d="M9 41L27 27l19 14v16H9Z" fill="#fff5d6"/>
+        <path d="M3 40l24-20 24 20-5 5-19-15-19 15Z" fill="#ff6953"/>
+        <path d="M22 57V43h10v14" fill="#229ada"/>
+        <path d="M51 35L55 42L65 43L58 50L60 59L51 55L42 59L44 50L37 43L47 42Z" fill="#ffda41"/>
+      </g>
+    </svg>
+    <div><h1>街区置业</h1><span id="turns">正在入座</span></div>
   </div>
- </section>
- <aside>
-   <section class="panel seats">
-     <div class="title"><h2>同桌玩家</h2><small id="summary"></small><button id="role" hidden>选角色</button></div>
-     <div id="players"></div>
-     <div class="pair"><button id="manage">管理地产</button><button id="offer">发起交易</button></div>
-   </section>
-   <section class="panel ledger">
-     <div class="title"><h2>对局记录</h2><small id="tally"></small></div>
-     <div id="log" role="log"></div>
-   </section>
-   <footer><button id="sound" aria-label="音效" aria-pressed="false">音效关</button><button id="how">规则</button><button id="exit">离桌</button></footer>
- </aside>
+  <nav aria-label="视角与设置">
+    <button id="recenter" hidden>回到棋子</button>
+    <button id="camera" aria-pressed="false"><span id="cameraText">全图</span></button>
+    <button id="history" aria-label="对局记录" title="对局记录"></button>
+    <button id="sound" aria-label="音效" title="开启音效" aria-pressed="false"></button>
+    <button id="menu" aria-label="设置与规则" title="设置与规则"></button>
+  </nav>
+  <aside>
+    <div id="players"></div>
+    <small id="summary"></small>
+  </aside>
+  <div id="tray">
+    <div class="heroUnit"><span id="speech" hidden></span><button id="hero"></button><button id="role" hidden>选角色</button></div>
+    <div class="tools">
+      <button id="manage" aria-label="管理地产">地产</button>
+      <button id="offer" aria-label="发起交易">交易</button>
+      <button id="news" aria-label="城市快报">快报</button>
+      <button id="fund" aria-label="社区基金">基金</button>
+    </div>
+  </div>
+  <section class="prompt" aria-live="polite">
+    <div id="diceUnit"><div class="dice" aria-hidden="true"></div><span id="points"></span></div>
+    <div class="copy"><div class="heading"><h2 id="decision">正在准备棋盘…</h2><button id="detail" hidden></button></div><p id="message"></p></div>
+    <div id="actions"></div>
+  </section>
 </main>
 <dialog aria-labelledby="title"><div id="sheet"></div><button aria-label="关闭" id="close">×</button><span role="status" id="tip"></span></dialog>
+<div id="settings" hidden>
+  <button id="motion" aria-pressed="false">减弱动态</button>
+  <button id="help">玩法说明</button>
+  <button id="exit">返回房间</button>
+</div>
 <output role="status" hidden></output>
 <script type="module" src="./client.js"></script></body></html>
