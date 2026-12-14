@@ -36,7 +36,7 @@ async page=>{
     await game(page).getByText('2 / 4',{exact:true}).waitFor({timeout:2000})
     await button(guest,'地图说明 · 星环终点').waitFor({timeout:2000})
     await button(guest,'地图说明 · 星环终点').click()
-    await game(guest).getByText(/沿箭头自动运送/).waitFor({timeout:2000})
+    await game(guest).getByText(/按住方向可逆行或侧出/).waitFor({timeout:2000})
     await page.setViewportSize({width:390,height:844})
     await shot(page,'map-phone')
     await choose()
@@ -63,7 +63,9 @@ async page=>{
     await button(spec,'地图说明 · 双月星港').waitFor({timeout:2500})
     await game(spec).getByText('正在旁观').waitFor({timeout:2500})
     await game(spec).getByText('2 存活',{exact:true}).waitFor({timeout:2000})
-    await game(page).getByText('GO!',{exact:true}).waitFor({timeout:4000})
+    // The spectator may finish loading after the brief GO! banner.
+    await game(page).getByText('2 存活',{exact:true}).waitFor({timeout:2000})
+    await game(page).locator('#count').waitFor({state:'hidden',timeout:5000})
     for(const key of ['ArrowRight','ArrowRight','ArrowDown','ArrowRight']){
       await page.keyboard.press(key)
       await page.waitForTimeout(310)

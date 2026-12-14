@@ -1,41 +1,43 @@
-import { z } from 'zod'
+import * as z from 'zod/mini'
 import {maps} from './maps.js'
 import { randomInt } from 'node:crypto'
 import { ensure } from './runtime.js'
 import { W,H,upgrades } from './gameplay.js'
-import { advance,begin,input,create,scores,setSeats } from './simulation.js'
+import { advance,begin,control,input,create,scores,setSeats } from './simulation.js'
 
-const pos=z.int().min(0).max(W*H-1), seat=z.int().min(-4).max(12)
-const kind=z.enum(upgrades), uint=z.int().nonnegative()
-const mapId=uint.max(maps.length-1)
+const pos=z.int().check(z.gte(0),z.lte(W*H-1)), seat=z.int().check(z.gte(-4),z.lte(12))
+const kind=z.enum(upgrades), uint=z.int().check(z.gte(0))
+const mapId=uint.check(z.lte(maps.length-1))
 const actor=z.strictObject({
   seat,skin:uint,pos,hp:uint,shield:z.boolean(),invulnerable:uint,
-  range:uint, capacity:uint, speed:uint, points:uint,hits:uint,face:uint,moveAt:uint,moveTicks:uint.optional()
+  range:uint, capacity:uint, speed:uint, points:uint,hits:uint,face:uint,moveAt:uint,moveTicks:z.optional(uint)
 })
+const corner=z.optional(z.int().check(z.gte(1),z.lte(4)))
 export const action=z.discriminatedUnion('type',[
   z.strictObject({type:z.literal('map'),mapId}),
   z.strictObject({type:z.literal('start'),fill:z.boolean()}),
-  z.strictObject({type:z.literal('input'),dir:uint.max(4),drop:z.boolean(),once:z.literal(true).optional()}),
-  z.strictObject({type:z.literal('tap'),dir:z.int().min(1).max(4)}),
+  z.strictObject({type:z.literal('input'),dir:uint.check(z.lte(4)),drop:z.boolean(),corner,once:z.optional(z.literal(true))}),
+  z.strictObject({type:z.literal('tap'),corner,dir:z.int().check(z.gte(1),z.lte(4))}),
+  z.strictObject({type:z.literal('steer'),corner,dir:uint.check(z.lte(4))}),
   z.strictObject({type:z.literal('pulse')})
 ])
-const effect=z.strictObject({id:uint,tick:uint,pos,seat,kind:kind.optional(),
+const effect=z.strictObject({id:uint,tick:uint,pos,seat,kind:z.optional(kind),
   type:z.enum(['place','burst','break','hurt','defend','get','warp'])})
 export function project(s) {
   return {
     phase:s.phase, tick:s.tick, mapId:s.mapId??0, map:s.map.join(''), items:s.items, waves:s.waves, bombs:s.bombs,
-    events:s.events,history:s.history, actors:s.actors.map(({direction,tap,releaseAt,botAt,plantAt,glide,...visible})=>visible)
+    events:s.events,history:s.history, actors:s.actors.map(({direction,tap,corner,releaseAt,botAt,plantAt,glide,...visible})=>visible)
   }
 }
 export default {
   min:1, max:4, action,
   view:z.strictObject({
-    phase:z.enum(['waiting','running','over']), tick:z.int(), mapId, map:z.string().length(W*H),
-    actors:z.array(actor).min(2).max(4),
+    phase:z.enum(['waiting','running','over']), tick:z.int(), mapId, map:z.string().check(z.length(W*H)),
+    actors:z.array(actor).check(z.minLength(2),z.maxLength(4)),
     items:z.array(z.strictObject({pos,kind})),
     waves:z.array(z.strictObject({pos,seat,until:uint})),
     bombs:z.array(z.strictObject({pos,seat,range:uint,due:uint})),
-    events:z.array(effect),history:z.array(effect).max(3)
+    events:z.array(effect),history:z.array(effect).check(z.maxLength(3))
   }),
   setup({seats}) {
     ensure(seats.length>0 && seats.length<=4 && seats.every((v,i)=>Number.isInteger(v)&&v>0&&v<=12&&(!i||seats[i-1]<v)), 'SEATS','席位无效')
@@ -63,13 +65,18 @@ export default {
       ensure(s.phase==='running','WAIT','尚未开始')
       // Contended first steps can share a decision window. Only store one
       // private intent per seat. The next public tick resolves all of them.
-      if(action.type==='tap'){
+      if(action.type==='tap'||action.type==='steer'){
         ensure(p.hp&&s.tick>=0,'WAIT','当前无法移动')
-        p.direction=0
-        p.tap=action.dir
+        control(s,p,action.dir,false,action.type==='tap',action.corner)
         return {private:true}
       }
-      advance(s,now)
+      // Do not replay the previous heading (or automatic terrain) while
+      // catching up the clock for a turn. Never backdate the new step.
+      const held=s.tick<p.releaseAt?p.direction:0
+      const turning=action.type==='input'&&(
+        action.dir ? action.dir!==(p.tap||held) : !!held
+      )
+      advance(s,now,turning?p:null)
       if(action.type==='input')input(s,p,action)
     }
     return s.phase==='over'?{scores:scores(s).slice(0,s.actors.filter(a=>a.seat>0).length)}:{}

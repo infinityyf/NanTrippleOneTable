@@ -1,6 +1,6 @@
 import { W,H,LIMIT,FUSE,STEP,next,distance,footprint,upgrades } from './gameplay.js'
 
-import {open,exitAt,planStep} from './movement.js'
+import {open,exitAt,planStep,steer} from './movement.js'
 import {mapFor,beltDir,ventActive,ventWarning} from './maps.js'
 const startCells = [0, W*H-1, W-1, (H-1)*W]
 export function create(seats,seed,mapId=0) {
@@ -29,13 +29,13 @@ export function setSeats(s,seats,fill) {
     direction:0, tap:0, releaseAt:0, botAt:18+i*6, plantAt:0
   }))
 }
-export function advance(s,now) {
+export function advance(s,now,turning=null) {
   if(s.phase!=='running')return
   // Cap idle catch-up. An unoccupied table cannot fast-forward a match.
   s.clock=Math.max(s.clock,now-1500)
   while(s.clock+STEP<=now && s.phase==='running'){
     s.clock+=STEP
-    tick(s)
+    tick(s,turning)
   }
 }
 export function begin(s,now) {
@@ -43,10 +43,16 @@ export function begin(s,now) {
   s.clock=now
   s.tick=-50
 }
-export function control(s,p,dir,drop) {
-  if(!p.hp || s.tick<0 || s.phase!=='running') return
-  if(dir && p.direction!==dir) p.tap=dir
-  p.direction=dir
+export function control(s,p,dir,drop,once=false,corner=0){
+  if(!p.hp||s.tick<0||s.phase!=='running')return
+  // A released hold must not leave a queued step. A deliberate tap survives
+  // key-up until its first legal tick, unless superseded by a new heading.
+  // An accepted straight tap still waiting for a public tick owns the first
+  // step of an overlapping turn. Opposite keys always supersede it.
+  const queued=dir&&corner&&p.tap===corner&&dir%2!==corner%2&&open(s,next(p.pos,corner))
+  p.corner=dir?corner:0
+  if(dir&&!queued)p.tap=once?dir:0
+  p.direction=once?0:dir
   p.releaseAt=s.tick+18
   if(drop) place(s,p)
 }
@@ -114,7 +120,8 @@ function damage(s,p) {
 }
 function walk(s,p,dir) {
   if(p.moveAt>s.tick)return
-  const step=planStep(s,p,dir,p.glide)
+  const step=planStep(s,p,steer(s,p,dir,p.corner),p.glide)
+  if(p.corner!==dir)p.corner=0
   p.face=step.face
   p.glide=step.glide
   if(step.entry===undefined)return
@@ -129,13 +136,13 @@ function walk(s,p,dir) {
 }
 // An input is itself a clock edge on the platform. Do not wait for a second
 // network request to consume the first legal step. The cooldown still applies.
-export function input(s,p,{dir,drop,once}){
+export function input(s,p,{dir,drop,once,corner}){
   if(!p.hp||s.tick<0||s.phase!=='running')return
-  control(s,p,dir,drop)
-  if(once && dir){p.tap=dir;p.direction=0}
+  control(s,p,dir,drop,once,corner)
   if(!dir||p.moveAt>s.tick)return
+  const first=p.tap||dir
   p.tap=0
-  walk(s,p,dir)
+  walk(s,p,first)
   damage(s,p)
   finish(s)
 }
@@ -198,7 +205,7 @@ function auto(s,p) {
 export function scores(s) {
   return s.actors.map(p=>p.hp*10000+p.points)
 }
-export function tick(s) {
+export function tick(s,turning=null) {
   if(s.phase!=='running' || ++s.tick<0)return
   s.events=s.events.filter(e=>s.tick-e.tick<18)
   s.waves=s.waves.filter(w=>w.until>s.tick)
@@ -210,7 +217,7 @@ export function tick(s) {
       if(p.glide)walk(s,p,0)
       else if(p.botAt<=s.tick)auto(s,p)
       else if(beltDir[mapFor(s.mapId).floor[p.pos]])walk(s,p,0)
-    } else if(p.moveAt<=s.tick) {
+    } else if(p!==turning&&p.moveAt<=s.tick) {
       walk(s,p,p.tap || (s.tick<p.releaseAt?p.direction:0))
       p.tap=0
     }
