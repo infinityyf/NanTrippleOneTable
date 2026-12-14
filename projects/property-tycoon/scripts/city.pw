@@ -1,0 +1,69 @@
+async page=>{
+// Run only on a fresh isolated local preview (npm start with its own PORT).
+const url=new URL(page.url())
+if(url.hostname!=='127.0.0.1')throw Error('仅限独立本地试玩桌')
+const errors=[]
+page.on('pageerror',e=>errors.push(e.message))
+const origin=new URL(page.url()).origin
+const f=p=>p.frameLocator('iframe'),field=(p,s)=>f(p).locator(s)
+const wait=ms=>page.waitForTimeout(ms)
+const open=async seat=>{
+ const p=await page.context().newPage()
+ await p.setViewportSize({width:1090,height:725})
+ await p.goto(origin)
+ await p.locator('#seat').selectOption(String(seat))
+ await field(p,'#player-1').waitFor()
+ return p
+}
+const snap=async (n,p=page)=>p.screenshot({path:'output/playwright/'+n+'.png'})
+const choose=async(p,role)=>{
+ await field(p,'#role').click()
+ await f(p).getByRole('button',{name:role,exact:true}).click()
+ await field(p,'#sheet .primary').click()
+ await wait(300)
+}
+const roster=async p=>field(p,'.player').evaluateAll(els=>els.map(el=>el.dataset.role))
+const actor=async p=>field(p,'.player.selected').getAttribute('id')
+const check=(v,issue)=>{if(!v)throw Error(issue)}
+await page.setViewportSize({width:1440,height:868})
+await page.reload()
+await field(page,'.player').first().waitFor()
+const count=await field(page,'.player').count()
+check([2,4,6].includes(count),'use a fresh 2, 4 or 6 player preview')
+const id=Number((await actor(page)).split('-')[1])
+const guest=await open(0),other=await open(id%count+1)
+try{
+ await choose(other,'桃桃邮差')
+ await choose(page,'橘子船长')
+ await wait(900)
+ const roles=await roster(guest)
+ check(roles[id-1]==='captain'&&roles[id%count]==='courier','not synchronized '+roles)
+ for(const p of [page,guest,other]){
+  check(await field(p,'#hero').getAttribute('data-role')==='captain','hero')
+  check(await field(p,'.pawn[data-role=captain]').count()===1,'pawn')
+ }
+ check(await field(guest,'#role').isHidden()&&!await field(guest,'#actions button').count(),'spectator action')
+ await guest.reload()
+ await field(guest,'#summary').getByText('旁观中').waitFor({timeout:6000})
+ check(String(roles)===String(await roster(guest)),'reconnect')
+ await snap('guest',guest)
+ await page.bringToFront()
+ await wait(600)
+ await snap('city')
+ await field(page,'#sound').click()
+ await wait(2880)
+ await field(page,'#actions .primary').click()
+ await field(page,'#message').getByText(/第 .* 步/).waitFor({timeout:7500})
+ await wait(180)
+ await snap('jump')
+ await field(page,'#actions button:not([data-skip])').first().waitFor({timeout:15000})
+ await wait(360)
+ await snap('arrival')
+ check(!errors.length,errors.join(' / '))
+ const points=await field(page,'#points').textContent()
+ await field(other,'#points').getByText(points,{exact:true}).waitFor({timeout:4000})
+ await field(guest,'#points').getByText(points,{exact:true}).waitFor({timeout:4000})
+ check(await field(page,'#world').evaluate(c=>!!c.getContext('webgl2')),'missing 3D board')
+ return {roles,actor:id,phase:await field(page,'body').getAttribute('data-phase'),points:await field(page,'#points').textContent(),other:await field(other,'#points').textContent()}
+}finally{await guest.close();await other.close()}
+}
