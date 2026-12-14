@@ -3,7 +3,11 @@ export function ensure(test, code, message) {
 }
 export function run(driver, input) {
   const { op, seats, seat } = input
-  let state = op === 'setup' ? driver.setup({ seats: [...seats] }) : structuredClone(input.state)
+  if (op === 'bot') {
+    const action = driver.bot(driver.view.parse(input.view), seat)
+    return { action: action === null ? null : driver.action.parse(action) }
+  }
+  let state = op === 'setup' ? driver.setup({ seats: [...seats], bots: [...(input.bots ?? [])] }) : structuredClone(input.state)
   let out = {}
   if (op === 'act') {
     const parsed = driver.action.safeParse(input.action)

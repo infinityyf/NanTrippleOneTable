@@ -5,7 +5,6 @@ import {think} from './bots.js'
 
 export function start(r){
  ensure(r.people.length>=driver.min&&r.people.length<=driver.max,'COUNT','需要 3 至 5 人，可以添加电脑')
- ensure(r.people.slice(1).every(p=>p.ready),'WAIT','还有玩家未准备好')
  const order=r.people.map(p=>p.seat).sort((a,b)=>a-b)
  const i=order.indexOf(r.oldest??r.people[0].seat)
  const seats=order.slice(i).concat(order.slice(0,i))

@@ -12,22 +12,23 @@ function nameOf(name){
  return n
 }
 function publicPlayer({id,name,seat,avatar,ready}){return {id,name,seat,avatar,ready}}
-function addPlayer(r,name,avatar){
+function addPlayer(r,name,avatar,wanted){
  ensure(!r.people.some(p=>p.name===name),'NAME','昵称已被使用，请换一个')
- const seat=Array.from({length:capacity},(_,i)=>i+1).find(s=>!r.people.some(p=>p.seat===s))
+ const seat=wanted??Array.from({length:capacity},(_,i)=>i+1).find(s=>!r.people.some(p=>p.seat===s))
  ensure(seat,'FULL','座位已满，可以旁观')
- const p={name,avatar,ready:false,seat,id:randomUUID().slice(0,8),token:token(),control:token()}
+ ensure(Number.isInteger(seat)&&seat>=1&&seat<=capacity&&!r.people.some(p=>p.seat===seat),'SEAT','请选择空位')
+ const p={name,avatar,ready:true,seat,id:randomUUID().slice(0,8),token:token(),control:token()}
  r.people.push(p)
  return p
 }
-function addBot(r){
+function addBot(r,seat){
  const names=['椰风','海盐','小鲸','灯塔','阿帆','白浪']
  const idx=names.findIndex(n=>!r.people.some(p=>p.name===n))
- const b=addPlayer(r,names[idx],idx+1)
+ const b=addPlayer(r,names[idx],idx+1,seat)
  b.ready=true;b.bot=true
 }
 export class Tables {
- constructor(manifest={id:'manila',version:'1.5.0'}){this.manifest=manifest;this.rooms=new Map()}
+ constructor(manifest={id:'manila',version:'1.6.0'}){this.manifest=manifest;this.rooms=new Map()}
  cleanup(){
   for(const [code,r] of this.rooms)if(Date.now()-r.time>86400000)this.rooms.delete(code)
  }
@@ -76,7 +77,7 @@ export class Tables {
   ensure(input.rev===r.rev,'STALE_WINDOW','房间状态已更新，请再操作一次')
   if(op==='reset'){
    ensure(p===r.people[0]&&isFinal(r),'RESET','只有房主能在结束后重开')
-   r.game=null;r.rev++;for(const v of r.people)v.ready=!!v.bot
+   r.game=null;r.rev++
    return this.describe(r,p,true)
   }
   ensure(!r.game,'PLAYING','对局已开始')
@@ -92,12 +93,9 @@ export class Tables {
    ensure(p===r.people[0],'HOST','请让房主标记年长者')
    ensure(r.people.some(v=>v.seat===input.seat&&!v.bot),'SEAT','请选择在场玩家')
    r.oldest=input.seat
-  }else if(op==='ready'){
-   ensure(typeof input.ready==='boolean','READY','无效的准备状态')
-   p.ready=input.ready
   }else if(op==='start'||op==='bot'){
    ensure(p===r.people[0],'HOST','只有房主可以操作')
-   if(op==='bot')addBot(r)
+   if(op==='bot')addBot(r,input.seat)
    else start(r)
   }else if(op==='remove'){
    ensure(p===r.people[0],'HOST','只有房主可以操作')

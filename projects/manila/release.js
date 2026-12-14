@@ -43,6 +43,7 @@ const media=resourceView(manifest.id,resources)
 media.html(files['index.html'])
 media.expand(files['game.css'])
 const packet = {
+  compatibility: JSON.parse(read('compatibility.json')),
   resources,
   format: 1,
   manifest: { ...manifest, theme },
@@ -50,6 +51,7 @@ const packet = {
   worker: await bundle('worker.js', 'node'),
   contract: {
     min: driver.min,
+    bot: 1,
     max: driver.max,
     action: z.toJSONSchema(driver.action),
     view: z.toJSONSchema(driver.view),

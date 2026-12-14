@@ -38,11 +38,10 @@ function lobby(){
  <div class="room-title"><div><small>好友房间</small><h2>${code}</h2></div><button class="outline" data-op="invite">${ic('qrcode')} 邀请</button></div>
  <div class="room-info"><span>${view?(view.status==='finished'?'对局结束':'航行中'):watch?'旁观中':'已入座'}</span><b>${players.length} / 5 人</b></div>
  ${host&&!view?'<p class="elder-note">首航由最年长者起拍，点昵称旁的「首拍」切换。</p>':''}
- <div class="people">${players.map(p=>`<div>${avatar(p.avatar)}<div><b>${safe(p.name)}${p.seat===me.seat?' · 我':''}</b><small>${p.seat} 号 · ID ${safe(p.id)}</small></div><small>${bots.includes(p.seat)?'电脑':owner===p.seat?'房主':view?'已入座':p.ready?'已准备':'等待中'}</small>${!view&&!bots.includes(p.seat)?host?`<button data-op="oldest" data-seat="${p.seat}" class="plain elder" aria-pressed="${p.seat===current.oldest}">${p.seat===current.oldest?'✓ ':''}首拍</button>`:p.seat===current.oldest?'<small>首拍</small>':'':''}${!view&&host&&p.seat!==me.seat?`<button data-op="remove" data-seat="${p.seat}" class="plain" title="移出房间">${ic('x')}</button>`:''}</div>`).join('')}</div>
+ <div class="people">${players.map(p=>`<div>${avatar(p.avatar)}<div><b>${safe(p.name)}${p.seat===me.seat?' · 我':''}</b><small>${p.seat} 号 · ID ${safe(p.id)}</small></div><small>${bots.includes(p.seat)?'电脑':owner===p.seat?'房主':'已入座'}</small>${!view&&!bots.includes(p.seat)?host?`<button data-op="oldest" data-seat="${p.seat}" class="plain elder" aria-pressed="${p.seat===current.oldest}">${p.seat===current.oldest?'✓ ':''}首拍</button>`:p.seat===current.oldest?'<small>首拍</small>':'':''}${!view&&host&&p.seat!==me.seat?`<button data-op="remove" data-seat="${p.seat}" class="plain" title="移出房间">${ic('x')}</button>`:''}</div>`).join('')}</div>
  ${me.seat&&!controls?'<button class="gold wide" data-op="take">接管我的座位</button>':''}
  ${view?`<button class="gold wide" data-op="enter">${view.status==='finished'?'查看成绩':watch?'进入旁观':'回到游戏'} ${ic('arrow-right')}</button>${host&&view.status==='finished'?'<button class="outline wide" data-op="reset">再来一局</button>':''}`:
- host?`<div class="button-row">${players.length<5?`<button class="outline" data-op="bot">${ic('plus')} 电脑</button>`:''}<button class="gold" data-op="start" ${players.length<3||!players.slice(1).every(p=>p.ready)?'disabled':''}>开始游戏</button></div><p class="hint">${players.length<3?'至少需要 3 位玩家，可添加电脑':players.slice(1).every(p=>p.ready)?'船员已到齐，可开航':'等待其他玩家准备'}</p>`:
- controls?`<button class="gold wide" data-op="ready">${me.ready?'取消准备':'准备就绪'}</button>`:''}
+ host?`<div class="button-row">${[1,2,3,4,5].filter(i=>!players.some(p=>p.seat===i)).map(i=>`<button class="outline" data-op="bot" data-seat="${i}">${i} 号位添加 AI</button>`).join('')}<button class="gold" data-op="start" ${players.length<3?'disabled':''}>开始游戏</button></div><p class="hint">${players.length<3?'至少需要 3 位玩家，可添加电脑':'船员已到齐，可开航'}</p>`:''}
  <button class="plain wide" data-op="${controls&&!view?'leave':'exit'}">${controls&&!view?'退出房间':'回到首页'}</button>
  </div>`
 }
@@ -122,15 +121,7 @@ async function handle(op,b){
   return
  }
  if(op==='remove'&&!current.bots.includes(+b.dataset.seat)&&!confirm('确定移出这名玩家？'))return
- const fields=op==='ready'?{ready:!current.me.ready}:{seat:Number(b.dataset.seat)}
- let d
- try{d=await request(op,fields)}
- catch(err){
-   if(err.code!=='STALE_WINDOW'||op!=='ready')throw err
-   await refresh()
-   if(!current?.controls)return
-   d=await request(op,fields)
- }
+ const d=await request(op,{seat:Number(b.dataset.seat)})
  if(op==='leave'){localStorage.removeItem(key());return landing()}
  if(op==='take'){remember(d);display(d,true)}
  update(d)

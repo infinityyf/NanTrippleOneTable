@@ -108,7 +108,9 @@ test('所有投影视图隔离，牌数守恒，电脑完整对局 150 局',()=>
   let steps=0
   while(s.phase!=='end'){
    assert(++steps<1800)
-   const seat=s.turn,action=think(d.project(s,seat))
+   const seat=s.turn,view=d.project(s,seat)
+   const action=i<3?run(d,{op:'bot',seat,seats,view}).action:think(view)
+   if(steps===1)assert.equal(run(d,{op:'bot',seat:seats[1],seats,view:d.project(s,seats[1])}).action,null)
    if(i<3){
     const result=run(d,{op:'act',state:s,seat,seats,action})
     assert(!result.error,JSON.stringify(result.error));s=result.state

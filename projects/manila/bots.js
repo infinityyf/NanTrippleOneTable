@@ -1,10 +1,10 @@
-// The local practice host supplies each bot with its own projected view only.
-import {prices,advance,goods,routes,price,vacancies,canBoard,freight,unresolvedPass} from './market.js'
+// The room and practice host both supply the acting seat’s projection only.
+import {prices,payouts,advance,goods,routes,price,vacancies,canBoard,freight,unresolvedPass} from './market.js'
 export function think(s,r=Math.random){
- const p=s.turn,cash=s.cash[p],fav=k=>s.stock[k]*3+r()
+ const p=s.turn,cash=s.cash[p],fav=k=>s.stock[k]*(1+prices[prices.indexOf(s.prices[k])+1]-s.prices[k])+r()
  const order=goods.map((_,i)=>[i,fav(i)]).sort((a,b)=>b[1]-a[1]).map(a=>a[0])
  switch(s.phase){
-  case 'auction':return {type:'bid',amount:unresolvedPass(s)?1:s.bid<Math.min(cash-5,3)&&r()<.62?s.bid+1:0}
+  case 'auction':return {type:'bid',amount:unresolvedPass(s)?1:s.bid<Math.min(cash-5,2+Math.max(...s.stock))?s.bid+1:0}
   case 'buy':return {type:'buy',cargo:order.find(k=>s.bank[k]&&cash>=price(s,k)+advance&&s.prices[k]<prices.at(-1))??null}
   case 'plan':return {type:'plan',cargo:[order[1],order[0],order[2]],starts:[2,5,2]}
   case 'place':{
@@ -17,10 +17,13 @@ export function think(s,r=Math.random){
      }
      if(a.key.startsWith('pilot'))return s.dice.length===2?2:0
      if(a.key==='pirate')return .75
-     if(a.key==='insure')return 1
+     if(a.key==='insure'){
+       const likely=s.boats.filter((b,i)=>b.dest==='yard'||b.dest==='sea'&&b.pos+(3-s.dice.length)*3.5<routes[i].line).length
+       return -a.cost-payouts[likely]
+     }
      return a.key.endsWith('0')?1.1:a.key.endsWith('1')?.8:.22
    }
-   const pick=actions.filter(a=>a.cost<=cash).map(a=>[a.key,evalSpot(a)+r()*4]).sort((a,b)=>b[1]-a[1])[0]
+   const pick=actions.filter(a=>a.cost<=cash).map(a=>[a.key,evalSpot(a)+r()]).sort((a,b)=>b[1]-a[1])[0]
    return {type:'place',spot:pick?.[0]??'pass'}
   }
   case 'roll':return {type:'roll'}

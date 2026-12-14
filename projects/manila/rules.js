@@ -1,3 +1,4 @@
+import {think} from './bots.js'
 import {z} from 'zod'
 import {randomInt} from 'node:crypto'
 import {ensure} from './runtime.js'
@@ -201,6 +202,10 @@ function settle(s){
 }
 export function makeDriver(d6=()=>randomInt(1,7)){
  return {min:3,max:5,action,view,setup,project,
+ bot(view,seat){
+  if(view.turn!==seat||!view.stock||view.phase==='end')return null
+  return think(view)
+ },
  reduce(s,{seat:p,action:a}){
   ensure(s.seats.includes(p)&&s.phase!=='end','TURN','不是可操作的座位')
   if(a.type==='loan'){
