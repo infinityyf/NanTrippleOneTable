@@ -68,7 +68,7 @@ export function instructions(id){
   const info=['可同时放置的水弹数，最多 5 颗。','十字水浪的长度，最多 6 格。','提升移动速度，最高 3 级。','自动抵挡一次水浪，不能叠加。']
   dialog('怎么玩',el('strong',level.name+'　'+level.tip),
     ...level.kinds.map(k=>el('p',features[k].join('　'))),
-    el('p','用方向键或 WASD 移动，按空格放水弹。触屏可同时按方向和放水弹键。'),
+    el('p','黄色「我」标记和脚下光圈指向你的角色。用方向键或 WASD 移动，按空格放水弹。触屏可同时按方向和放水弹键。'),
     el('p','水弹在 2.3 秒后向四方爆开。绕到石块后躲避，留意连锁水浪。冲开木箱、灌木和圆桶，走到道具上就能拾取。'),
     ...upgrades.map((type,i)=>{
       const row=el('div',null,'power')

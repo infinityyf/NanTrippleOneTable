@@ -3,7 +3,7 @@ import {maps} from './maps.js'
 import { randomInt } from 'node:crypto'
 import { ensure } from './runtime.js'
 import { W,H,upgrades } from './gameplay.js'
-import { advance,begin,control,create,scores,setSeats } from './simulation.js'
+import { advance,begin,input,create,scores,setSeats } from './simulation.js'
 
 const pos=z.int().min(0).max(W*H-1), seat=z.int().min(-4).max(12)
 const kind=z.enum(upgrades), uint=z.int().nonnegative()
@@ -15,7 +15,8 @@ const actor=z.strictObject({
 export const action=z.discriminatedUnion('type',[
   z.strictObject({type:z.literal('map'),mapId}),
   z.strictObject({type:z.literal('start'),fill:z.boolean()}),
-  z.strictObject({type:z.literal('input'),dir:uint.max(4),drop:z.boolean()}),
+  z.strictObject({type:z.literal('input'),dir:uint.max(4),drop:z.boolean(),once:z.literal(true).optional()}),
+  z.strictObject({type:z.literal('tap'),dir:z.int().min(1).max(4)}),
   z.strictObject({type:z.literal('pulse')})
 ])
 const effect=z.strictObject({id:uint,tick:uint,pos,seat,kind:kind.optional(),
@@ -60,8 +61,16 @@ export default {
       begin(s,now)
     } else {
       ensure(s.phase==='running','WAIT','尚未开始')
+      // Contended first steps can share a decision window. Only store one
+      // private intent per seat. The next public tick resolves all of them.
+      if(action.type==='tap'){
+        ensure(p.hp&&s.tick>=0,'WAIT','当前无法移动')
+        p.direction=0
+        p.tap=action.dir
+        return {private:true}
+      }
       advance(s,now)
-      if(action.type==='input')control(s,p,action.dir,action.drop)
+      if(action.type==='input')input(s,p,action)
     }
     return s.phase==='over'?{scores:scores(s).slice(0,s.actors.filter(a=>a.seat>0).length)}:{}
   }

@@ -4,7 +4,8 @@ import {randomUUID} from 'node:crypto'
 import driver from './rules.js'
 import {run} from './runtime.js'
 import {next,W,H,FUSE,LIMIT,footprint,upgrades} from './gameplay.js'
-import {create,begin,control,tick,advance,scores} from './simulation.js'
+import {track,observe,frame} from './motion.js'
+import {create,begin,input,control,tick,advance,scores} from './simulation.js'
 import {Room} from './room.js'
 import {user,avatarSkin} from './identity.js'
 test('玩家按席位匹配，头像零值及完整 ID 保留，同一头像换座不变',()=>{
@@ -60,6 +61,88 @@ test('边缘无环绕，硬墙阻断，箱子只挡住当次水浪',()=>{
   const s=match()
   assert.deepEqual(footprint(s.map,1,6).sort((a,b)=>a-b),[0,1,2,3])
   assert.ok(s.items.every(i=>s.map[i.pos]==='.'))
+})
+test('首个合法方向当次结算，持续转向不能绕过冷却，排队的短按只走一步',()=>{
+  const s=match(),p=s.actors[0]
+  const move=(dir,once=false)=>input(s,p,{dir,drop:false,once})
+  move(2)
+  assert.deepEqual([p.pos,p.moveAt,p.tap],[1,5,0])
+  for(let i=0;i<10;i++)move(4)
+  assert.equal(p.pos,1)
+  move(4,true)
+  steps(s,4)
+  assert.equal(p.pos,1)
+  tick(s)
+  assert.equal(p.pos,0)
+  move(2,true)
+  steps(s,15)
+  assert.equal(p.pos,1)
+  assert.equal(p.direction,0)
+  assert.equal(p.tap,0)
+})
+test('输入到达即结算碰撞、放弹和水浪伤害，倒计时与终局拒绝移动',()=>{
+  const s=match(),p=s.actors[0]
+  s.tick=-1
+  input(s,p,{dir:2,drop:true})
+  assert.deepEqual([p.pos,s.bombs.length],[0,0])
+  s.tick=0
+  input(s,p,{dir:4,drop:false})
+  assert.equal(p.pos,0)
+  p.hp=1
+  s.waves.push({pos:1,seat:4,until:7})
+  input(s,p,{dir:2,drop:true})
+  assert.deepEqual([s.bombs[0].pos,p.pos,p.hp,s.phase],[0,1,0,'over'])
+  assert.equal(s.actors[1].hits,1)
+  input(s,s.actors[1],{dir:4,drop:true})
+  assert.equal(s.bombs.length,1)
+})
+test('并发短按仅暂存各席意图，不改变公开视图，下一步同时结算',()=>{
+  const seats=[1,4],s=match(),initial=driver.project(s)
+  const tap=(state,seat,dir)=>run(driver,{op:'act',seats,seat,state,action:{type:'tap',dir}})
+  assert.equal(tap(s,null,1).error.code,'SEAT')
+  assert.equal(tap(s,1,0).error.code,'INVALID')
+  assert.equal(tap({...s,tick:-2},1,2).error.code,'WAIT')
+  const first=tap(s,1,2),second=tap(first.state,4,4)
+  for(const result of [first,second]){
+    assert.equal(result.out.private,true)
+    for(const view of result.views)assert.deepEqual(view,initial)
+  }
+  steps(second.state,12)
+  assert.deepEqual(second.state.actors.map(p=>p.pos),[1,163])
+})
+test('本机只提前一格，确认不中断，拒绝平滑归位，墙和水弹不穿越',()=>{
+  const s=driver.project(match()),p=s.actors[0],m=track(p.pos)
+  const saved=JSON.stringify(s)
+  frame(m,s,p,0,4)
+  assert.deepEqual(frame(m,s,p,20,4),[0,0])
+  frame(m,s,p,30,2)
+  assert.deepEqual(frame(m,s,p,155,2),[.5,0])
+  assert.deepEqual(frame(m,s,p,370,2),[1,0])
+  assert.equal(JSON.stringify(s),saved)
+  p.pos=1
+  observe(m,p,380)
+  assert.deepEqual(frame(m,s,p,380,2),[1,0])
+  assert.deepEqual(frame(m,s,p,505,2),[1.5,0])
+  frame(m,s,p,1120,2)
+  assert.deepEqual(frame(m,s,p,1230,2),[1,0])
+  frame(m,s,p,1240,0)
+  s.bombs.push({pos:2})
+  frame(m,s,p,1250,2)
+  assert.deepEqual(frame(m,s,p,1400,2),[1,0])
+  observe(m,{pos:164},1420,true)
+  assert.deepEqual(frame(m,s,p,1420),[14,10])
+})
+test('确认到达后沿用原始起步时间，远端跳过一格仍连续移动',()=>{
+  const s=driver.project(match()),p=s.actors[0],m=track(p.pos)
+  frame(m,s,p,20,2)
+  p.pos=1
+  observe(m,p,120)
+  assert.deepEqual(frame(m,s,p,145),[.5,0])
+  assert.deepEqual(frame(m,s,p,270),[1,0])
+  const remote=track(0)
+  observe(remote,{...p,pos:2},300)
+  assert.deepEqual(frame(remote,s,p,400),[1,0])
+  assert.deepEqual(frame(remote,s,p,500),[2,0])
 })
 test('短按只走一格，连续输入受移速限制，失联自动停止',()=>{
   const s=match(),p=s.actors[0]

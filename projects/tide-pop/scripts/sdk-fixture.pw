@@ -11,7 +11,7 @@ async page=>{
     await p.addInitScript(()=>{
       if(window!==top||location.pathname!=='/contract-check')return
       const players=[{seat:2,id:'game-stable-22',name:'盐汽水',avatar:7},{seat:4,id:'game-stable-40',name:'岛民零号',avatar:0}]
-      const view={gameId:'tide-pop',version:'1.1.3',matchId:'fixture',roomId:'fixture-room',window:5,canAct:true,
+      const view={gameId:'tide-pop',version:'1.1.4',matchId:'fixture',roomId:'fixture-room',window:5,canAct:true,
         status:'active',players,me:{...players[1]},results:[],data:{phase:'running',tick:12,map:'.'.repeat(165),items:[],bombs:[],waves:[],history:[],events:[],
         actors:players.map((u,i)=>({seat:u.seat,skin:i,hp:i+1,range:2,capacity:i+1,speed:1,shield:false,invulnerable:0,face:3,hits:0,points:0,pos:i*164}))}}
       let port
@@ -26,6 +26,11 @@ async page=>{
           if(method==='act'&&body.action.dir===2&&view.window===5){
             view.window=6
             port.postMessage({type:'reply',id,error:{code:'STALE_WINDOW',message:'局面已更新'}})
+            return
+          }
+          if(method==='act'&&body.action.dir===0&&!body.action.drop&&view.window===6){
+            view.window=7
+            port.postMessage({type:'reply',id,error:{code:'STALE_WINDOW',message:'松键时另一玩家已操作'}})
             return
           }
           if(method==='act'&&body.action.drop){
@@ -64,6 +69,14 @@ async page=>{
     const inputs=await p.evaluate(()=>window.fixture.calls.filter(c=>c.body?.action?.dir===2))
     if(inputs[0].body.window!==5||inputs[1].body.window!==6||inputs[1].body.action.drop||
       inputs[0].body.commandId===inputs[1].body.commandId)throw Error('movement resampling')
+    await p.waitForFunction(()=>window.fixture.calls.some(c=>c.body?.action?.dir===0&&c.body.window===7&&!c.body.action.drop),null,{timeout:2000})
+    await p.evaluate(()=>window.fixture.change({me:{seat:2,id:'game-stable-22',name:'盐汽水',avatar:7}}))
+    await wait('盐汽水 · 我')
+    await p.keyboard.down('ArrowDown')
+    await p.waitForTimeout(1230)
+    const renewals=await p.evaluate(()=>window.fixture.calls.filter(c=>c.body?.action?.dir===3&&!c.body.action.once).length)
+    if(renewals<3)throw Error('leader lost movement lease '+renewals)
+    await p.keyboard.up('ArrowDown')
     await p.evaluate(()=>window.fixture.change({canAct:false}))
     await wait('此窗口没有控制权')
     const count=await p.evaluate(()=>window.fixture.calls.length)

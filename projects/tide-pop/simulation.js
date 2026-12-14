@@ -1,5 +1,6 @@
-import { W,H,LIMIT,FUSE,STEP,next,distance,footprint,upgrades,speed } from './gameplay.js'
+import { W,H,LIMIT,FUSE,STEP,next,distance,footprint,upgrades } from './gameplay.js'
 
+import {open,exitAt,planStep} from './movement.js'
 import {mapFor,beltDir,ventActive,ventWarning} from './maps.js'
 const startCells = [0, W*H-1, W-1, (H-1)*W]
 export function create(seats,seed,mapId=0) {
@@ -111,32 +112,32 @@ function damage(s,p) {
   }
   event(s,'hurt',p.pos,p.seat)
 }
-const open=(s,pos)=>s.map[pos]==='.'&&!s.bombs.some(b=>b.pos===pos)
-// Read a paired exit only on entry. Remaining on a portal does not teleport again.
-function exitAt(s,level,entry) {
-  const exit=level.links[entry]
-  return exit!==undefined && open(s,exit)?exit:entry
-}
 function walk(s,p,dir) {
   if(p.moveAt>s.tick)return
-  const level=mapFor(s.mapId),belt=beltDir[level.floor[p.pos]]
-  if(p.glide && !open(s,next(p.pos,p.glide)))p.glide=0
-  if(p.glide)dir=p.glide
-  else if(belt && (!dir||dir%2===belt%2||!open(s,next(p.pos,dir))))dir=belt
-  if(!dir)return
-  p.face=dir
-  const entry=next(p.pos,dir)
-  if(!open(s,entry))return
-  p.pos=exitAt(s,level,entry)
-  if(p.pos!==entry){
-    event(s,'warp',entry,p.seat)
+  const step=planStep(s,p,dir,p.glide)
+  p.face=step.face
+  p.glide=step.glide
+  if(step.entry===undefined)return
+  p.pos=step.pos
+  if(p.pos!==step.entry){
+    event(s,'warp',step.entry,p.seat)
     event(s,'warp',p.pos,p.seat)
   }
-  const tile=level.floor[p.pos]
-  p.glide=tile==='i'?dir:0
-  p.moveTicks=tile==='b'?2:tile==='i'?3:tile==='m'?speed(p)+3:speed(p)
+  p.moveTicks=step.moveTicks
   p.moveAt=s.tick+p.moveTicks
   pickup(s,p)
+}
+// An input is itself a clock edge on the platform. Do not wait for a second
+// network request to consume the first legal step. The cooldown still applies.
+export function input(s,p,{dir,drop,once}){
+  if(!p.hp||s.tick<0||s.phase!=='running')return
+  control(s,p,dir,drop)
+  if(once && dir){p.tap=dir;p.direction=0}
+  if(!dir||p.moveAt>s.tick)return
+  p.tap=0
+  walk(s,p,dir)
+  damage(s,p)
+  finish(s)
 }
 function mechanisms(s) {
   const level=mapFor(s.mapId)
@@ -216,5 +217,8 @@ export function tick(s) {
   }
   burst(s)
   for(const p of s.actors)damage(s,p)
+  finish(s)
+}
+function finish(s){
   if(s.tick>=LIMIT||s.actors.filter(p=>p.hp).length<=1 || !s.actors.some(p=>p.seat>0&&p.hp))s.phase='over'
 }

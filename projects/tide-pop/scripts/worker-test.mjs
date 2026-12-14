@@ -47,12 +47,13 @@ for(let i=0;i<2;i++){
   state=act(4,{type:'pulse'}).state
 }
 assert.ok(state.tick>=0)
-state=act(7,{type:'input',dir:4,drop:true}).state
+state=act(7,{type:'input',dir:4,drop:true,once:true}).state
+assert.equal(state.actors[2].pos,13)
 assert.equal(state.bombs[0].seat,7)
 state.clock-=400
 state=act(2,{type:'input',dir:0,drop:true}).state
 assert.equal(state.bombs.length,2)
-assert.ok(state.actors[2].pos<14)
+assert.equal(state.actors[2].pos,13)
 const restored=invoke({op:'project',state})
 assert.deepEqual(restored.state,state)
 // Settle an otherwise quiet final tick for the score ordering check.

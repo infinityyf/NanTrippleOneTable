@@ -2,14 +2,18 @@ import * as config from '/config.js'
 import {mapButton,chooseMap,describeMap} from './chooser.js'
 import {connect} from './sdk/client.js'
 import {arena} from './arena.js'
-import {LIMIT,STEP} from './gameplay.js'
+import {LIMIT,STEP,speed} from './gameplay.js'
 import {$,el,dialog,modal,user,details,roster,notify,instructions,setupArt,soundInit,toggleSound,play} from './ui.js'
 
 const local=Reflect.get(config,'local')===true,lan=local&&Reflect.get(config,'lan')===true
 setupArt()
-const render=arena($('#board'),$('#sea'))
-let v,online=true,pending=false,lastRoster,seen=0,lastView=0,lastAction=0,nextPulse=0
-let dirty=false,drop=false,held=new Map(),touch=new Map()
+const render=arena($('#board'),$('#sea'),()=>{
+  const dir=direction()||impulse
+  impulse=0
+  return mayMove()?dir:0
+})
+let v,online=true,pending=false,lastRoster,seen=0,lastView=0,lastAction=0,lastInput=0,nextPulse=0
+let queuedTap=0,buffered=false,holdAt=0,impulse=0,wake,dirty=false,drop=false,held=new Map(),touch=new Map()
 const actor=()=>v?.data.actors.find(p=>p.seat===v.me.seat)
 const enabled=()=>online&&v?.canAct&&v.status==='active'&&v.me.seat!==null
 const running=()=>enabled()&&v.data.phase==='running'
@@ -18,7 +22,7 @@ const direction=()=>Array.from(held.values()).at(-1)||0
 const sdk=connect({host:config.default,onView:update,onStatus(value){
   if(online===value)return
   online=value
-  if(!online)release()
+  if(!online){release();render.cancel()}
   else sdk.refresh().then(update).catch(()=>{})
   if(v)controls()
 }})
@@ -59,6 +63,7 @@ function update(view){
   const ended=view.status!=='active'&&(changed||v.status==='active')
   v=view
   lastView=performance.now()
+  wake?.()
   if(!enabled()||!actor()?.hp)release()
   render(v)
   controls()
@@ -117,16 +122,35 @@ function result(){
 async function back(){
   try{await sdk.back()}catch(e){notify(e.message)}
 }
+// The host pushes a view after act. Wait for that exact window (or newer)
+// before sending queued input. SDK refresh is a fallback, not a second poll.
+async function syncWindow(match,target){
+  const behind=()=>v.matchId===match && v.window<target && enabled()
+  if(!behind())return
+  await new Promise(resolve=>{
+    const timer=setTimeout(resolve,220)
+    wake=()=>{if(!behind()){clearTimeout(timer);resolve()}}
+  })
+  wake=null
+  if(behind())await sdk.refresh().then(update).catch(()=>{})
+}
 async function submit(action,canResample=true){
   if(!enabled()||pending)return
   pending=true
   const id=crypto.randomUUID(),win=v.window,match=v.matchId
   let resample=false
   lastAction=performance.now()
+  if(action.type==='input'||action.type==='tap')lastInput=lastAction
   if(action.type==='start'||action.type==='map')controls()
   try{
     const ack=await sdk.act(action,win,id)
-    if(!local&&ack.window>v.window&&match===v.matchId)update(await sdk.refresh())
+    if(!local)await syncWindow(match,ack.window)
+    // An acknowledged single step is already stopped. Reserve a short gap
+    // for other seats to submit their live input before renewing this hold.
+    if(!local&&(action.once||action.type==='tap')&&match===v.matchId){
+      if(!direction()&&!queuedTap&&!drop)dirty=false
+      else if(action.dir===direction()&&!dirty)holdAt=Math.max(holdAt,performance.now()+(action.once?100:0))
+    }
   }catch(e){
     if(e.code==='TIMEOUT'||e.code==='NETWORK'){
       let confirmed=false
@@ -136,44 +160,64 @@ async function submit(action,canResample=true){
         try{await sdk.receipt(id);confirmed=true;break}catch(err){if(err.code!=='NO_RECEIPT')break}
       }
       if(!confirmed)notify('未能确认操作，正在同步')
-    }else if(e.code==='STALE_WINDOW'){
+    }else if(e.code==='STALE_WINDOW'||e.code==='STATE_CHANGED'){
       if(action.drop||action.type==='start'||action.type==='map')notify('局面已更新，请重新操作')
     }else if(e.code!=='FINISHED')notify(e.message)
-    if(match===v.matchId)await sdk.refresh().then(update).catch(()=>{})
-    // Only sample a still-held direction against a fresh view. Never repeat a drop or a menu action.
-    resample=canResample&&e.code==='STALE_WINDOW'&&action.type==='input'&&v.matchId===match&&
-      v.window>win&&mayMove()&&direction()!==0&&!dirty&&!drop
+    const stale=e.code==='STALE_WINDOW'||e.code==='STATE_CHANGED'
+    if(stale)await syncWindow(match,win+1)
+    else if(match===v.matchId)await sdk.refresh().then(update).catch(()=>{})
+    // Re-sample live controls (including key-up) only. No old tap or drop replay.
+    resample=canResample&&stale&&(action.type==='input'||action.type==='tap')&&v.matchId===match&&
+      v.window>win&&mayMove()&&(direction()!==0||(!action.dir&&!action.drop))&&!dirty&&!drop
   }finally{
     pending=false
     if(v)controls()
-    if(resample)submit({type:'input',dir:direction(),drop:false},false)
+    if(resample)submit(sampleInput(direction(),false,action.once||action.type==='tap'),false)
     else flush()
   }
 }
+// A press starts as exactly one step. A slow ack must not turn a quick tap
+// into continuous movement while key-up is waiting for a fresh window.
+function sampleInput(dir,place,share=false){
+  if(!local&&share&&dir&&!place)return {type:'tap',dir}
+  const single=dir && (!direction() || performance.now()<holdAt)
+  if(!single&&(dir||!direction()))holdAt=0
+  return {type:'input',dir,drop:place,...(single?{once:true}:{})}
+}
 function flush(){
   if(pending||!running()||(!dirty&&!drop))return
-  const dir=direction(),place=drop
+  const dir=drop&&!dirty&&holdAt?0:direction()||queuedTap,place=drop,share=buffered
+  buffered=false
   dirty=drop=false
-  submit({type:'input',dir,drop:place})
+  queuedTap=0
+  submit(sampleInput(dir,place,share))
 }
 // The preview server has its own clock. A v1 platform only runs the rule
 // when an action arrives. Elect a pulse sender and back off on new views.
 setInterval(()=>{
   if(!running()||pending)return
   const now=performance.now()
-  if(direction()&&mayMove()&&now-lastAction>420){dirty=true;flush();return}
-  if(local||now<nextPulse)return
-  const delay=235+v.players.findIndex(p=>p.seat===v.me.seat)*140
-  if(now-lastView>=delay){
-    nextPulse=now+delay
-    submit({type:'pulse'})
+  if(direction()&&mayMove()&&(holdAt?now>=holdAt:now-lastInput>350)){dirty=true;flush();return}
+  if(local||now<nextPulse||now<holdAt)return
+  // Only the leading seat ticks while its views keep arriving. Delay backups
+  // enough to cover a round trip and avoid racing the leader on every window.
+  const rank=v.players.findIndex(p=>p.seat===v.me.seat)
+  const delay=rank===0?100:400+(rank-1)*190
+  if(rank>=0&&now-lastView>=delay && now-lastAction>=210){
+    nextPulse=now+210
+    // A pulse must never postpone renewal of the server's held-direction lease.
+    if(direction()&&mayMove()){dirty=true;flush()}
+    else submit({type:'pulse'})
   }
-},40)
+},25)
 function press(key,dir){
   if(!mayMove())return
   if(dir){
     held.delete(key)
     held.set(key,dir)
+    buffered=pending
+    queuedTap=impulse=dir
+    holdAt=performance.now()+Math.min(160,speed(actor())*STEP*.65)
     dirty=true
   }else drop=true
   flush()
@@ -184,11 +228,13 @@ function lift(key){
   flush()
 }
 function release(){
+  buffered=false
+  queuedTap=impulse=holdAt=0
   drop=false
   if(held.size){held.clear();dirty=running()}
   touch.clear()
   document.querySelectorAll('.pressed').forEach(n=>n.classList.remove('pressed'))
-  if(!running())dirty=false
+  if(!running()||!actor()?.hp)dirty=false
   flush()
 }
 const codes={ArrowUp:1,ArrowRight:2,ArrowDown:3,ArrowLeft:4,KeyW:1,KeyD:2,KeyS:3,KeyA:4,Space:0}
