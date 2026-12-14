@@ -1,3 +1,4 @@
+import {decide} from './bot.js'
 import {randomInt} from 'node:crypto'
 import {z} from 'zod'
 import {ensure} from './runtime.js'
@@ -20,6 +21,7 @@ const phases=['roll','purchase','end','card','auction','debt','trade','finished'
 const view=z.strictObject({
   players:z.array(z.strictObject({seat,at:index,cash,out:z.boolean(),opening:dice,jail:z.int().min(0).max(2).nullable(),passes})).min(2).max(6),
   lands:z.array(z.strictObject({owner:seat.nullable(),level:z.int().min(0).max(5),mortgaged:z.boolean()})).length(board.length),
+  offeredOn:z.int().optional(),
   actor:seat,turn:seat,phase:z.enum(phases),serial:z.int(),turns:z.int(),winner:seat.nullable(),dice:dice.nullable(),
   track:list,card:cardId.nullable(),doubles:z.int().min(0).max(2),meter:dice.nullable(),
   claim:z.strictObject({owner:seat,amount:cash}).nullable(),
@@ -340,6 +342,7 @@ function reduce(s,{seat,action:a},toss){
     const {type,...offer}=a
     const proposal={...offer,by:seat,resume:s.phase}
     checkOffer(s,proposal)
+    if(seat===s.turn)s.offeredOn=s.turns
     s.trade=proposal
     s.phase='trade'
     note(s,'@'+seat+' 向 @'+a.other+' 发起交易')
@@ -386,7 +389,7 @@ function reduce(s,{seat,action:a},toss){
 }
 // The production worker never accepts dice from an action or a projected view.
 export function createDriver(toss=throwDice){
-  return {min:2,max:6,action,view,setup,reduce:(state,cmd)=>reduce(state,cmd,toss),
+  return {bot:decide,min:2,max:6,action,view,setup,reduce:(state,cmd)=>reduce(state,cmd,toss),
     project({deck,...s}){return {...s,actor:activeSeat(s)}}}
 }
 export default createDriver()

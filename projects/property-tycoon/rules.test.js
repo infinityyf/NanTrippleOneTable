@@ -547,3 +547,71 @@ test('承接费未支付时，不允许提前把待处理的产权转让出去',
   assert.equal(player(s,5).cash,4)
   assert.equal(s.turn,3)
 })
+
+function robot(s,seat=activeSeat(s)){
+  const view=driver.project(s,seat)
+  assert.ok(!('deck' in view))
+  return run(driver,{op:'bot',seats:view.players.map(p=>p.seat),seat,view}).action
+}
+test('机器人评估现金缓冲，成组地块优先于普通地块，竞拍不会超支',()=>{
+  const s=purchase()
+  s.players[0].cash=120
+  assert.equal(robot(s,3),null)
+  assert.equal(robot(s).type,'auction')
+  own(s,1,1)
+  assert.equal(robot(s).type,'buy')
+  const a=play(s,1,'auction')
+  const bid=robot(a)
+  assert.equal(bid.type,'bid')
+  assert.ok(bid.price<=player(a,a.auction.next).cash)
+  a.auction.price=1200
+  assert.equal(robot(a).type,'pass')
+})
+test('机器人协商最后一块地，拒绝低价，成交后均衡建设，不循环发起报价',()=>{
+  const s=initial()
+  own(s,1,0);own(s,3,1);s.phase='end'
+  const plan=robot(s)
+  assert.equal(plan.type,'offer')
+  assert.deepEqual(plan.take,[1])
+  const ask=play(s,1,'offer',plan)
+  assert.equal(robot(ask).type,'accept')
+  assert.equal(robot(play(s,1,'offer',{...plan,pay:1})).type,'decline')
+  assert.equal(robot(play(ask,3,'decline')).type,'end')
+  let bought=play(ask,3,'accept')
+  const build=robot(bought)
+  assert.equal(build.type,'build')
+  bought=play(bought,1,'build',build)
+  assert.notEqual(robot(bought).at,build.at)
+})
+test('机器人向实际租户收租、抵押孤立地块、资产耗尽后才破产',()=>{
+  const s=initial()
+  own(s,1,3)
+  own(s,3,0,1)
+  s.phase='rent';s.claim={owner:3,amount:50};s.players[0].cash=10
+  assert.equal(robot(s).type,'claim')
+  const d=play(s,3,'claim')
+  assert.deepEqual(robot(d),{type:'mortgage',at:3})
+  d.debt.amount=500
+  assert.equal(robot(d).type,'bankrupt')
+})
+test('两人和六人从各席投影独立决策，行动合法直至最后一人胜出',()=>{
+  for(const seats of [[1,5],[1,2,3,4,5,6]]){
+    let seed=41
+    const die=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return 1+Math.floor(seed/4294967296*6)}
+    const d=createDriver(()=>[die(),die()])
+    const s=d.setup({seats})
+    s.turn=seats[0]
+    for(const deck of Object.values(s.deck))deck.sort((a,b)=>a-b)
+    let out
+    for(let i=0;i<5000&&!s.winner;i++){
+      const seat=activeSeat(s)
+      const action=robot(s,seat)
+      assert.ok(action,s.phase)
+      out=d.reduce(s,{seat,action})
+      assert.ok(s.players.every(p=>p.cash>=0))
+    }
+    assert.ok(s.winner)
+    assert.deepEqual(out.scores,seats.map(p=>Number(p===s.winner)))
+    assert.equal(robot(s),null)
+  }
+})
