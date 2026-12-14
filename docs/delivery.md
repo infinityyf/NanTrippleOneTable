@@ -17,6 +17,14 @@
 
 ## CI
 
+### 单游戏 PR 自动审核
+
+普通作者只提交一个游戏目录。平台负责人在独立的平台 PR 中维护 `.github/game-authors.json`，格式为 `{"my-game":[123456]}`，填授权贡献者的 GitHub 数字账号 ID。仓库所有者默认具备各项目维护权限。未登记作者走人工评审。首次 fork 运行如果需要批准，由维护者核对后启动 CI。
+
+Platform 的 PR 任务成功后，Game PR review 从受保护的 main 加载规则。它只读取提交对象，不检出或执行 PR 代码，也不使用其制品。自动范围限单一既有项目的 README、VERIFICATION、MAPS、COVER 文档或受限 game.css、指定类型图片与音频。运行内容变更须同时仅递增 game.json、package.json 和锁文件的版本字段。其他 JSON 变化、脚本、依赖、规则、新游戏、删除、未授权作者、草稿、过期基线及 manual-review 标签均需人工处理。分支保护仍要求 gate 和一次批准，CODEOWNERS 保留平台、脚本和规则的负责人审核。检查属于确定性规则，不能代替素材授权、视觉和玩法验收。
+
+审核工作流需要仓库允许 GitHub Actions 审批 PR。写权限仅用于审核、按指定 head SHA 合并和触发单项目 main 构建。若审核没有合并，检查运行摘要、冲突与保护条件，更新分支后重新检查。如已合并但未触发候选构建，在 Platform 对 main 手动指定该 ID。自动合并不会签名、批准发布或触发生产切换。
+
 [Platform](../.github/workflows/verify.yml) 使用 Git 提交差异计算范围。一个游戏 PR 只能改 projects 下的一个 ID。游戏任务仅检出本游戏、独立检查器和候选收集脚本。新游戏或版本变化要求 compatibility。测试通过后 main 生成 `candidate-<id>-<commit>-<release.json SHA256>`，保留 30 天。仅含 candidate.json、release.json 和引用的 resources。静态和外站同样提交单目录 PR，成功合入 main 后生成 web-<id>-<commit>-<SHA256>，仅含 web.json。可从 Actions → Platform → Run workflow 选择 main 并输入一个 ID 重新构建。未增加版本的重建可供复核，不能覆盖发布版本。gate 检查所有适用任务。
 
 平台变更独立构建、运行测试、检查模板和生产包。在站点源码根目录执行 `npm ci`、`npm run build`、`npm test`、`npm run production -- <唯一标签>`，得到 output/production-标签。CI 产物为 `platform-<commit>` 中的 platform.tgz。白名单见 [production.js](../tools/production.js)，仅入口 HTML、运行时脚本、精确匹配的构建资源、SDK、公开文档、迁移、管理工具、精简锁文件和校验清单。服务器执行 `sha256sum -c SHA256SUMS` 和 `npm ci --ignore-scripts --omit=dev`。运行依赖仅 ws 和 zod。平台版本单独审核和维护，游戏更新器没有替换平台的权限。

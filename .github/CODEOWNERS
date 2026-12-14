@@ -1,2 +1,13 @@
 # Runtime, signing policy and game integrations remain under maintainer review.
 * @infinityyf
+# Narrow exceptions still require one approving review plus gate. The trusted
+# reviewer only approves matching project owners and version-only metadata.
+/projects/*/README.md
+/projects/*/VERIFICATION.md
+/projects/*/MAPS.md
+/projects/*/COVER.md
+/projects/*/game.css
+/projects/*/resources/
+/projects/*/game.json
+/projects/*/package.json
+/projects/*/package-lock.json

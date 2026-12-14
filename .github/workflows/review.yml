@@ -1,0 +1,29 @@
+name: Game PR review
+on:
+  workflow_run:
+    workflows: [Platform]
+    types: [completed]
+permissions: {}
+jobs:
+  review:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      # Never check out a PR or load its build artifacts in this job.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/review.mjs
+            /.github/game-authors.json
+      - name: Review an exact head and merge eligible changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/review.mjs
