@@ -1,0 +1,152 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #10382e;
+  color: #f2f6ea;
+  font:
+    16px/1.6 'Microsoft Yahei',
+    sans-serif;
+}
+body,
+main {
+  display: grid;
+  justify-items: center;
+}
+main {
+  padding: 24px 12px;
+  gap: 18px;
+  text-align: center;
+  width: min(100%, 850px);
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: #ffffff0b;
+  border: 1px solid #ffffff40;
+  padding: 0.55em 1em;
+  cursor: pointer;
+  border-radius: 10px;
+  transition: 0.15s;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+button:enabled:hover {
+  transform: translateY(-2px);
+  border-color: #dafa8d;
+}
+button.primary,
+strong {
+  background: #dafa8d;
+  color: #113b2e;
+  padding: 10px 24px;
+  font-weight: 700;
+  border-radius: 12px;
+}
+h2,
+h3,
+p {
+  margin: 0;
+}
+p {
+  color: #c0d6c9;
+  font-size: 14px;
+}
+output {
+  color: #ffcf98;
+}
+.row {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.board {
+  width: min(90vw, 65dvh, 580px);
+  display: grid;
+  grid-template-columns: repeat(15, 1fr);
+  aspect-ratio: 1;
+  background: #e4b678;
+  padding: 1.5%;
+  border-radius: 8px;
+  box-shadow:
+    0 5px #ac703b,
+    0 13px 20px #061d1655;
+}
+.board button {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  position: relative;
+  background:
+    linear-gradient(
+      90deg,
+      transparent calc(50% - 0.5px),
+      #815e37 calc(50% - 0.5px) calc(50% + 0.5px),
+      transparent 0
+    ),
+    linear-gradient(transparent calc(50% - 0.5px), #815e37 calc(50% - 0.5px) calc(50% + 0.5px), transparent 0);
+}
+.board button:disabled {
+  opacity: 1;
+}
+.stone:after,
+.board button:enabled:hover:after {
+  content: '';
+  position: absolute;
+  inset: 5%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 22%, #54575b, #0d1214 65%);
+  box-shadow: 0 2px 3px #0005;
+}
+.white:after {
+  background: radial-gradient(circle at 32% 22%, #fff, #e3e0cf 70%);
+}
+.board button:enabled:hover:after {
+  opacity: 0.4;
+}
+.last:before {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  inset: 42%;
+  border-radius: 50%;
+  background: #f8603c;
+}
+.die {
+  font: 800 66px/1.8 system-ui;
+  min-width: 120px;
+  padding: 0 12px;
+  background: ivory;
+  color: #173930;
+  box-shadow: 0 6px #b8b9ab;
+  border-radius: 20px;
+}
+.card {
+  background: #fffae6;
+  color: #c14829;
+  font-size: clamp(22px, 6vw, 46px);
+  font-weight: 800;
+  width: clamp(42px, 12vw, 88px);
+  aspect-ratio: 2/3;
+  padding: 0;
+  box-shadow: 0 4px #dfdac4;
+  outline: 1px solid #dc784a;
+  outline-offset: -6px;
+}
+.card.used {
+  opacity: 0.18;
+}
+.card.chosen {
+  background: #ddffa7;
+  opacity: 1;
+  transform: translateY(-8px);
+}
+.row b {
+  background: #0002;
+  border-radius: 12px;
+  padding: 8px 14px;
+}

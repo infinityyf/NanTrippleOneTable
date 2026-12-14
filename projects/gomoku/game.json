@@ -1,0 +1,10 @@
+{
+  "id": "gomoku",
+  "version": "1.1.0",
+  "name": "五子棋",
+  "description": "黑白轮流落子，率先连成五颗棋子获胜。",
+  "genre": "策略棋类",
+  "driver": "gomoku-v1",
+  "sdk": 1,
+  "theme": "stones"
+}
