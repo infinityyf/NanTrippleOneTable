@@ -4,6 +4,8 @@ import {z} from 'zod'
 import {ensure} from './runtime.js'
 import {board,START,JAIL,settings,cards,decks,rent,player,living,titles,controls,transferable,liquid,path,money,
   describeCard,activeSeat,canOffer,canBid,stock,buildingLots} from './table.js'
+import {roleIds} from './characters.js'
+const role=z.enum(roleIds)
 const seat=z.int().min(1).max(12), index=z.int().min(0).max(board.length-1)
 const cash=z.int().min(0).max(999999999), die=z.int().min(1).max(6)
 const dice=z.tuple([die,die])
@@ -13,13 +15,14 @@ const passes=z.array(cardId).max(2)
 const proposal={other:seat,give:list,take:list,pay:cash,ask:cash,giveCards:passes.optional(),takeCards:passes.optional(),redeem:list.optional()}
 const opt=(t,fields={})=>z.strictObject({type:z.literal(t),...fields})
 const action=z.discriminatedUnion('type',[
+  opt('chooseRole',{role}),
   ...['roll','end','buy','auction','pass','bankrupt','decline','cancel','reveal','bail','claim','waive','meter','keep','repay'].map(t=>opt(t)),
   ...['build','sell','mortgage','redeem','clearGroup'].map(t=>opt(t,{at:index})),
   opt('useCard',{card:cardId}),opt('bid',{price:cash,at:index.optional()}),opt('offer',proposal),opt('accept',{redeem:list.optional()})
 ])
 const phases=['roll','purchase','end','card','auction','debt','trade','finished','rent','utility','inherit']
 const view=z.strictObject({
-  players:z.array(z.strictObject({seat,at:index,cash,out:z.boolean(),opening:dice,jail:z.int().min(0).max(2).nullable(),passes})).min(2).max(6),
+  players:z.array(z.strictObject({seat,role,at:index,cash,out:z.boolean(),opening:dice,jail:z.int().min(0).max(2).nullable(),passes})).min(2).max(6),
   lands:z.array(z.strictObject({owner:seat.nullable(),level:z.int().min(0).max(5),mortgaged:z.boolean()})).length(board.length),
   offeredOn:z.int().optional(),
   actor:seat,turn:seat,phase:z.enum(phases),serial:z.int(),turns:z.int(),winner:seat.nullable(),dice:dice.nullable(),
@@ -44,8 +47,12 @@ function newDeck(kind){
   }
   return deck
 }
-function setup({seats}){
-  const players=seats.map(seat=>({seat,cash:settings.initial,at:START,out:false,opening:throwDice(),jail:null,passes:[]}))
+function setup({seats,bots=[]}){
+  // Use a different city character for each bot. Human seats keep the avatar default.
+  const players=seats.map(seat=>{
+    const role=roleIds[(bots.indexOf(seat)+1)%roleIds.length]
+    return {seat,role,cash:settings.initial,at:START,out:false,opening:throwDice(),jail:null,passes:[]}
+  })
   let tied=players
   const rounds=[]
   while(tied.length>1){
@@ -333,6 +340,11 @@ function eliminate(s){
 function reduce(s,{seat,action:a},toss){
   const p=player(s,seat)
   requireThat(p&&!p.out&&!s.winner,'该席位不能操作')
+  // Public cosmetic changes advance the SDK window, never the movement serial.
+  if(a.type==='chooseRole'){
+    p.role=a.role
+    return {}
+  }
   s.serial++;s.track=[]
   if(s.phase==='trade'){respond(s,seat,a);return {}}
   if(s.phase==='auction'){bid(s,seat,a);return {}}
@@ -390,6 +402,6 @@ function reduce(s,{seat,action:a},toss){
 // The production worker never accepts dice from an action or a projected view.
 export function createDriver(toss=throwDice){
   return {bot:decide,min:2,max:6,action,view,setup,reduce:(state,cmd)=>reduce(state,cmd,toss),
-    project({deck,...s}){return {...s,actor:activeSeat(s)}}}
+    project({deck,...s}){return {...s,players:s.players.map(p=>({role:roleIds[0],...p})),actor:activeSeat(s)}}}
 }
 export default createDriver()
