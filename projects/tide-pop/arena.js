@@ -27,7 +27,7 @@ function mark(g,x,y,skin,self){
   for(const [dx,str] of [[-3,'111101111100100'],[1,digits[skin+1]]])
     for(let i=0;i<15;i++)if(str[i]==='1')box(g,self?ink:'#fff',x+(self?7:0)+dx+i%3,top+(self?5:3)+Math.floor(i/3),1,1)
 }
-export function arena(canvas,sky,direction,corner) {
+export function arena(canvas,sky,direction,pending,lead) {
   canvas.width=BW;canvas.height=BH
   const g=canvas.getContext('2d'),scenery=surface(BW,BH)
   let level=mapFor(0),base=terrain(level.style)
@@ -58,7 +58,7 @@ export function arena(canvas,sky,direction,corner) {
     for(const p of v.data.actors){
       if(!p.hp){positions.delete(p.seat);continue}
       const m=positions.get(p.seat)
-      if(!m)positions.set(p.seat,track(p.pos))
+      if(!m)positions.set(p.seat,track(p,now))
       else observe(m,p,now,v.data.events.some(e=>e.id>lastEvent && e.seat===p.seat && e.type==='warp'))
     }
     if(lastMap!==v.data.map){
@@ -115,10 +115,21 @@ export function arena(canvas,sky,direction,corner) {
     for(const p of ordered){
       const own=p.seat===v.me.seat
       const dir=own?direction():0
-      const [col,row]=frame(positions.get(p.seat),s,p,now,dir,own?corner():0)
+      const [col,row]=frame(positions.get(p.seat),s,p,now,
+        own&&v.canAct?{dir,inputs:pending(),at:observedAt-lead()*STEP}:null)
+      if(own&&v.canAct&&s.phase==='running'&&s.tick>=0&&now-observedAt>650){
+        // When prediction stops, mark the last authoritative cell explicitly.
+        const [cx,cy]=xy(p.pos)
+        g.save()
+        g.strokeStyle='#fff09a'
+        g.lineWidth=2
+        g.setLineDash([4,3])
+        g.strokeRect(cx-14,cy-14,28,28)
+        g.restore()
+      }
       const overlaps=ordered.filter(a=>a.pos===p.pos)
       const shift=overlaps.indexOf(p)-(overlaps.length-1)*.5
-      const x=Math.round(M+16+T*col+shift*10)
+      const x=Math.round(M+16+T*col+(own?0:shift*10))
       const y=Math.round(M+14+T*row)
       oval(g,'#90502b55',x,y+12,13,4)
       if(own){
@@ -173,7 +184,7 @@ export function arena(canvas,sky,direction,corner) {
   requestAnimationFrame(draw)
   update.cancel=()=>{
     const self=v?.data.actors.find(p=>p.seat===v.me.seat)
-    if(self)positions.set(self.seat,track(self.pos))
+    if(self)positions.set(self.seat,track(self,performance.now()))
   }
   return update
 }

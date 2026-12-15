@@ -1,0 +1,69 @@
+async page=>{
+  const browser=page.context().browser()
+  const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true})
+  const phone=await ctx.newPage()
+  const cdp=await ctx.newCDPSession(phone)
+  await phone.addInitScript(()=>{
+    if(window!==top)return
+    window.framesSeen=[]
+    window.sent=[]
+    const Socket=WebSocket
+    window.WebSocket=class extends Socket{
+      constructor(...args){
+        super(...args)
+        window.link=this
+        this.addEventListener('message',e=>{
+          const {view}=JSON.parse(e.data)
+          if(view){
+            const p=view.data.actors[0]
+            framesSeen.push({seat:view.me.seat,tick:view.data.tick,pos:p.pos,edge:p.edge,
+              ack:view.data.self?.seq,match:view.matchId,bombs:view.data.bombs.length})
+          }
+        })
+      }
+      send(msg){
+        const {body}=JSON.parse(msg)
+        if(body?.action)sent.push(body.action)
+        super.send(msg)
+      }
+    }
+  })
+  const game=phone.frameLocator('iframe')
+  const wait=ms=>phone.waitForTimeout(ms)
+  const check=(ok,text)=>{if(!ok)throw Error(text)}
+  const point=async(name,id)=>{
+    const r=await game.getByRole('button',{name,exact:true}).boundingBox()
+    return {x:r.x+r.width/2,y:r.y+r.height/2,id}
+  }
+  const touch=(type,...touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints})
+  try{
+    await phone.goto('http://127.0.0.1:24390/')
+    await game.getByRole('button',{name:'开始对战'}).tap()
+    await game.getByText('GO!',{exact:true}).waitFor({timeout:5000})
+    const right=await point('右',1),down=await point('下',1),drop=await point('放水弹',2)
+    await touch('touchStart',right)
+    await wait(125)
+    await touch('touchStart',right,drop)
+    await wait(65)
+    await touch('touchMove',down,drop)
+    await wait(650)
+    await touch('touchCancel')
+    await wait(420)
+    const {frames,sent}=await phone.evaluate(()=>({frames:framesSeen,sent:window.sent}))
+    check(sent.filter(a=>a.drop).length===1&&frames.some(f=>f.bombs),'drop failed')
+    check(sent.some(a=>a.dir===3&&a.corner===2),'no buffered slide')
+    check(sent.at(-1).dir===0,'cancel did not stop')
+    check(frames.some(f=>f.pos===2)&&frames.some(f=>f.pos===17),'missed corner')
+    check(frames.every(f=>f.pos!==16),'crossed a wall')
+    await phone.keyboard.down('KeyW')
+    await wait(80)
+    await phone.evaluate(()=>link.close())
+    await game.getByText('连接中断，正在恢复').waitFor({timeout:1500})
+    await phone.keyboard.up('KeyW')
+    await wait(1350)
+    const end=await phone.evaluate(()=>framesSeen.slice(-5))
+    check(end.every(f=>f.match===frames[0].match&&f.seat===1&&f.ack&&f.pos===end[0].pos&&JSON.stringify(f.edge)===JSON.stringify(end[0].edge)),'reconnect or stale movement')
+    check(end[4].tick>frames.at(-1).tick+16,'no fresh view')
+    return 'PASS two fingers, slide, simultaneous drop, corner, cancel and WebSocket reconnect'
+  }finally{await ctx.close()}
+}

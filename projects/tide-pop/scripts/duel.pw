@@ -7,7 +7,15 @@ async page=>{
   const snap=async(p,name)=>p.screenshot({path:'output/playwright/'+name+'.png'})
   const test=(ok,msg)=>{if(!ok)throw Error(msg)}
   const check=async(p,text)=>game(p).getByText(text,{exact:true}).first().waitFor({timeout:4500})
-  const key=async(p,key)=>{await p.keyboard.press(key);await wait(295)}
+  // WASD now brakes mid-cell. Hold for the intended distance instead of
+  // interpreting a zero-duration keyboard event as one whole tile.
+  const key=async(p,key)=>{
+    if(key==='Space'){await p.keyboard.press(key);await wait(295);return}
+    await p.keyboard.down(key)
+    await wait(248)
+    await p.keyboard.up(key)
+    await wait(80)
+  }
   await game(one).getByRole('button',{name:'邀请好友'}).click()
   const [two]=await Promise.all([one.waitForEvent('popup'),game(one).getByRole('link',{name:'在新标签页加入'}).click()])
   await game(one).getByRole('button',{name:'关闭',exact:true}).click()

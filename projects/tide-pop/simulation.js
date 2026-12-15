@@ -1,3 +1,4 @@
+import {driveTick} from './drive.js'
 import { W,H,LIMIT,FUSE,STEP,next,distance,footprint,upgrades } from './gameplay.js'
 
 import {open,exitAt,planStep,steer} from './movement.js'
@@ -227,6 +228,11 @@ export function tick(s,turning=null) {
       if(p.glide)walk(s,p,0)
       else if(p.botAt<=s.tick)auto(s,p)
       else if(beltDir[mapFor(s.mapId).floor[p.pos]])walk(s,p,0)
+    } else if(s.drives?.[p.seat]){
+      driveTick(s,p,s.drives[p.seat],s.tick,{
+        place:()=>place(s,p),pickup:()=>pickup(s,p),
+        warp:(from,to)=>{event(s,'warp',from,p.seat);event(s,'warp',to,p.seat)}
+      })
     } else if(p!==turning&&p.moveAt<=s.tick) {
       walk(s,p,p.tap || (s.tick<p.releaseAt?p.direction:0))
       p.tap=0

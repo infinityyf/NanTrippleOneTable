@@ -14,7 +14,11 @@ function invoke(input){
     assert.equal(res.views.length,seats.length+1)
     assert.ok(Buffer.byteLength(JSON.stringify(res.state))<=524288)
     assert.ok(!JSON.stringify(res.views).includes('"hidden"'))
-    for(const v of res.views)assert.deepEqual(v,res.views[0])
+    for(const [i,v] of res.views.entries()){
+      const {self,...visible}=v
+      assert.deepEqual(visible,res.views[0])
+      assert.deepEqual(self,res.state.drives?.[seats[i-1]])
+    }
   }
   return res
 }
@@ -47,6 +51,18 @@ for(let i=0;i<2;i++){
   state=act(4,{type:'pulse'}).state
 }
 assert.ok(state.tick>=0)
+const before=invoke({op:'project',state})
+const drive=act(4,{type:'drive',seq:1,dir:4,drop:false})
+assert.ok(drive.out.private)
+assert.deepEqual(drive.views[0],before.views[0])
+assert.equal(drive.views[2].self.seq,1)
+state=drive.state
+assert.equal(act(4,{type:'drive',seq:1,dir:2,drop:true}).error.code,'SUPERSEDED')
+assert.deepEqual(invoke({op:'project',state}).views,drive.views)
+state.clock-=75
+state=act(2,{type:'pulse'}).state
+assert.equal(state.drives[4].applied,1)
+state=act(4,{type:'drive',seq:2,dir:0,drop:false}).state
 state=act(7,{type:'input',dir:4,drop:true,once:true}).state
 assert.equal(state.actors[2].pos,13)
 assert.equal(state.bombs[0].seat,7)

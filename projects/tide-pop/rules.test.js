@@ -4,7 +4,6 @@ import {randomUUID} from 'node:crypto'
 import driver from './rules.js'
 import {run} from './runtime.js'
 import {next,W,H,FUSE,LIMIT,footprint,upgrades} from './gameplay.js'
-import {track,observe,frame} from './motion.js'
 import {create,begin,input,control,tick,advance,scores} from './simulation.js'
 import {Room} from './room.js'
 import {user,avatarSkin} from './identity.js'
@@ -109,41 +108,6 @@ test('并发短按仅暂存各席意图，不改变公开视图，下一步同�
   }
   steps(second.state,12)
   assert.deepEqual(second.state.actors.map(p=>p.pos),[1,163])
-})
-test('本机只提前一格，确认不中断，拒绝平滑归位，墙和水弹不穿越',()=>{
-  const s=driver.project(match()),p=s.actors[0],m=track(p.pos)
-  const saved=JSON.stringify(s)
-  frame(m,s,p,0,4)
-  assert.deepEqual(frame(m,s,p,20,4),[0,0])
-  frame(m,s,p,30,2)
-  assert.deepEqual(frame(m,s,p,155,2),[.5,0])
-  assert.deepEqual(frame(m,s,p,370,2),[1,0])
-  assert.equal(JSON.stringify(s),saved)
-  p.pos=1
-  observe(m,p,380)
-  assert.deepEqual(frame(m,s,p,380,2),[1,0])
-  assert.deepEqual(frame(m,s,p,505,2),[1.5,0])
-  assert.deepEqual(frame(m,s,p,1120,2),[2,0])
-  assert.deepEqual(frame(m,s,p,1230,2),[2,0])
-  frame(m,s,p,1240,0)
-  assert.deepEqual(frame(m,s,p,1340,0),[1,0])
-  s.bombs.push({pos:2})
-  frame(m,s,p,1350,2)
-  assert.deepEqual(frame(m,s,p,1400,2),[1,0])
-  observe(m,{pos:164},1420,true)
-  assert.deepEqual(frame(m,s,p,1420),[14,10])
-})
-test('确认到达后沿用原始起步时间，远端跳过一格仍连续移动',()=>{
-  const s=driver.project(match()),p=s.actors[0],m=track(p.pos)
-  frame(m,s,p,20,2)
-  p.pos=1
-  observe(m,p,120)
-  assert.deepEqual(frame(m,s,p,145),[.5,0])
-  assert.deepEqual(frame(m,s,p,270),[1,0])
-  const remote=track(0)
-  observe(remote,{...p,pos:2},300)
-  assert.deepEqual(frame(remote,s,p,400),[1,0])
-  assert.deepEqual(frame(remote,s,p,500),[2,0])
 })
 test('短按只走一格，连续输入受移速限制，失联自动停止',()=>{
   const s=match(),p=s.actors[0]
@@ -479,24 +443,6 @@ test('同窗口转向和松键只写本席，短按可被新方向取代，连�
   for(const bad of [-1,5,1.5,null])assert.ok(!driver.action.safeParse({type:'steer',dir:bad}).success)
   assert.ok(!driver.action.safeParse({type:'steer',dir:2,drop:true}).success)
 })
-test('长按 A 超过 720ms 不向右回弹，遇到新障碍或释放后以服务器为准',()=>{
-  const s=driver.project(match()),p=s.actors[0]
-  p.pos=2
-  const m=track(2)
-  let x=2
-  for(let now=0;now<=1650;now+=25){
-    const [next]=frame(m,s,p,now,4)
-    assert.ok(next<=x&&next>=1)
-    x=next
-  }
-  assert.equal(x,1)
-  p.pos=1;observe(m,p,1670)
-  frame(m,s,p,1670,4)
-  assert.equal(frame(m,s,p,1920,4)[0],0)
-  s.bombs.push({pos:0})
-  frame(m,s,p,1930,4)
-  assert.equal(frame(m,s,p,2040,4)[0],1)
-})
 test('传送带和冰面可逆行、受阻不反推，松键恢复地形',()=>{
   const s=stage(1),p=s.actors[0]
   p.pos=tile(3,2)
@@ -517,41 +463,13 @@ test('传送带和冰面可逆行、受阻不反推，松键恢复地形',()=>{
   assert.equal(a.pos,tile(7,1))
 })
 
-test('换向后迟到的反向确认不会把本机拉回，远端仍按实际位置播放',()=>{
-  for(const [dir,end] of [[4,1],[1,W]]){
-    const s=driver.project(match()),p=s.actors[0],m=track(0),remote=track(0)
-    const axis=dir===4?0:1
-    frame(m,s,p,0,dir===4?2:3)
-    frame(m,s,p,250,dir===4?2:3)
-    frame(m,s,p,270,dir)
-    let last=frame(m,s,p,340,dir)[axis]
-    assert.ok(last>0&&last<1)
-    p.pos=end
-    observe(m,p,342)
-    observe(remote,p,342)
-    for(let now=350;now<=1100;now+=10){
-      const pos=frame(m,s,p,now,dir)[axis]
-      assert.ok(pos<=last&&pos>=0)
-      last=pos
-    }
-    assert.equal(last,0)
-    assert.equal(frame(remote,s,p,1100)[axis],1)
-    assert.equal(p.pos,end)
-    p.pos=0
-    observe(m,p,1110)
-    assert.equal(frame(m,s,p,1120,dir)[axis],0)
-  }
-})
 
 test('预按垂直方向可再直走一格到路口后转弯，未松键也不重复拐弯',()=>{
   for(const [dir,corner,start,via,exit] of [[3,2,1,2,W+2],[1,4,163,162,162-W]]){
     const s=match(),p=s.actors[0]
     Object.assign(p,{pos:start,face:corner,moveAt:1})
-    const action={type:'steer',dir,corner}
+    const action={type:'steer',dir,corner},view=driver.project(s)
     assert.ok(driver.action.safeParse(action).success)
-    const view=driver.project(s),local=view.actors[0],m=track(start)
-    frame(m,view,local,0,dir,corner)
-    assert.equal(m.target,via)
     driver.reduce(s,{seat:1,action})
     assert.deepEqual(driver.project(s),view)
     tick(s)
@@ -575,16 +493,6 @@ test('提前转弯不能穿过水弹或墙体，也不允许相反方向或单�
     assert.equal(p.pos,1,mode)
   }
   for(const corner of [0,5,1.5,'4'])assert.ok(!driver.action.safeParse({type:'steer',dir:2,corner}).success)
-})
-test('转向时先走完尚未确认的一段，到路口再转，不斜穿墙角',()=>{
-  const s=driver.project(match()),p=s.actors[0],m=track(1)
-  Object.assign(p,{pos:1,face:2,moveAt:1})
-  frame(m,s,p,0,2)
-  for(let t=150;t<=300;t+=10)assert.deepEqual(frame(m,s,p,t,3),[Math.min(2,1+t/250),0])
-  p.pos=2
-  observe(m,p,310)
-  frame(m,s,p,310,3)
-  assert.deepEqual(frame(m,s,p,435,3),[2,.5])
 })
 
 test('同窗口预按转向不吞掉已接受的直行首步，反向仍立即取消',()=>{

@@ -6,8 +6,9 @@ import {WebSocketServer} from 'ws'
 import {Room} from './room.js'
 const pkg=JSON.parse(readFileSync('dist/release.json','utf8'))
 const lan=process.argv[2]==='--lan'
+const lane=process.argv[2]==='--lane'
 const base=JSON.parse(readFileSync('preview.json','utf8')).port
-const port=Number(process.env.PORT||(lan?base+1:base))
+const port=Number(process.env.PORT||(lane?24394:lan?base+1:base))
 function lanAddress(){
   const addresses=Object.values(networkInterfaces()).flat().filter(i=>!i.internal&&i.family==='IPv4'&&/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(i.address)).map(i=>i.address)
   if(!addresses.length)throw Error('当前没有局域网 IPv4 地址')
@@ -64,7 +65,19 @@ wss.on('connection',socket=>{
         return
       }
       const {method,id,body}=msg
+      const starting=lane&&method==='act'&&body.action?.type==='start'&&room.state.phase==='waiting'
       const reply=room.call(client,method,body)
+      if(starting&&reply.result){
+        // Loopback-only driving range. No map or AI changes in release.json.
+        const s=room.state
+        s.map.fill('.')
+        s.items=[]
+        s.hidden={}
+        s.actors.forEach((p,i)=>{
+          p.pos=[14,150,44,120][i]
+          if(p.seat<0)p.botAt=Number.MAX_SAFE_INTEGER
+        })
+      }
       send(socket,{type:'reply',id,...reply})
       if(method==='act'||method==='back')publish(room)
       if(method==='back'&&!reply.result.stay)socket.close()

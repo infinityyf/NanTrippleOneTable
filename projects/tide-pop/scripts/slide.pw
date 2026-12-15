@@ -19,7 +19,7 @@ async page=>{
   await page.waitForTimeout(370)
   await page.keyboard.up('ArrowRight')
   await page.keyboard.down('ArrowDown')
-  await page.waitForTimeout(580)
+  await page.waitForTimeout(720)
   await page.keyboard.up('ArrowDown')
   await page.waitForTimeout(490)
   const samples=await board.evaluate(c=>{c.restore();return c.samples})

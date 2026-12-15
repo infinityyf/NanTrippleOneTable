@@ -18,6 +18,7 @@ export interface GameView<T> {
     bundleId?: string
     resourceFormat?: 1
     bot?: 1
+    realtime?: 1
     minPlayers: number
     maxPlayers: number
   }
@@ -33,6 +34,7 @@ export type Save = { revision: number; data: unknown; updated: number | null }
 export type GameError = Error & { code: string; fields?: string[] }
 export interface Client<T, Action> {
   connected: Promise<void>
+  input(action: Action, commandId?: string): Promise<Receipt>
   act(action: Action, window: number, commandId?: string): Promise<Receipt>
   receipt(commandId: string): Promise<Receipt>
   read(slot: string): Promise<Save>

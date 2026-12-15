@@ -8,7 +8,7 @@ export function run(driver, input) {
     return { action: action === null ? null : driver.action.parse(action) }
   }
   let state = op === 'setup' ? driver.setup({ seats: [...seats], bots: [...(input.bots ?? [])] }) : structuredClone(input.state)
-  let out = {}
+  let out = op==='frame'?driver.frame(state,input):{}
   if (op === 'act') {
     const parsed = driver.action.safeParse(input.action)
     if (!parsed.success) return { error: { code: 'INVALID', message: '动作格式错误' } }

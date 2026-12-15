@@ -1,4 +1,5 @@
 import * as z from 'zod/mini'
+import {emptyDrive,enqueue} from './drive.js'
 import {maps} from './maps.js'
 import { randomInt } from 'node:crypto'
 import { ensure } from './runtime.js'
@@ -10,12 +11,18 @@ const kind=z.enum(upgrades), uint=z.int().check(z.gte(0))
 const mapId=uint.check(z.lte(maps.length-1))
 const actor=z.strictObject({
   seat,skin:uint,pos,hp:uint,shield:z.boolean(),invulnerable:uint,
-  range:uint, capacity:uint, speed:uint, points:uint,hits:uint,face:uint,moveAt:uint,moveTicks:z.optional(uint)
+  range:uint, capacity:uint, speed:uint, points:uint,hits:uint,face:uint,moveAt:uint,moveTicks:z.optional(uint),
+  edge:z.optional(z.strictObject({from:pos,to:pos,dir:uint,part:uint,ticks:uint}))
 })
 const corner=z.optional(z.int().check(z.gte(1),z.lte(4)))
+const brake=z.optional(z.boolean())
+const sample=z.strictObject({brake,tap:corner,seq:uint,dir:uint,corner:uint,drop:z.boolean(),at:uint})
+const self=z.strictObject({seq:uint,applied:uint,dir:uint,corner:uint,until:uint,tap:uint,first:z.boolean(),glide:uint,
+  queue:z.array(sample).check(z.maxLength(12))})
 export const action=z.discriminatedUnion('type',[
   z.strictObject({type:z.literal('map'),mapId}),
   z.strictObject({type:z.literal('start'),fill:z.boolean()}),
+  z.strictObject({type:z.literal('drive'),step:z.optional(uint),brake,tap:corner,seq:uint.check(z.gte(1)),dir:uint.check(z.lte(4)),drop:z.boolean(),corner}),
   z.strictObject({type:z.literal('input'),dir:uint.check(z.lte(4)),drop:z.boolean(),corner,once:z.optional(z.literal(true))}),
   z.strictObject({type:z.literal('tap'),corner,dir:z.int().check(z.gte(1),z.lte(4))}),
   z.strictObject({type:z.literal('steer'),corner,dir:uint.check(z.lte(4))}),
@@ -23,8 +30,9 @@ export const action=z.discriminatedUnion('type',[
 ])
 const effect=z.strictObject({id:uint,tick:uint,pos,seat,kind:z.optional(kind),
   type:z.enum(['place','burst','break','hurt','defend','get','warp'])})
-export function project(s) {
+export function project(s,seat=null) {
   return {
+    ...(seat&&s.drives?.[seat]?{self:s.drives[seat]}:{}),
     ...(s.bots?.length?{bots:s.bots}:{}),
     phase:s.phase, tick:s.tick, mapId:s.mapId??0, map:s.map.join(''), items:s.items, waves:s.waves, bombs:s.bombs,
     events:s.events,history:s.history, actors:s.actors.map(({direction,tap,corner,releaseAt,botAt,plantAt,glide,...visible})=>visible)
@@ -42,6 +50,7 @@ export default {
     return null
   },
   view:z.strictObject({
+    self:z.optional(self),
     bots:z.optional(z.array(seat).check(z.maxLength(4))),
     phase:z.enum(['waiting','running','over']), tick:z.int(), mapId, map:z.string().check(z.length(W*H)),
     actors:z.array(actor).check(z.minLength(2),z.maxLength(4)),
@@ -61,6 +70,22 @@ export default {
     return state
   },
   project,
+  frame(s,{inputs,now}){
+    if(s.phase!=='running')return {}
+    s.drives??={}
+    for(const {seat,action:raw,received} of inputs){
+      const parsed=action.safeParse(raw)
+      const p=s.actors.find(a=>a.seat===seat)
+      if(!parsed.success||parsed.data.type!=='drive'||!p?.hp||s.tick<0||s.bots?.includes(seat))continue
+      const own=s.drives[seat]??=emptyDrive()
+      if(parsed.data.seq>own.seq+4096)continue
+      // The last step of a frame is still open. Never move retrospectively
+      // through an earlier tick when a worker resumes after a stall.
+      enqueue(s,own,parsed.data,Math.min(now,received),true)
+    }
+    advance(s,now)
+    return s.phase==='over'?{scores:scores(s).slice(0,s.actors.filter(a=>a.seat>0).length)}:{}
+  },
   reduce(s,{seat,action}) {
     const p=s.actors.find(a=>a.seat===seat && seat>0)
     ensure(p,'SEAT','旁观者不能操作')
@@ -81,8 +106,23 @@ export default {
       ensure(s.phase==='waiting' && p===first,'START','由首位玩家开始对战')
       setSeats(s,s.actors.filter(a=>a.seat>0).map(a=>a.seat),!s.bots?.length&&action.fill)
       begin(s,now)
+      return {running:true}
     } else {
       ensure(s.phase==='running','WAIT','尚未开始')
+      if(action.type==='drive'){
+        ensure(p.hp&&s.tick>=0,'WAIT','当前无法移动')
+        ensure(!s.legacy?.[seat],'INVALID','同一席位不能混用两种移动方式')
+        s.drives??={}
+        const own=s.drives[seat]??=emptyDrive()
+        ensure(action.seq<=own.seq+4096,'INVALID','输入序号超出范围')
+        ensure(enqueue(s,own,action,now),'SUPERSEDED','已收到更新的方向')
+        return {private:true}
+      }
+      ensure(action.type==='pulse'||!s.drives?.[seat],'INVALID','请使用当前控制协议')
+      if(action.type!=='pulse'){
+        s.legacy??={}
+        s.legacy[seat]=true
+      }
       // Contended first steps can share a decision window. Only store one
       // private intent per seat. The next public tick resolves all of them.
       if(action.type==='tap'||action.type==='steer'){

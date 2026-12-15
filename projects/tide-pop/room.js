@@ -78,7 +78,7 @@ export class Room {
     return {
       matchId:this.matchId,roomId:this.id,game:this.game,gameId:this.game.id,version:this.game.version,
       window:this.window, me,players,canAct:me.seat!==null && c.member.socket===c.socket && !result,
-      status:result?'finished':'active',data:project(s),
+      status:result?'finished':'active',data:project(s,me.seat),
       results:result?players.map(p=>({seat:p.seat,score:result[s.actors.findIndex(a=>a.seat===p.seat)]})):[],
     }
   }

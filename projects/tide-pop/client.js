@@ -2,32 +2,31 @@ import * as config from '/config.js'
 import {mapButton,chooseMap,describeMap} from './chooser.js'
 import {connect} from './sdk/client.js'
 import {arena} from './arena.js'
-import {LIMIT,STEP,speed} from './gameplay.js'
+import {controller} from './controls.js'
+import {LIMIT,STEP} from './gameplay.js'
 import {$,el,dialog,modal,user,details,roster,notify,instructions,setupArt,soundInit,toggleSound,play} from './ui.js'
 
 const local=Reflect.get(config,'local')===true,lan=local&&Reflect.get(config,'lan')===true
 setupArt()
-const render=arena($('#board'),$('#sea'),()=>{
-  const dir=direction()||impulse
-  impulse=0
-  return mayMove()?dir:0
-},()=>corner())
-let v,online=true,pending=false,lastRoster,seen=0,lastView=0,lastAction=0,lastInput=0,nextPulse=0
-let queuedTap=0,buffered=false,holdAt=0,impulse=0,wake,dirty=false,drop=false,held=new Map(),touch=new Map()
+const render=arena($('#board'),$('#sea'),()=>mayMove()?direction():0,()=>input.pending(),()=>input.lead())
+let v,online=true,recovering=false,pending=false,lastRoster,seen=0
+const held=new Map(),touch=new Map(),pressedAt=new Map()
 const actor=()=>v?.data.actors.find(p=>p.seat===v.me.seat)
 const enabled=()=>online&&v?.canAct&&v.status==='active'&&v.me.seat!==null
 const running=()=>enabled()&&v.data.phase==='running'
-const mayMove=()=>running()&&actor()?.hp>0&&v.data.tick>=0&&!modal.open
+const canDrive=()=>running()&&actor()?.hp>0&&v.data.tick>=0
+const mayMove=()=>canDrive()&&!modal.open
 const direction=()=>Array.from(held.values()).at(-1)||0
 const corner=()=>held.size>1?Array.from(held.values()).at(-2):0
-const movement=a=>a.type==='input'||a.type==='tap'||a.type==='steer'
 const sdk=connect({host:config.default,onView:update,onStatus(value){
   if(online===value)return
   online=value
-  if(!online){release();render.cancel()}
+  if(!online){recovering=true;input.reset();release();render.cancel()}
   else sdk.refresh().then(update).catch(()=>{})
   if(v)controls()
 }})
+const input=controller({sdk,local,view:()=>v,update,canDrive,running,notify})
+setInterval(input.pump,25)
 sdk.connected.catch(e=>notify(e.message))
 function controls(){
   const s=v.data,waiting=s.phase==='waiting'&&v.status==='active',first=v.players.find(p=>!p.bot)?.seat===v.me.seat
@@ -51,12 +50,13 @@ function update(view){
   if(!view || view.gameId!=='tide-pop')return
   const s=view.data,changed=view.matchId!==v?.matchId
   if(!changed && (view.window<v.window || (view.window===v.window&&s.phase==='running'&&s.tick<v.data.tick)))return
+  const reset=changed||view.me.seat!==v.me.seat||view.canAct!==v.canAct||view.status!==v.status
+  if(!reset&&view.window===v.window&&s.tick===v.data.tick&&(s.self?.seq??0)<(v.data.self?.seq??0))return
+  if(reset){input.reset();release(false)}
   if(changed){
-    release()
     modal.close()
     lastRoster=null
     seen=s.events.at(-1)?.id??0
-    nextPulse=0
   }
   if(changed||v?.data.phase!==s.phase){
     modal.close()
@@ -64,11 +64,12 @@ function update(view){
   }
   const ended=view.status!=='active'&&(changed||v.status==='active')
   const go=!changed&&v.data.tick<0&&s.tick>=0
+  input.observe(view,v)
   v=view
-  lastView=performance.now()
-  wake?.()
-  if(!enabled()||!actor()?.hp)release()
-  else if(go&&direction()&&mayMove()){dirty=true;flush()}
+  if(!enabled()||!actor()?.hp)release(false)
+  else if(go&&direction()&&mayMove())input.sample(direction(),corner())
+  else if((reset||recovering)&&canDrive()&&!direction()&&(s.self?.queue.at(-1)?.dir??s.self?.dir))input.sample(0)
+  if(online)recovering=false
   render(v)
   controls()
   const info=JSON.stringify([v.me,v.players,s.actors.map(p=>[p.seat,p.hp])])
@@ -126,122 +127,43 @@ function result(){
 async function back(){
   try{await sdk.back()}catch(e){notify(e.message)}
 }
-// The host pushes a view after act. Wait for that exact window (or newer)
-// before sending queued input. SDK refresh is a fallback, not a second poll.
-async function syncWindow(match,target){
-  const behind=()=>v.matchId===match && v.window<target && enabled()
-  if(!behind())return
-  await new Promise(resolve=>{
-    const timer=setTimeout(resolve,65)
-    wake=()=>{if(!behind()){clearTimeout(timer);resolve()}}
-  })
-  wake=null
-  if(behind())await sdk.refresh().then(update).catch(()=>{})
-}
-async function submit(action,canResample=true){
+// Map and start are discrete host actions, separate from steering.
+async function submit(action){
   if(!enabled()||pending)return
   pending=true
-  const id=crypto.randomUUID(),win=v.window,match=v.matchId
-  let resample=false
-  lastAction=performance.now()
-  if(movement(action))lastInput=lastAction
-  if(action.type==='start'||action.type==='map')controls()
-  try{
-    const ack=await sdk.act(action,win,id)
-    if(!local)await syncWindow(match,ack.window)
-    // Measure the hold from keydown, never from the acknowledgement. A tap
-    // already stops on its own. Never discard a newer queued press.
-    if(!local&&(action.once||action.type==='tap')&&match===v.matchId&&!direction()&&!queuedTap&&!drop)dirty=false
-  }catch(e){
-    if(e.code==='TIMEOUT'||e.code==='NETWORK'){
-      let confirmed=false
-      for(const delay of [120,450,900]){
-        if(match!==v.matchId)return
-        await new Promise(resolve=>setTimeout(resolve,delay))
-        try{await sdk.receipt(id);confirmed=true;break}catch(err){if(err.code!=='NO_RECEIPT')break}
-      }
-      if(!confirmed)notify('未能确认操作，正在同步')
-    }else if(e.code==='STALE_WINDOW'||e.code==='STATE_CHANGED'){
-      if(action.drop||action.type==='start'||action.type==='map')notify('局面已更新，请重新操作')
-    }else if(e.code!=='FINISHED')notify(e.message)
-    const stale=e.code==='STALE_WINDOW'||e.code==='STATE_CHANGED'
-    if(stale)await syncWindow(match,win+1)
-    else if(match===v.matchId)await sdk.refresh().then(update).catch(()=>{})
-    // Re-sample live controls (including key-up) only. No old tap or drop replay.
-    resample=canResample&&stale&&movement(action)&&v.matchId===match&&
-      v.window>win&&mayMove()&&(direction()!==0||(!action.dir&&!action.drop))&&!dirty&&!drop
+  controls()
+  const id=crypto.randomUUID(),match=v.matchId
+  try{await sdk.act(action,v.window,id)}
+  catch(e){
+    if(e.code==='TIMEOUT'||e.code==='NETWORK')await sdk.receipt(id).catch(()=>notify('未能确认操作，正在同步'))
+    else notify(e.message)
   }finally{
+    if(match===v.matchId)await sdk.refresh().then(update).catch(()=>{})
     pending=false
-    if(v)controls()
-    if(resample)submit(sampleInput(direction(),false,true),false)
-    else{
-      if(match===v.matchId&&direction()&&mayMove()&&holdAt&&performance.now()>=holdAt)dirty=true
-      flush()
-    }
+    controls()
   }
 }
-// A press starts as exactly one step. A slow ack must not turn a quick tap
-// into continuous movement while key-up is waiting for a fresh window.
-function sampleInput(dir,place,share=false){
-  const single=dir && (!direction() || performance.now()<holdAt)
-  if(!single&&(dir||!direction()))holdAt=0
-  const along=corner()
-  const turn=dir&&along&&dir%2!==along%2?{corner:along}:{}
-  if(!local&&share&&!place)return {type:single?'tap':'steer',dir,...turn}
-  return {type:'input',dir,drop:place,...turn,...(single?{once:true}:{})}
-}
-function flush(){
-  if(pending||!running()||v.data.tick<0||(!dirty&&!drop))return
-  const dir=drop&&!dirty&&holdAt?0:direction()||queuedTap,place=drop,share=buffered
-  buffered=false
-  dirty=drop=false
-  queuedTap=0
-  submit(sampleInput(dir,place,share))
-}
-// The preview server has its own clock. A v1 platform only runs the rule
-// when an action arrives. Elect a pulse sender and back off on new views.
-setInterval(()=>{
-  if(!running()||pending)return
-  const now=performance.now()
-  if(direction()&&mayMove()&&(holdAt?now>=holdAt:now-lastInput>350)){dirty=true;flush();return}
-  if(local||now<nextPulse||now<holdAt)return
-  // Only the leading seat ticks while its views keep arriving. Delay backups
-  // enough to cover a round trip and avoid racing the leader on every window.
-  const rank=v.players.filter(p=>!p.bot).findIndex(p=>p.seat===v.me.seat)
-  const delay=rank===0?100:400+(rank-1)*190
-  if(rank>=0&&now-lastView>=delay && now-lastAction>=210){
-    nextPulse=now+210
-    // A pulse must never postpone renewal of the server's held-direction lease.
-    if(direction()&&mayMove()){dirty=true;flush()}
-    else submit({type:'pulse'})
-  }
-},25)
 function press(key,dir){
   if(!mayMove())return
+  let along=direction()
   if(dir){
     held.delete(key)
     held.set(key,dir)
-    buffered=pending
-    queuedTap=impulse=dir
-    holdAt=performance.now()+Math.min(160,speed(actor())*STEP*.65)
-    dirty=true
-  }else drop=true
-  flush()
+    along=corner()||along
+  }else along=corner()
+  input.sample(direction(),along,!dir)
 }
-function lift(key){
-  if(!held.delete(key)||v?.data.tick<0)return
-  dirty=true
-  flush()
+function lift(key,tap=false){
+  const before=direction()
+  if(held.delete(key)&&canDrive()&&before!==direction())input.sample(direction(),corner(),false,tap)
 }
-function release(){
-  buffered=false
-  queuedTap=impulse=holdAt=0
-  drop=false
-  if(held.size){held.clear();dirty=running()}
+function release(stop=true){
+  const moving=held.size>0
+  held.clear()
   touch.clear()
+  pressedAt.clear()
   document.querySelectorAll('.pressed').forEach(n=>n.classList.remove('pressed'))
-  if(!running()||!actor()?.hp)dirty=false
-  flush()
+  if(stop&&moving&&canDrive())input.sample(0)
 }
 const codes={ArrowUp:1,ArrowRight:2,ArrowDown:3,ArrowLeft:4,KeyW:1,KeyD:2,KeyS:3,KeyA:4,Space:0}
 window.addEventListener('keydown',e=>{
@@ -268,6 +190,7 @@ panel.addEventListener('pointerdown',e=>{
   if(!b || !mayMove())return
   e.preventDefault()
   panel.setPointerCapture(e.pointerId)
+  pressedAt.set(e.pointerId,performance.now())
   touch.set(e.pointerId,b)
   b.classList.add('pressed')
   press(e.pointerId,Number(b.dataset.dir||0))
@@ -285,7 +208,8 @@ panel.addEventListener('pointermove',e=>{
 for(const event of ['pointerup','pointercancel','lostpointercapture'])panel.addEventListener(event,e=>{
   touch.get(e.pointerId)?.classList.remove('pressed')
   touch.delete(e.pointerId)
-  lift(e.pointerId)
+  lift(e.pointerId,event==='pointerup'&&performance.now()-pressedAt.get(e.pointerId)<105)
+  pressedAt.delete(e.pointerId)
 })
 $('#mapChoice').onclick=()=>{
   if(!v)return

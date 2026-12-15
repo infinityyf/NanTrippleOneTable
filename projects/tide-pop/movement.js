@@ -16,7 +16,7 @@ export function steer(s,p,dir,along=0){
   return open(s,next(via,dir))?along:dir
 }
 
-// Pure geometry, shared by the authoritative step and one tile of local animation.
+// Pure geometry, shared by the authority and each tick of local prediction.
 // Never reads future inputs, loot, random state or the server clock.
 export function planStep(s,p,dir,glide=0){
   const level=mapFor(s.mapId),belt=beltDir[level.floor[p.pos]]
