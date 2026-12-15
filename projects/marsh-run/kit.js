@@ -1,0 +1,173 @@
+// Item IDs are permanent save keys. Quantities are individual instances, never arbitrary objects.
+export const items=[
+  ['P-01','武器',0,1,'初始副武器。无负担出发时可用。'],
+  ['C-12','武器',120,2,'轻型连发型。弹药消耗较快。'],
+  ['S-20','武器',190,3,'散射型。换弹间隔较长。'],
+  ['R-04','武器',285,3,'重型单发型，射速较慢。'],
+  ['绗缝背心','防护',90,2,'出发时额外获得 35 点生命上限。'],
+  ['远行包','背具',130,1,'背包扩容至 16 格，负重上限提升到 26。'],
+  ['急救包','补给',22,1,'恢复 38 点生命。按 Q 使用。'],
+  ['备用弹药盒','补给',24,1,'补充 30 发通用弹药。按 E 使用。'],
+  ['矿泉水','补给',18,1,'补充 45 点水分。'],
+  ['漆木盒','杂物',28,2,'用于收纳修船匠的随身小物。'],
+  ['灯芯管','零件',48,1,'旧信号灯里还能用的发光管。'],
+  ['黄铜轮','零件',36,2,'机修厂常见的传动轮。'],
+  ['老座钟','珍品',148,2,'指针还能转动。'],
+  ['精密传感器','珍品',212,3,'密封完好的测量装置。'],
+  ['观测手记','档案',68,1,'记载着远岸的风向与潮位。'],
+  ['旧金表','珍品',360,2,'北部旧货市场的收藏品。'],
+  ['贝壳扣','杂物',12,1,'打磨得发亮的小纽扣。'],
+  ['午餐罐头','补给',25,1,'补充 45 点饱食度。'],
+  ...['帆布卷','螺纹贝','防潮油','渔网梭','蜂蜡','柚花露','金糖块','种子袋','陶瓷轴','货运票','铜线束','铆钉盒','冷杉枝','雪晶','绒布','暖手石','培养瓶','薄膜','玻璃芯','蓝色样本','稳压器','紫砂','气象仪','存储器'].map((name,i)=>[name,i%4===3?'珍品':'材料',30+Math.floor(i/4)*15+i%4*21,1+i%2,'区域特产 · 可用于委托或出售。'])
+]
+export const skins=['绿头鸭','白鸭','麻鸭','灰鸭']
+export const colors=['#44c2a2','#f0dfba','#f98c51','#81b8eb']
+export const powers=[
+  {max:9,delay:290,hit:23,spread:[0],tint:'#7efadd'},
+  {max:20,delay:130,hit:15,spread:[0],tint:'#ffbb51'},
+  {max:6,delay:550,hit:24,spread:[-.22,0,.22],tint:'#fb8d99'},
+  {max:5,delay:700,hit:72,spread:[0],tint:'#8ed3ff'},
+]
+export const slot='marsh-kit'
+export const emptyKit=skin=>({skin,badge:0,helmet:0,visor:0,headset:0,second:0,tool:0,vest:false,pack:false,bag:[]})
+export const fresh=()=>({schemaVersion:1,camp:0,survey:[],jobs:[],coins:135,xp:0,runs:0,wins:0,kit:{...emptyKit(0),tool:1,bag:[6,7,8,17]},store:[2,4,5,6,6,7,8,10,11,14,126,127,128],reserved:'',settled:''})
+export const weight=bag=>bag.reduce((w,i)=>w+items[i][3],0)
+export const room=k=>k.pack?16:10
+export const limit=k=>k.pack?26:15
+export const fits=(k,id)=>k.bag.length<room(k)&&weight(k.bag)+items[id][3]<=limit(k)
+export const gear=k=>[k.tool,k.second,k.helmet,k.visor,k.headset,k.badge,k.vest?4:0,k.pack?5:0].filter(Boolean)
+export const validId=id=>Number.isInteger(id)&&id>0&&id<items.length
+export const validKit=k=>k&&Number.isInteger(k.skin)&&k.skin>=0&&k.skin<4&&Number.isInteger(k.tool)&&k.tool>=0&&(k.tool<=3||k.tool>=42&&k.tool<=47)&&Number.isInteger(k.badge)&&(k.badge===0||k.badge>=48&&k.badge<=53)&&
+  [0,126,129].includes(k.helmet)&&[0,127].includes(k.visor)&&[0,128].includes(k.headset)&&Number.isInteger(k.second)&&(k.second>=0&&k.second<=3||k.second>=42&&k.second<=47)&&typeof k.pack==='boolean'&&typeof k.vest==='boolean'&&Array.isArray(k.bag)&&k.bag.length<=room(k)&&k.bag.every(validId)&&weight(k.bag)<=limit(k)
+export function readKit(v){
+  if(v===null)return fresh()
+  if(v?.schemaVersion===1&&v.kit)v={...v,kit:{helmet:0,visor:0,headset:0,second:0,...v.kit}}
+  if(!Number.isInteger(v?.camp)||v.camp<0||v.camp>3||!Array.isArray(v?.survey)||v.survey.length>6||!v.survey.every(i=>Number.isInteger(i)&&i>=0&&i<6)||!Array.isArray(v?.jobs)||v.jobs.length>48||!v.jobs.every(i=>Number.isInteger(i)&&i>=0&&i<48)||v?.schemaVersion!==1||!validKit(v.kit)||!Array.isArray(v.store)||v.store.length>capacity(v)||!v.store.every(validId)||
+    !['xp','coins','runs','wins'].every(f=>Number.isSafeInteger(v[f])&&v[f]>=0&&v[f]<=1e9)||
+    !['reserved','settled'].every(f=>typeof v[f]==='string'&&v[f].length<160))throw Error('存档版本或数据异常，已停止写入')
+  return structuredClone(v)
+}
+export function equip(v,idx,secondary=false){
+  const id=v.store[idx], k=v.kit
+  if(!validId(id))return
+  if(id>=126&&id<=129){
+    const key=['helmet','visor','headset','helmet'][id-126]
+    if(k[key])v.store.push(k[key])
+    k[key]=id
+  }else if(secondary&&powers[id]){if(k.second)v.store.push(k.second);k.second=id}
+  else if(id>=48&&id<=53){if(k.badge)v.store.push(k.badge);k.badge=id}
+  else if(id<=3||id>=42&&id<=47){if(k.tool)v.store.push(k.tool);k.tool=id}
+  else if(id===4&&!k.vest)k.vest=true
+  else if(id===5&&!k.pack)k.pack=true
+  else if(fits(k,id))k.bag.push(id)
+  else throw Error('背包格数或负重已满')
+  v.store.splice(idx,1)
+}
+export function stash(v,index){
+  const k=v.kit
+  if(v.store.length>=capacity(v))throw Error('仓库已满，请先出售物品')
+  if(typeof index==='number'){if(k.bag[index])v.store.push(...k.bag.splice(index,1));return}
+  if(index==='pack'&&(k.bag.length>10||weight(k.bag)>15))throw Error('请先清理背包')
+  if(['second','helmet','visor','headset'].includes(index)&&k[index]){v.store.push(k[index]);k[index]=0}
+  if(index==='badge'&&k.badge){v.store.push(k.badge);k.badge=0}
+  if(index==='tool'&&k.tool){v.store.push(k.tool);k.tool=0}
+  if(index==='pack'&&k.pack){v.store.push(5);k.pack=false}
+  if(index==='vest'&&k.vest){v.store.push(4);k.vest=false}
+}
+export function reserve(v,id){
+  const n=readKit(v)
+  n.kit=emptyKit(v.kit.skin)
+  n.reserved=id
+  return n
+}
+export function settle(v,id,p,online=[]){
+  if(v.settled===id)return v
+  if(v.reserved!==id||!['out','lost'].includes(p.mode))throw Error('未找到本局预留，停止结算')
+  const n=readKit(v)
+  n.runs++;n.xp+=p.kills*15
+  if(p.mode==='out'){
+    n.survey=[...new Set([...n.survey,...online])];n.wins++;n.xp+=50+p.kit.bag.length*5
+    n.kit=structuredClone(p.kit)
+    n.coins+=30
+  }
+  n.settled=id;n.reserved=''
+  return readKit(n)
+}
+export const ranks=['普通','优良','稀有','史诗','珍藏','顶级']
+export const hues=['#a3b7b0','#77ce8c','#74b9f6','#cda0ff','#ffbd59','#ff7d71']
+const extras=[
+  ['C-20',13,184,24,[-.06,.06],'#74d6ff'],
+  ['C-24',24,93,14,[0],'#ff765a'],
+  ['S-07',7,516,24,[-.32,-.16,0,.16,.32],'#b3ffcc'],
+  ['R-16',6,596,92,[0],'#dba4ff'],
+  ['C-32',16,167,27,[-.03,.03],'#f7ee73'],
+  ['S-28',12,327,33,[-.22,-.07,.07,.22],'#ffaac5']
+]
+for(const [i,[name,max,delay,hit,spread,tint]] of extras.entries()){
+  items.push([name,'武器',285+i*111,2+i%3,'架空型号 · 弹匣容量 '+max+'。'])
+  powers[42+i]={max,delay,hit,spread,tint}
+}
+for(const [i,name] of ['护膝','轻便鞋','急救手册','登山鞋','腕带','防护衬垫'].entries()){
+  items.push([name,'配饰',95+i*54,1,['生命上限 +15','冲刺消耗降低','恢复品效果 +20','闪避冷却缩短','换弹加速','生命上限 +30'][i]])
+}
+const finds=[
+  '亚麻线 船票 罐头 标签绳 老胶片 黄铜哨 浮标 航海图 舵盘 八音盒 珍珠笛 旧印章',
+  '薄荷叶 野莓 花蜜 陶土罐 纱布 茶砖 柚木板 铜壶 标本集 玻璃花 蜂王浆 古董茶具',
+  '橡胶片 编织带 石墨块 蜡纸 扳扣 齿轮组 磁芯 数字表 老相机 银车票 镀金仪表 金怀表',
+  '松果 冻莓 粗棉线 皮革 冰湖盐 铃铛 雪镜 雪绒花 玉石杯 水晶鹿 观测镜 银怀表',
+  '色素瓶 软木塞 滤纸 记录板 导光片 荧光苔 母板 采样器 显微镜 流体金属 蓝珀 分析仪',
+  '灰烬袋 玄武岩 黑曜砂 缆带 云母片 能量块 继电器 废旧罗盘 紫晶簇 天象球 气压计 加密硬盘'
+]
+for(const [i,row] of finds.entries())for(const [j,name] of row.split(' ').entries()){
+  items.push([name,['杂物','材料','零件','珍品'][Math.floor(j/3)],Math.round((14+i*7)*1.34**j),1+j%3,'地区收藏 · '+(j>8?'稀有藏品，商人高价收购。':'可上交委托或出售。')])
+}
+items.push(['旧钢盔','防护',105,2,'生命上限 +12。'],['防尘镜','防护',54,1,'跑动时水分消耗降低。'],['旧耳机','防护',85,1,'扩大环境声音提示范围。'],['复合头盔','防护',262,2,'生命上限 +24。'])
+export const pace=k=>1-.22*Math.max(0,(weight(k.bag)/limit(k)-.5)*2)
+export function rarity(i){
+  if(i>=126)return [1,1,2,3][i-126]
+  if(i>=54)return [0,0,0,1,1,1,2,2,3,3,4,5][(i-54)%12]
+  if(i>=42)return 2+Math.floor((i-42)%6/2)
+  if(i>=18)return Math.min(4,Math.floor((i-18)/8)+(i-18)%4%3)
+  return [0,1,2,3,1,2,1,1,0,0,1,1,3,4,2,4,0,0][i]
+}
+export function rollFind(zone,random){
+  const r=random()
+  if(r<.018+zone*.004)return 42+Math.floor(random()*(zone+1))
+  if(r>=.078&&r<.114)return 126+Math.floor(random()*4)
+  if(r<.078)return 48+Math.floor(random()*6)
+  const j=Math.min(11,Math.floor((-Math.log(Math.max(.00001,random()))*2.4)+random()*3+zone*.29))
+  return 54+zone*12+j
+}
+export const market=[6,7,8,17,126,127,128,129,1,2,3,4,5,48,49,50,51,52,53,42,43]
+export const recipes=[
+  [6,8,17],[7,10,11],[4,9,11],[5,9,14],[48,16,8],[42,10,12],[43,22,11],[44,26,10],[45,30,12],[46,34,13],[47,38,15]
+]
+export const capacity=v=>48+16*v.camp
+export const price=(v,id)=>Math.round(items[id][2]*(1.5-v.camp*.1))
+export const contracts=Array.from({length:6},(_,i)=>[null,18+4*i,19+4*i,20+4*i,21+4*i,54+12*i,55+12*i,56+12*i].map((item,j)=>({key:i*8+j,zone:i,item,reward:80+i*40+j*20}))).flat()
+export function transact(v,op,id){
+  const n=readKit(v)
+  const earn=(x)=>{n.coins+=x;n.xp+=15}
+  const spend=x=>{if(n.coins<x)throw Error('现金不足');n.coins-=x}
+  const use=i=>{const idx=n.store.indexOf(i);if(idx<0)throw Error('仓库缺少'+items[i][0]);n.store.splice(idx,1)}
+  switch(op){
+    case 'buy':if(!market.includes(id))throw Error('商品已下架');spend(price(n,id));n.store.push(id);break
+    case 'sell':if(!n.store[id])throw Error('物品已变化');n.coins+=items[n.store[id]][2];n.store.splice(id,1);break
+    case 'craft':{
+      const [output,a,b]=recipes[id]
+      if(id>5+n.camp*2)throw Error('请先升级工坊')
+      use(a);use(b);n.store.push(output);n.xp+=12;break
+    }
+    case 'expand':if(n.camp>=3)throw Error('营地已满级');spend(150*(n.camp+1));n.camp++;break
+    case 'job':{
+      const c=contracts[id]
+      if(!c||n.jobs.includes(id))throw Error('委托已完成')
+      if(c.item)use(c.item)
+      else if(!n.survey.includes(c.zone))throw Error('请先接通电台并安全撤离')
+      earn(c.reward);n.jobs.push(id);break
+    }
+    default:throw Error('无效交易')
+  }
+  if(n.store.length>capacity(n))throw Error('请先整理仓库')
+  return n
+}

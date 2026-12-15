@@ -1,0 +1,308 @@
+import host from '/config.js'
+import {connect} from './sdk/client.js'
+import {scene} from './scene.js'
+import {hud,chart,interaction} from './hud.js'
+import {slot,readKit,pace,settle,reserve,stash,equip,transact,rarity,items,room,fresh} from './kit.js'
+import {$,esc,btn,dockUI,paintIcons,tooltip,grid,bagTitle} from './ui.js'
+import {speed,step,stations,near,zones} from './world.js'
+
+const canvas=$('#scene'),overlay=$('#hud'),ctx=overlay.getContext('2d'),ui=$('#ui'),dialog=$('#dialog')
+let draw,view,profile,revision=0,tab=0,sell=false,filter=0,busy=false,rotation=.24,target,online=true
+let pane='',boxId=-1,toastTimer,uiKey='',popupKey='',note=0,loading=false,writeError='',confirmed='',seq=0,readyToSave=false
+let me,drag=null,mouse={x:-1,y:-1},fire=false,zoom=1,aim=Math.PI,next=0,held=false,predicted,renderData,previous=0,audio
+const keys=new Set(),events=[],history=[],sounds=new Set()
+function beep(hz=390,duration=.055,vol=.043){
+  if(!audio||audio.state!=='running')return
+  const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime
+  o.type='sine';o.frequency.value=hz;o.frequency.exponentialRampToValueAtTime(hz*.49,t+duration)
+  g.gain.value=vol;g.gain.exponentialRampToValueAtTime(.0001,t+duration)
+  o.connect(g);g.connect(audio.destination);o.start();o.stop(t+duration)
+}
+function toast(s){clearTimeout(toastTimer);$('#toast').textContent=s;toastTimer=setTimeout(()=>$('#toast').textContent='',2450)}
+function fatal(s){$('#loading').hidden=false;$('#loading').textContent=s}
+function stop(){keys.clear();events.length=0;history.length=0;fire=false;held=false;predicted=null;drag=null}
+const allowed=()=>online&&view?.canAct&&view.status==='active'
+function op(name,target=0,index=0,rev=0){
+  if(!allowed()||me?.mode!=='live'||events.length>=5)return
+  events.push({op:name,target,index,rev})
+}
+function hide(){
+  pane='';boxId=-1;popupKey='';dialog.innerHTML='';$('#tip').textContent='';fire=false
+}
+function popup(name,id=-1){
+  if(pane===name){hide();return}
+  hide();pane=name;boxId=id;keys.clear();renderPopup(true)
+}
+function renderPopup(force=false){
+  if(!pane||!view)return
+  const d=view.data,k=d.me?.kit
+  const b=d.crates.find(b=>b.idx===boxId)
+  const stamp=[pane,boxId,b?.rev,b?.open,d.online.length,k?.bag.join('.'),me?.mode,view.canAct].join('|')
+  if(!force&&stamp===popupKey)return
+  popupKey=stamp
+  let content='',title=''
+  if(pane==='map'){
+    title='沿岸地区　/　全域图'
+    content='<p>白点为自己　·　绿色箭头可撤离　·　黄色菱形为电台。点击地图标记目的地。</p><canvas class="map" width="1440" height="960"></canvas>'
+  }
+  if(pane==='guide'){
+    title='行动手册'
+    content='<p>青芦港出发，25 分钟内从任何绿圈撤离。向西南走约 11 米可抵达最近的撤离点。队伍共享电台，物品只有一份。倒地后队友可以靠近施救。</p>'+
+    '<h3>行动</h3><p>W A S D 移动　·　Shift 跑　·　空格闪避　·　鼠标控制方向　·　按住左键射击　·　滚轮缩放</p>'+
+    '<h3>探索</h3><p>F 搜索、救援、接通电台或撤离。搜索时留在附近，点击物品拾取。Tab 打开背包，点物品放下。M 地图，Esc 关闭。</p>'+
+    '<h3>装备</h3><p>1 / 2 切换主副武器　·　R 装填　·　Q 急救恢复　·　E 备用弹药盒　·　3 饮水　·　4 进食。开背包时世界仍在运行。</p>'+
+    '<h3>风险</h3><p>出发后随身物从营地预留，成功撤离才能带回。全队倒地、超时、强制中止或离线错过结算窗口可能失去随身物。撤离时请等到进度已保存。仓库物品不参加冒险。</p>'
+  }
+  if(pane==='bag'||pane==='loot'){
+    if(!k||me?.mode!=='live'||!allowed()){hide();return}
+    title=pane==='loot'?'现场搜索':'随身物品'
+    if(pane==='loot'){
+      if(!b||Math.hypot(me.x-b.x,me.z-b.z)>2.35||b.open&&!b.loot){hide();return}
+      content=b.loot?'<p>'+(b.open?'搜索完毕':'逐格搜索中…')+'　·　点选带走</p>'+grid(b.loot,Math.max(5,b.loot.length),'take')+'<hr>':'<p>正在翻找，请留在附近…</p>'
+    }
+    content+=bagTitle(k)+grid(k.bag,room(k),'drop')+'<p>点击物品丢弃　·　Q 急救　E 补充弹药　3 饮水　4 进食</p>'
+  }
+  dialog.innerHTML='<div class="sheet '+(pane==='map'?'mapbig':'')+'"><div class="line"><h2>'+title+'</h2>'+btn('关闭　Esc','close')+'</div>'+content+'</div>'
+  paintIcons(dialog)
+  if(pane==='map')chart($('.map'),d,view.me.seat,target)
+}
+function paint(force=false){
+  if(!view)return
+  const {data:d}=view,mode=me?.mode,base=d.phase==='base'
+  const ended=mode==='lost'||mode==='out'||view.status!=='active'||d.phase==='return'
+  const k=[base,ended,busy,tab,filter,sell,view.canAct,view.status,revision,writeError,confirmed,d.people.map(p=>p.mode+p.saved)].join('/')
+  if(force||k!==uiKey){
+    const scroll=$('.roll')?.scrollTop||0
+    uiKey=k
+    ui.className=base?'base':'raid'
+    if(ended){
+      if(pane)hide()
+      const won=mode==='out',pending=me&&!me.saved&&view.status==='active'
+      ui.innerHTML='<div class="sheet result"><h2>'+(view.status==='aborted'?'行动已中止':!me?'小队回程':won?'安全撤离':'行动失利')+'</h2>'+
+        (me?'<p>击退敌人 '+me.kills+'　·　带回 '+(won?d.me.kit.bag.length:0)+' 件物品</p>'+(won?grid(d.me.kit.bag,0,'inspect',false):''):'')+
+        '<p>'+(writeError?esc(writeError):!me?'旁观结束':confirmed===view.matchId||me.saved?'个人进度已保存':view.status==='aborted'?'撤离结算未完成':pending?'正在写入个人进度…':'写回窗口已关闭')+'</p>'+
+        '<p>'+(d.phase==='raid'?'其他队员仍在行动。':view.status==='active'?'等待队员保存进度。':'本局已结束。')+'</p><div class="row">'+(writeError&&allowed()?btn('重试保存','retry'):'')+btn('返回房间','back','big',pending&&!writeError)+'</div></div>'
+    }else if(base&&(!profile||!me||!view.canAct)){
+      ui.innerHTML='<div class="sheet result"><h2>雾汀行动</h2><p>'+esc(writeError||(me&&view.canAct?'读取个人地堡…':'旁观中 · 等待小队出发'))+'</p>'+btn('返回房间','back')+(writeError?btn('重新读取','retry'):'')+'</div>'
+    }else if(base){
+      const shown=mode==='ready'?{...profile,kit:d.me.kit}:profile
+      ui.innerHTML=dockUI(view,shown,tab,mode,sell,filter,busy||!!writeError)
+      $('.roll').scrollTop=scroll
+    }else ui.innerHTML='<div class="buttons row">'+btn('M 地图','map')+(mode==='live'&&view.canAct?btn('Tab 背包','bag'):'')+btn('?','guide')+btn('返回','back')+'</div>'
+    paintIcons(ui)
+  }
+  renderPopup()
+}
+async function loadProfile(){
+  if(loading||!me)return
+  loading=true
+  try{
+    const save=await sdk.read(slot)
+    revision=save.revision;profile=readKit(save.data)
+    if(profile.settled===view.matchId)confirmed=view.matchId
+    writeError=''
+  }catch(e){writeError=e.message;toast(writeError)}
+  finally{loading=false;paint(true);if(!writeError)void checkReturn()}
+}
+async function save(n){
+  if(!allowed())throw Error('当前页面没有控制权')
+  const result=await sdk.write(slot,revision,readKit(n))
+  profile=n;revision=result.revision
+}
+async function checkReturn(){
+  if(!me||!profile||busy||loading||writeError||!allowed()||me.saved||!['lost','out'].includes(me.mode))return
+  busy=true
+  try{
+    if(profile.settled!==view.matchId)await save(settle(profile,view.matchId,{...me,kit:view.data.me.kit},view.data.online))
+    confirmed=view.matchId
+    if(!readyToSave){
+      readyToSave=true
+      await sdk.input({type:'move',seq:++seq,a:0,x:0,z:0,run:false,fire:false,op:'done',target:0,index:0,rev:0},crypto.randomUUID())
+    }
+  }catch(e){writeError=e.message;readyToSave=false}
+  finally{busy=false;paint(true)}
+}
+async function join(){
+  if(!view.game.realtime)throw Error('大厅需要支持实时 v1')
+  const before=profile,windowId=view.window
+  await save(reserve(profile,view.matchId))
+  const id=crypto.randomUUID()
+  try{await sdk.act({type:'join',kit:before.kit},windowId,id)}
+  catch(e){
+    if(['TIMEOUT','NETWORK'].includes(e.code)){
+      try{await sdk.receipt(id);return}catch{writeError='出发回执未知，请刷新确认';toast(writeError);return}
+    }
+    if(allowed()&&me.mode==='base')await save(before)
+    throw e
+  }
+}
+async function command(key){
+  $('#tip').textContent=''
+  const [cmd,arg]=key.split(':'),i=Number(arg)
+  beep(540)
+  if(cmd==='back'){await sdk.back();return}
+  if(cmd==='close'){hide();return}
+  if(['map','guide','bag'].includes(cmd)){popup(cmd);return}
+  if(cmd==='retry'){writeError='';readyToSave=false;await loadProfile();return}
+  if(cmd==='tab'){tab=i;filter=0;sell=false;paint(true);$('.roll').scrollTop=0;return}
+  if(cmd==='filter'){filter=(filter+1)%4;paint(true);return}
+  if(cmd==='sellmode'){sell=!sell;paint(true);return}
+  if(cmd==='inspect')return
+  if(!allowed()||!me)return
+  if(cmd==='take'){
+    const b=view.data.crates.find(b=>b.idx===boxId)
+    if(b?.loot?.[i])op('take',b.idx,i,b.rev)
+    return
+  }
+  if(cmd==='drop'){op('drop',view.data.me.kit.bag[i],i);return}
+  if(cmd==='consume'){op(items[i]&&({6:'heal',7:'cell',8:'drink',17:'eat'})[i]||'');return}
+  if(!profile||busy||me.mode!=='base'||writeError)return
+  busy=true
+  try{
+    let n=readKit(profile)
+    switch(cmd){
+      case 'join':await join();return
+      case 'skin':n.kit.skin=(n.kit.skin+i+4)%4;break
+      case 'stash':stash(n,i);break
+      case 'second':equip(n,i,true);break
+      case 'equip':equip(n,i);break
+      case 'unequip':stash(n,arg);break
+      case 'sort':n.store.sort((a,b)=>rarity(b)-rarity(a)||a-b);break
+      default:n=transact(n,cmd,i)
+    }
+    await save(n)
+    if(['craft','buy','sell','job','expand'].includes(cmd))toast('已保存　·　余额 '+profile.coins+' 元')
+  }catch(e){
+    toast(e.message)
+    if(['SAVE_CHANGED','NETWORK','TIMEOUT','CONTROL_LOST'].includes(e.code))await loadProfile()
+  }finally{busy=false;paint(true)}
+}
+function snapshot(v){
+  if(view&&v.matchId===view.matchId&&v.window<view.window)return
+  const changed=view?.matchId!==v.matchId,control=view?.canAct!==v.canAct
+  if(changed||control){stop();hide();seq=0;note=0;profile=null;writeError='';readyToSave=false;confirmed=''}
+  view=v;me=v.data.people.find(p=>p.seat===v.me.seat)
+  const data=v.data
+  if(me){
+    seq=Math.max(seq,data.me.seq)
+    if(data.me.sound>=0&&Math.floor(data.time/900)>=(beep.step||0)){beep(130,.095,.023);beep.step=Math.floor(data.time/900)+1}
+    if(note!==data.me.note){note=data.me.note;toast(data.me.notice)}
+    if(!profile&&!loading&&!writeError&&v.canAct)void loadProfile()
+    while(history.length&&history[0].seq<=data.me.seq)history.shift()
+    predicted={...me}
+    if(v.canAct&&me.mode==='live'){
+      for(const m of history.slice(-4))step(predicted,m.x,m.z,speed(m.run,false)*pace(data.me.kit)*.05)
+    }
+    if(['out','lost'].includes(me.mode))void checkReturn()
+  }
+  for(const f of data.fx)if(!sounds.has(f.id)){
+    sounds.add(f.id);beep(f.kind==='ouch'?125:f.kind==='find'?970:272,.14)
+    if(sounds.size>150)sounds.delete(sounds.values().next().value)
+  }
+  $('#loading').hidden=true
+  paint()
+}
+function status(value){
+  online=value;$('#network').textContent=value?'':'已断线 · 等待宿主恢复'
+  if(!value)stop()
+}
+const sdk=connect({host,onView:snapshot,onStatus:status})
+sdk.connected.catch(e=>fatal(e.message))
+function movement(){
+  const has=k=>Number(keys.has(k))
+  return {x:has('KeyD')-has('KeyA'),z:has('KeyS')-has('KeyW'),run:!!(has('ShiftLeft')||has('ShiftRight'))}
+}
+function send(now){
+  if(!allowed()||me?.mode!=='live'||now<next)return
+  const m=movement(),pressed=!!(m.x||m.z||fire)
+  if(!events.length&&!pressed&&!held&&(!send.turn||pane))return
+  send.turn=false
+  held=pressed;next=now+51
+  const a={type:'move',seq:++seq,...m,a:Math.round(aim*1000)/1000,fire,op:'',index:0,target:0,rev:0,...events.shift()}
+  history.push(a);if(history.length>12)history.shift()
+  if(fire&&!view.data.me.refill&&now>(send.last||0)){beep(730,.083,.029);send.last=now+137}
+  sdk.input(a,crypto.randomUUID()).catch(e=>{if(allowed()&&e.code!=='TIMEOUT')toast(e.message)})
+}
+function resize(){
+  const r=Math.min(devicePixelRatio,1.5,1900/innerWidth)
+  for(const c of [canvas,overlay]){c.width=Math.round(innerWidth*r);c.height=Math.round(innerHeight*r)}
+  ctx.setTransform(r,0,0,r,0,0)
+}
+function loop(now){
+  requestAnimationFrame(loop)
+  if(!view||!draw||document.hidden)return
+  const base=view.data.phase==='base',dt=Math.min(.05,(now-previous)/1000)
+  if(base&&dt<.027)return
+  previous=now
+  const W=innerWidth,H=innerHeight
+  const k=me?.mode==='ready'?view.data.me.kit:profile?.kit||fresh().kit
+  const focus=me&&['live','down'].includes(me.mode)?me:view.data.people.find(p=>p.mode==='live')||view.data.people[0]
+  if(mouse.x>=0)aim=Math.atan2(mouse.x-W/2,(mouse.y-H/2)/.726)
+  send(now)
+  const local=me?.mode==='live'&&view.canAct&&online
+  if(local&&predicted){
+    const m=movement()
+    step(predicted,m.x,m.z,speed(m.run&&view.data.me.stamina>1&&view.data.me.food>0&&view.data.me.water>0,false)*pace(view.data.me.kit)*dt)
+    predicted.a=aim
+  }
+  const data=local&&predicted?{...view.data,people:view.data.people.map(p=>p===me?predicted:p)}:view.data
+  const projection=draw({base,kit:k,data,focus:local&&predicted?predicted:focus,localSeat:local?me.seat:0,time:now/1000,width:W,height:H,rotation,zoom,
+    anchor:W<=750?{x:W*.66,y:H*.19}:{x:W*.226,y:H*.495}})
+  if(base)ctx.clearRect(0,0,W,H)
+  else hud(ctx,view,projection,focus,me,mouse,target,pane)
+}
+window.addEventListener('click',e=>{
+  const b=e.target.closest('[data-cmd]')
+  if(b){void command(b.dataset.cmd).catch(err=>toast(err.message));return}
+  if(e.target.matches('.map')){
+    const r=e.target.getBoundingClientRect(),scale=Math.min(r.width/360,r.height/240)
+    target=[120+(e.clientX-r.left-r.width/2)/scale,-60+(e.clientY-r.top-r.height/2)/scale]
+    chart(e.target,view.data,view.me.seat,target);return
+  }
+  if(e.target===dialog)hide()
+})
+function interact(){
+  const a=interaction(view.data,me)
+  if(!a){toast('靠近容器、电台、倒地队友或撤离点');return}
+  if(a.op==='radio'){toast('本站记录已上传');return}
+  op(a.op,a.target)
+  if(a.op==='open')popup('loot',a.target)
+}
+window.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.altKey||!view)return
+  if(e.code==='Tab'||e.code==='Space')e.preventDefault()
+  if(e.repeat)return
+  if(e.code==='Escape'){hide();return}
+  if(e.code==='KeyM'){popup('map');return}
+  if(e.code==='Tab'&&me?.mode==='live'&&allowed()){popup('bag');return}
+  if(!allowed()||me?.mode!=='live'||pane)return
+  keys.add(e.code)
+  if(e.code==='KeyF')interact()
+  const action={Space:'dash',KeyR:'refill',KeyQ:'heal',KeyE:'cell',Digit3:'drink',Digit4:'eat',Digit1:'swap',Digit2:'swap'}[e.code]
+  if(action)op(action,e.code==='Digit2'?2:e.code==='Digit1'?1:0)
+})
+window.addEventListener('keyup',e=>keys.delete(e.code))
+window.addEventListener('blur',stop)
+window.addEventListener('resize',resize)
+window.addEventListener('wheel',e=>{if(view?.data.phase==='raid'&&!pane)zoom=Math.min(1.34,Math.max(.84,zoom-e.deltaY*.0008))})
+window.addEventListener('pointermove',e=>{
+  mouse={x:e.clientX,y:e.clientY}
+  if(!pane)send.turn=true
+  if(drag!==null){rotation+=(e.clientX-drag)*.012;drag=e.clientX}
+})
+window.addEventListener('pointerdown',e=>{
+  if(!audio&&window.AudioContext)audio=new AudioContext()
+  if(audio?.state==='suspended')void audio.resume()
+  if(e.button!==0||e.target!==canvas||pane)return
+  if(view?.data.phase==='base')drag=e.clientX
+  else if(me?.mode==='live'&&allowed()){fire=true;mouse={x:e.clientX,y:e.clientY};aim=Math.atan2(mouse.x-innerWidth/2,(mouse.y-innerHeight/2)/.726);send(performance.now())}
+})
+window.addEventListener('pointerup',()=>{drag=null;fire=false})
+window.addEventListener('contextmenu',e=>{
+  e.preventDefault()
+  const cell=e.target.closest('[data-cmd]')
+  if(cell?.dataset.cmd.startsWith('equip:')&&items[+cell.dataset.item][1]==='武器')void command('second:'+cell.dataset.cmd.split(':')[1])
+})
+tooltip()
+resize()
+try{draw=scene(canvas);requestAnimationFrame(loop)}catch(e){fatal(e.message);throw e}
