@@ -5,10 +5,14 @@ import {think} from './bots.js'
 
 export function start(r){
  ensure(r.people.length>=driver.min&&r.people.length<=driver.max,'COUNT','需要 3 至 5 人，可以添加电脑')
- const order=r.people.map(p=>p.seat).sort((a,b)=>a-b)
- const i=order.indexOf(r.oldest??r.people[0].seat)
- const seats=order.slice(i).concat(order.slice(0,i))
- r.game={id:randomUUID(),seats,window:1,step:run(driver,{op:'setup',seats}),receipts:new Map()}
+ const seats=r.people.map(p=>p.seat).sort((a,b)=>a-b)
+ const bots=r.people.filter(p=>p.bot).map(p=>p.seat)
+ let step=run(driver,{op:'setup',seats,bots})
+ if(r.oldest&&step.state.phase==='opening'){
+   step=run(driver,{op:'act',seats,state:step.state,seat:step.state.turn,action:{type:'oldest',seat:r.oldest}})
+   if(step.error)ensure(false,step.error.code,step.error.message)
+ }
+ r.game={id:randomUUID(),seats,window:1,step,receipts:new Map()}
  schedule(r)
 }
 export function isFinal(r){return !!r.game?.step.out.scores}

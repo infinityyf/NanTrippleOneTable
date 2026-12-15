@@ -4,10 +4,10 @@ export const prices=[0,5,10,20,30]
 export const minimumPrice=5, advance=12, repay=15
 // fees 中每个数字对应一个船位，按登船顺序收费。purse 是整船货款。
 export const goods=[
- {name:'朱漆',icon:'ripple',purse:18,fees:[1,2,3]},
- {name:'白瓷',icon:'box',purse:30,fees:[3,4,5]},
- {name:'靛蓝',icon:'diamond',purse:36,fees:[3,4,5,5]},
- {name:'金茶',icon:'plant-2',purse:24,fees:[2,3,4]}
+ {name:'朱漆',reference:'人参',icon:'ripple',purse:18,fees:[1,2,3]},
+ {name:'白瓷',reference:'丝绸',icon:'box',purse:30,fees:[3,4,5]},
+ {name:'靛蓝',reference:'玉石',icon:'diamond',purse:36,fees:[3,4,5,5]},
+ {name:'金茶',reference:'肉豆蔻',icon:'plant-2',purse:24,fees:[2,3,4]}
 ]
 export const berthFee=[4,3,2],moorage=[6,8,15]
 export const costs={pirate:5,pilot1:2,pilot2:5,insuranceIncome:10}

@@ -71,7 +71,8 @@ test('首拍按标记的年长者开始，空席不参与，控制权受限',()=
  assert.throws(()=>set(v,'oldest',{seat:3}),{code:'HOST'})
  admin('oldest',{rev:admin('view').rev,seat:3})
  const started=admin('start',{rev:admin('view').rev})
- assert.deepEqual(started.view.data.seats,[3,4,1])
+ assert.deepEqual(started.view.data.seats,[1,3,4])
+ assert.equal(started.view.data.phase,'auction')
  assert.equal(started.view.data.turn,3)
  assert.equal(call('view').view.data.stock,null)
  assert.equal(call('view').view.canAct,false)
@@ -81,6 +82,7 @@ test('同一命令仅生效一次，跨座位查不到回执，旧对局和旧�
  const {first,call,admin}=setup()
  const b=call('join',{name:'乙',avatar:2})
  const c=call('join',{name:'丙',avatar:1})
+ admin('oldest',{rev:admin('view').rev,seat:1})
  const {view}=admin('start',{rev:admin('view').rev})
  const input={match:view.matchId,window:view.window,commandId:'a'.repeat(32),action:{type:'bid',amount:2}}
  const seen=admin('act',input)

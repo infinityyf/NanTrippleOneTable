@@ -28,7 +28,7 @@ function addBot(r,seat){
  b.ready=true;b.bot=true
 }
 export class Tables {
- constructor(manifest={id:'manila',version:'1.6.0'}){this.manifest=manifest;this.rooms=new Map()}
+ constructor(manifest={id:'manila',version:'1.7.0'}){this.manifest=manifest;this.rooms=new Map()}
  cleanup(){
   for(const [code,r] of this.rooms)if(Date.now()-r.time>86400000)this.rooms.delete(code)
  }
@@ -110,6 +110,6 @@ export class Tables {
  describe(r,p,controls){
   const players=r.people.map(publicPlayer)
   const me=p?publicPlayer(p):{id:'guest',seat:null,avatar:0,name:'观众'}
-  return {rev:r.rev,controls,players,me,oldest:r.oldest??r.people[0].seat,owner:r.people[0].seat,bots:r.people.filter(p=>p.bot).map(p=>p.seat),view:gameView(r,this.manifest,me,players,controls)}
+  return {rev:r.rev,controls,players,me,oldest:r.oldest??null,owner:r.people[0].seat,bots:r.people.filter(p=>p.bot).map(p=>p.seat),view:gameView(r,this.manifest,me,players,controls)}
  }
 }

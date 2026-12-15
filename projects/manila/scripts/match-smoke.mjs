@@ -79,11 +79,14 @@ async function full(){
  await click(p,'hide')
  const b=await add(390,844,url),c=await add(1280,720,url),d=await add(320,700,url)
  for(const [n,who] of [[b,'南星'],[c,'云帆']]){
-  await n.fill('#nick',who);await click(n,'face');await click(n,'join');await click(n,'ready')
-  await n.locator('.people').getByText('已准备',{exact:true}).first().waitFor()
+  await n.fill('#nick',who);await click(n,'face');await click(n,'join')
+  await n.locator('.people').getByText('已入座',{exact:true}).first().waitFor()
  }
  await click(d,'watch');await d.locator('.people').waitFor()
  await click(p,'start')
+ await Promise.all(pages.map(n=>until(n,'opening')))
+ assert.equal(await button(d,'oldest').count(),0)
+ await act(p,'oldest');await act(p,'oldest:1')
  await Promise.all(pages.map(n=>until(n,'auction')))
  await shot(p,'match-auction');await shot(b,'mobile-auction');await shot(d,'spectator')
  assert.equal(await button(d,'offer').count(),0)
@@ -177,12 +180,14 @@ async function full(){
  for(const n of pages){
   assert(await frame(n).locator('body').evaluate(el=>el.scrollWidth<=innerWidth+1),'overflow '+n.viewportSize().width)
  }
- await act(p,'back');await click(p,'reset');await p.locator('[data-op=bot]').waitFor()
+ await act(p,'back');await click(p,'reset');await p.locator('[data-op=bot][data-seat="4"]').waitFor()
  await p.locator('[data-op="oldest"][data-seat="2"]').click()
- await click(b,'ready');await click(c,'ready');await click(p,'start')
+ await click(p,'start')
  await ready(b);await act(b,'pass');await ready(c);await act(c,'pass');await ready(p)
  await act(p,'pass');await frame(p).getByText('首航无人竞价').waitFor()
- await act(p,'agreed:3');await until(c,'buy');await ready(c)
+ await act(p,'agreed:3');await until(b,'consent');await ready(b)
+ await b.reload();await ready(b);await act(b,'agree');await ready(c);await act(c,'agree')
+ await until(c,'buy');await ready(c)
  console.log('multiplayer OK')
 }
 // Fill a three-seat or four-seat barge through client actions and follow it after rolling.
@@ -198,13 +203,14 @@ async function pieces(four=false){
  if(four)guests.push([extra,'星桥'])
  const laneId=four?2:0,ship='#craft'+laneId,stem=four?'four-seat':'loaded'
  for(const [p,nick] of guests){
-  await p.fill('#nick',nick);await click(p,'face');if(p===c||p===extra)await click(p,'face');if(p===extra)await click(p,'face');await click(p,'join');await click(p,'ready')
-  await p.locator('.people').getByText('已准备',{exact:true}).first().waitFor()
+  await p.fill('#nick',nick);await click(p,'face');if(p===c||p===extra)await click(p,'face');if(p===extra)await click(p,'face');await click(p,'join')
+  await p.locator('.people').getByText('已入座',{exact:true}).first().waitFor()
  }
  await click(d,'watch');await d.locator('.people').waitFor()
  await a.locator('.people>div').nth(guests.length).waitFor()
- await a.locator('.people').getByText('已准备',{exact:true}).nth(guests.length-1).waitFor()
- await click(a,'start');await until(a,'auction')
+ await a.locator('.people').getByText('已入座',{exact:true}).nth(guests.length-1).waitFor()
+ await click(a,'start');await until(a,'opening')
+ await act(a,'oldest');await act(a,'oldest:1');await until(a,'auction')
  for(const [p,key] of [[a,'offer'],...guests.map(([q])=>[q,'pass']),[a,'skipBuy']]){
   await ready(p);await act(p,key)
  }
@@ -278,6 +284,43 @@ async function pieces(four=false){
  console.log(stem+' OK')
 }
 
+async function auction(){
+ const host=await add(1366,820,root)
+ await host.fill('#nick','白帆');await click(host,'create')
+ await click(host,'invite')
+ const url=await host.inputValue('#link')
+ await click(host,'hide')
+ const mobile=await add(390,844,url)
+ await mobile.fill('#nick','青帆');await click(mobile,'join')
+ await host.locator('.people>div').nth(1).waitFor()
+ for(let seat=3;seat<=5;seat++){
+   await host.locator('[data-op="bot"][data-seat="'+seat+'"]').click()
+   await host.locator('.people>div').nth(seat-1).waitFor()
+ }
+ await click(host,'start');await until(host,'opening')
+ await act(host,'oldest')
+ assert.equal(await frame(host).locator('[data-cmd^="oldest:"]').count(),2)
+ await act(host,'oldest:2')
+ await until(mobile,'auction');await ready(mobile)
+ await act(mobile,'wallet');await act(mobile,'loan')
+ await frame(mobile).locator('#players .person').nth(1).getByText('42').waitFor()
+ await frame(mobile).locator('#action').evaluate(el=>{
+   for(let i=1;i<54;i++)el.querySelector('[data-cmd="bid:+"]').click()
+ })
+ assert.equal(await frame(mobile).locator('.stepper b').innerText(),'54')
+ await act(mobile,'offer')
+ await ready(host)
+ await mobile.reload();await until(mobile,'auction')
+ await act(mobile,'wallet')
+ assert(await button(mobile,'redeem').isDisabled())
+ await frame(mobile).getByText(/需要保留 54 金/).waitFor()
+ await act(mobile,'close')
+ await act(host,'pass');await until(mobile,'buy');await ready(mobile)
+ await frame(mobile).locator('#players .person').nth(1).getByText('0',{exact:true}).waitFor()
+ await frame(mobile).locator('#stocks').getByText('抵押 2 股').waitFor({state:'attached'})
+ await act(mobile,'skipBuy');await until(host,'plan')
+ console.log('five seats, human first, max bid reserved on reconnect, final pass OK')
+}
 async function solo(){
  const p=await add(1280,800,root)
  await click(p,'solo');await until(p,'auction')
@@ -291,7 +334,8 @@ async function solo(){
 try{
  await once(srv.stdout,'data')
  browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server']})
- if(process.argv.includes('--layout'))await layout()
+ if(process.argv.includes('--auction'))await auction()
+ else if(process.argv.includes('--layout'))await layout()
  else if(process.argv.includes('--pieces'))await pieces()
  else if(process.argv.includes('--four'))await pieces(true)
  else {await full();await solo()}
