@@ -1,0 +1,39 @@
+async (page) => {
+  const origin = page.url().match(/^http:\/\/127\.0\.0\.1:\d+\//)?.[0] || 'http://127.0.0.1:35252/'
+  const ctx = await page.context().browser().newContext({ hasTouch: true, viewport: { width: 390, height: 844 } })
+  try {
+    const p = await ctx.newPage()
+    p.setDefaultTimeout(20000)
+    const f = p.frameLocator('iframe')
+    await p.goto(origin + '?humans=4&size=4&seat=1&room=horn' + Date.now())
+    await f.getByRole('button', { name: '开始航行' }).click()
+    const call = f.getByRole('button', { name: /召集会议/ })
+    await call.waitFor()
+    if (!(await call.isDisabled())) throw Error('missing opening cooldown')
+    const layout = () => f.locator('.actions button').evaluateAll((buttons) =>
+      buttons.map((b) => {
+        const { x, y, width, height } = b.getBoundingClientRect()
+        const style = getComputedStyle(b)
+        if (style.borderRadius !== '50%' || Math.abs(width - height) > 1 || width < 44)
+          throw Error('invalid touch target: ' + b.dataset.action)
+        if (!b.contains(document.elementFromPoint(x + width / 2, y + height / 2)))
+          throw Error('covered action: ' + b.dataset.action)
+        return [b.dataset.action, x, y, width, height]
+      }),
+    )
+    const initial = JSON.stringify(await layout())
+    await f.locator('[data-action="call"]:enabled').waitFor()
+    if (JSON.stringify(await layout()) !== initial) throw Error('layout shifted after cooldown')
+    for (const [width, height] of [[320, 640], [568, 320], [844, 390], [1200, 740], [390, 844]]) {
+      await p.setViewportSize({ width, height })
+      await layout()
+    }
+    await p.screenshot({ path: 'output/playwright/meeting-horn.png' })
+    await call.tap()
+    await f.getByRole('heading', { name: '紧急会议' }).waitFor()
+    await f.getByText('1 号 在中央台召集了全员').waitFor()
+    return { meeting: true, fixed: true, viewports: 5 }
+  } finally {
+    await ctx.close()
+  }
+}

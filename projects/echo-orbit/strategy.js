@@ -12,7 +12,7 @@ export function decide(v, id, seats, work, destination) {
     const suspect = me.clue || (bad && g.caller !== id && !me.allies.includes(g.caller) ? g.caller : 0)
     if (!g.chat.some((e) => e.id === id)) {
       const text = me.clue
-        ? '我目击了 ' + me.clue + ' 号释放脉冲。'
+        ? '我看到 ' + me.clue + ' 号出刀了。'
         : suspect
           ? '我怀疑 ' + suspect + ' 号，报告得太快了。'
           : g.caller === id
@@ -26,7 +26,7 @@ export function decide(v, id, seats, work, destination) {
     }
     if (g.discussion) return result(null, g.discussion + 1100 + id * 610)
     const testimony = g.chat
-      .map((c) => Number(c.text.match(/^我目击了 (\d+) 号释放脉冲。$/)?.[1]))
+      .map((c) => Number(c.text.match(/^我看到 (\d+) 号出刀了。$/)?.[1]))
       .find((target) => seats.includes(target) && target !== id && !g.dead.includes(target))
     const target = suspect || (!bad && id % 3 !== 0 ? testimony : 0) || 0
     return result({ type: 'vote', target: g.dead.includes(target) ? 0 : target }, 5000)
@@ -68,7 +68,6 @@ export function decide(v, id, seats, work, destination) {
     if (v.repairs.includes(here) && ready) return result({ type: 'repair' }, 1000)
     return go(v.repairs[id % v.repairs.length])
   }
-  if (!me.ghost && ready && !v.bridge && m.bridge.includes(here)) return result({ type: 'bridge' })
   const order = me.jobs.slice(id % 4).concat(me.jobs.slice(0, id % 4))
   const job = order.find((j) => !j.done && j.until <= t)
   if (job && (!bad || me.cd)) {

@@ -30,7 +30,7 @@ export function dist(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y)
 }
 
-function deck(name, rule, hue, tint, names, coords, links, gates, critical, bridge, backup, device) {
+function deck(name, rule, hue, tint, names, coords, links, critical, backup, device) {
   const rooms = names.split(' ').map((label, id) => {
     const [x, y, w = 314, h = 260, curve = 38] = coords[id]
     return {
@@ -44,13 +44,12 @@ function deck(name, rule, hue, tint, names, coords, links, gates, critical, brid
     }
   })
   const edges = links.split(' ').map((e) => e.split('-').map(Number))
-  const base = { name, rule, hue, tint, gates, critical, backup, bridge, device }
-  return { ...base, ...graph(rooms, edges), open: { ...base, ...graph(rooms, [...edges, bridge]) } }
+  return { name, rule, hue, tint, critical, backup, device, ...graph(rooms, edges) }
 }
 export const maps = [
   deck(
     '星环船坞',
-    '调阅门禁 · 可展开货运栈桥',
+    '调阅门禁 · 追查进舱记录',
     '#53e2ff',
     '#29436a',
     '调度厅 货运栈 信标塔 镜阵室 动力井 观测台 燃料仓 回收站 接驳桥',
@@ -66,15 +65,13 @@ export const maps = [
       [-297, 780, 300, 182],
     ],
     '1-2 2-3 3-4 4-5 5-6 6-7 7-1 6-8 7-8 0-2 0-4 0-6',
-    [1, 5, 8],
     4,
-    [0, 1],
     2,
     [5, '调阅门禁'],
   ),
   deck(
     '云巅天线',
-    '中央扫描阵列 · 横跨峡谷的风桥',
+    '中央扫描阵列 · 查看各舱人数',
     '#ffaf67',
     '#673f54',
     '天穹厅 风向标 星图室 光谱塔 天线台 气象站 云梯库 缆车站 落日台 航电舱',
@@ -91,15 +88,13 @@ export const maps = [
       [-682, 586, 434, 201],
     ],
     '0-1 1-2 2-3 3-0 4-0 4-5 5-6 6-7 7-0 1-8 8-9 9-7',
-    [9, 2, 6],
     3,
-    [3, 4],
     6,
     [0, '阵列扫描'],
   ),
   deck(
     '极夜冻原',
-    '风暴中点燃暖炉 · 放下冰桥',
+    '离子风暴 · 点燃暖炉恢复视野',
     '#9daaff',
     '#343567',
     '极光营 冰泉 探针阵 冷凝井 冰脊 暖炉站 地质舱 钻探站 样本库 供暖塔',
@@ -116,15 +111,13 @@ export const maps = [
       [-577, -24, 253, 283, 122],
     ],
     '0-9 0-2 0-5 1-2 2-3 3-4 4-5 5-6 6-7 7-8 8-9 9-1 4-6',
-    [3, 7, 9],
     5,
-    [0, 7],
     8,
     [5, '点燃暖炉'],
   ),
   deck(
     '赤沙列车',
-    '首尾穿梭机 · 升起车厢连廊',
+    '车头与尾舱分头抢修 · 暗道连接两翼',
     '#ff7960',
     '#6c3948',
     '换乘厅 车头 制动室 引力舱 瞭望台 沙漏舱 砂滤室 尾舱 采样室 冷却室 货梯',
@@ -142,15 +135,13 @@ export const maps = [
       [-460, 449, 290, 302],
     ],
     '0-2 2-1 2-3 3-4 4-5 5-6 6-0 6-7 7-8 8-9 9-10 10-2 9-0',
-    [10, 4, 8],
     1,
-    [4, 0],
     7,
-    [1, '首尾穿梭'],
+    null,
   ),
   deck(
     '潮汐花园',
-    '净化孢子雾 · 唤醒藤蔓浮桥',
+    '孢子雾蔓延 · 前往雨水塔净化',
     '#59edb5',
     '#205062',
     '温室厅 孵化巢 叶脉桥 蓝藻池 菌丝林 雨水塔 育苗室 深根井 珊瑚池 露台 光合室',
@@ -168,15 +159,12 @@ export const maps = [
       [1000, -595, 345, 260, 93],
     ],
     '0-1 0-4 0-7 1-2 2-3 3-4 4-5 4-10 5-10 5-6 6-7 7-8 8-9 8-1 9-2',
-    [9, 10, 7],
     6,
-    [0, 6],
     1,
     [5, '驱散孢子'],
   ),
 ]
 export const reach = { center: 105, report: 118, pulse: 98, hatch: 84 }
-export const floor = (v) => (v.bridge ? maps[v.map].open : maps[v.map])
 export const contains = (r, p, inset = 0) => {
   const dx = Math.abs(p.x - r.x) - (r.w / 2 - r.curve),
     dy = Math.abs(p.y - r.y) - (r.h / 2 - r.curve)
@@ -249,12 +237,11 @@ export const colors = [
   '#eeeefc',
   '#db73fc',
 ]
-export const roles = { tech: '跃迁师', pilot: '巡航员', scan: '观测员', rift: '潜伏者' }
+export const roles = { pilot: '巡航员', scan: '观测员', rift: '潜伏者' }
 export const roleNotes = {
-  tech: '可从三座跃迁井穿行。与队友完成任务，表决移除潜伏者。',
   pilot: '前往标记舱室完成检修。留意同伴行踪，发现尸体及时报告。',
   scan: '可远程扫描各舱人数。比对证词，完成全队任务。',
-  rift: '制造故障、穿行跃迁井。隐蔽地使对手失联，拖到人数持平。',
+  rift: '制造故障，利用暗道避开视线。让对手失联，拖到人数持平。',
 }
 
 export const roleTeam = (r) => (r === 'rift' ? '潜伏者' : '巡航组')
@@ -343,7 +330,7 @@ for (const [theme, m] of maps.entries()) {
         continue
       if (r.hatch && distanceToLine(pos, r, r.hatch) < rad + 60) continue
       if (distanceToLine(pos, r, r.console) < rad + 31) continue
-      if (m.open.edges.some(([a, b]) => distanceToLine(pos, m.rooms[a], m.rooms[b]) < rad + 66)) continue
+      if (m.edges.some(([a, b]) => distanceToLine(pos, m.rooms[a], m.rooms[b]) < rad + 66)) continue
       if (blocks.some((b) => dist(b, pos) < b.r + rad + 42)) continue
       const block = { ...pos, r: rad, kind: (r.id + theme + r.blocks.length * 3) % 8 }
       blocks.push(block)
@@ -351,7 +338,6 @@ for (const [theme, m] of maps.entries()) {
     }
   }
   m.blocks = blocks
-  m.open.blocks = blocks
   for (const r of m.rooms) {
     // Park beside the terminal, keeping controls in view and the centre pad clear.
     const tx = r.console.x,

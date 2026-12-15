@@ -55,11 +55,15 @@ function renderPopup(force=false){
   let content='',title=''
   if(pane==='map'){
     title=zones[d.map][2]+'　/　行动地图'
-    content='<p>白点为自己，绿箭头为出口。红圈为首领据点，金圈为物资库。接通 ◆ 电台后可进库。点击标记目的地。</p><canvas class="map" width="1440" height="960"></canvas>'
+    const area=region(d.map),p=me||{x:area.start[0],z:area.start[1]}
+    content='<p><em>入口 · '+area.start[2]+'</em>　'+area.hint+'白点为自己，红圈为首领，金圈为物资库。</p>'+
+      '<canvas class="map" width="1440" height="960"></canvas><div class="routes"><small>标记出口 · 直线距离</small>'+
+      area.exits.map(([x,z,name],j)=>btn(name+'　'+Math.round(Math.hypot(x-p.x,z-p.z))+' m','route:'+j,'slim'+(target===area.exits[j]?' on':''))).join('')+'</div>'
   }
   if(pane==='guide'){
     title='行动手册'
-    content='<p>青芦港出发，25 分钟内从任何绿圈撤离。向西南走约 11 米可抵达最近的撤离点。队伍共享电台，物品只有一份。倒地后队友可以靠近施救。</p>'+
+    const area=region(d.map)
+    content='<p>'+area.title+'从'+area.start[2]+'出发，25 分钟内到任一绿圈撤离。'+area.hint+'按 M 标记出口，过河时找桥。队伍共享电台，物品只有一份。队友倒地后可以靠近施救。</p>'+
     '<h3>行动</h3><p>W A S D 移动　·　Shift 跑　·　空格闪避　·　鼠标控制方向　·　点按或按住左键射击　·　滚轮缩放　·　C 放大准星　·　V 镜头震动　·　N 静音</p>'+
     '<h3>探索</h3><p>F 搜索、救援、接通电台或撤离。搜索时留在附近，点击物品拾取。Tab 打开背包，点物品放下。M 地图，Esc 关闭。</p>'+
     '<h3>装备</h3><p>1 / 2 切换主副武器　·　R 装填　·　Q 急救恢复　·　E 备用弹药盒　·　3 运动凝胶。开背包时世界仍在运行。</p>'+
@@ -159,6 +163,11 @@ async function command(key){
   if(cmd==='back'){await sdk.back();return}
   if(cmd==='close'){hide();return}
   if(['map','guide','bag'].includes(cmd)){popup(cmd);return}
+  if(cmd==='route'&&pane==='map'){
+    const exit=region(view.data.map).exits[i]
+    target=target===exit?null:exit
+    renderPopup(true);return
+  }
   if(cmd==='retry'){writeError='';readyToSave=false;await loadProfile();return}
   if(cmd==='tab'||cmd==='areas'){tab=cmd==='areas'?5:i;filter=0;sell=false;paint(true);$('.roll').scrollTop=0;return}
   if(cmd==='filter'){filter=(filter+1)%4;paint(true);return}
@@ -282,8 +291,10 @@ window.addEventListener('click',e=>{
   if(b){void command(b.dataset.cmd).catch(err=>toast(err.message));return}
   if(e.target.matches('.map')){
     const r=e.target.getBoundingClientRect(),scale=Math.min(r.width/360,r.height/240)
-    target=[120+(e.clientX-r.left-r.width/2)/scale,-60+(e.clientY-r.top-r.height/2)/scale]
-    chart(e.target,view.data,view.me.seat,target);return
+    const x=120+(e.clientX-r.left-r.width/2)/scale,z=-60+(e.clientY-r.top-r.height/2)/scale
+    if(x< -60||x>300||z< -180||z>60)return
+    target=region(view.data.map).exits.find(([a,b])=>Math.hypot(a-x,b-z)<6)||[x,z]
+    renderPopup(true);return
   }
   if(e.target===dialog)hide()
 })

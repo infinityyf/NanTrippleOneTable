@@ -323,14 +323,6 @@ export function chart(canvas, map, v, self, mode = 'mini', focus = -1) {
     line(c, p, ink, k * 174)
     line(c, p, m.hue, k * 113)
   }
-  c.setLineDash(v?.bridge ? [] : [k * 32, k * 19])
-  line(
-    c,
-    m.bridge.map((i) => point(m.rooms[i])),
-    v?.bridge ? '#46ffb4' : '#f899ff',
-    Math.max(2, k * 60),
-  )
-  c.setLineDash([])
   for (const r of m.rooms) {
     const [a, b] = point(r),
       job = v?.me?.jobs.find((z) => z.id === r.id && !z.done)
@@ -360,17 +352,11 @@ export function chart(canvas, map, v, self, mode = 'mini', focus = -1) {
             ? '抢修'
             : job
               ? taskLabel(map, job)
-              : m.device[0] === r.id
+              : m.device?.[0] === r.id
                 ? m.device[1]
-                : m.bridge.includes(r.id)
-                  ? '浮桥'
-                  : m.gates.includes(r.id)
-                    ? '跃迁井'
-                    : r.id === 0
-                      ? '会议'
-                      : map === 3 && [1, 7].includes(r.id)
-                        ? '穿梭机'
-                        : ''
+                : r.id === 0
+                  ? '会议'
+                  : ''
       if (label) words(c, label, a, b + 21, ice, 19)
     }
   }
@@ -861,66 +847,10 @@ export function draw(canvas, v, id, names, t, actors) {
     if (x > vx + vw || x + r.w + 24 < vx || y > vy + vh || y + r.h + 24 < vy) continue
     c.drawImage(interior(m, r), x, y, r.w + 24, r.h + 24)
   }
-  const ends = m.bridge.map((id) => m.rooms[id])
-  const [a, b] = ends
-  c.save()
-  c.translate(a.x, a.y)
-  c.rotate(Math.atan2(b.y - a.y, b.x - a.x))
-  const length = dist(a, b)
-  const boundary = (from, to) => {
-    let lo = 0,
-      hi = length
-    for (let i = 0; i < 12; i++) {
-      const d = (lo + hi) / 2
-      if (
-        contains(from, {
-          x: from.x + ((to.x - from.x) * d) / length,
-          y: from.y + ((to.y - from.y) * d) / length,
-        })
-      )
-        lo = d
-      else hi = d
-    }
-    return lo - 28
+  if (m.device) {
+    const device = m.rooms[m.device[0]]
+    words(c, m.device[1], device.x, device.y - 55, cyan, 15)
   }
-  const start = boundary(a, b),
-    end = length - boundary(b, a)
-  if (v.bridge) {
-    box(c, start, -77, end - start, 154, 15, '#103451', '#81ffcc', 4)
-    for (let x = start + 6; x < end - 20; x += 31) box(c, x, -68, 23, 136, 6, '#3be9bb50')
-    for (const y of [-65, 65])
-      line(
-        c,
-        [
-          [start, y],
-          [end, y],
-        ],
-        '#9dfbe7',
-        3,
-      )
-  } else {
-    c.setLineDash([8, 12])
-    line(
-      c,
-      [
-        [start, 0],
-        [end, 0],
-      ],
-      '#df98ff9c',
-      3,
-    )
-    c.setLineDash([])
-  }
-  for (const x of [start, end]) {
-    box(c, x - 9, -75, 18, 150, 6, ink, '#445379', 3)
-    for (let j = -3; j <= 3; j++) box(c, x - 5, j * 20 - 6, 10, 12, 2, v.bridge ? '#76ffdb' : '#e0a5ff')
-  }
-  c.restore()
-  for (const r of ends)
-    if (!actors.some((p) => Math.abs(p.x - r.x) < 79 && p.y > r.y + 37 && p.y < r.y + 160))
-      words(c, v.bridge ? '浮桥已展开' : '◇ 展开浮桥', r.x, r.y + 68, '#f7acff', 14)
-  const device = m.rooms[m.device[0]]
-  words(c, m.device[1], device.x, device.y - 55, cyan, 15)
   const fog = v.clearAir ? -1 : weather(v.map, v.elapsed)
   const pulse = Math.sin(t * 0.004)
   for (const r of m.rooms) {
@@ -947,8 +877,6 @@ export function draw(canvas, v, id, names, t, actors) {
       }
       if (dist(self, r.hatch) < 265) words(c, '暗道', hx, hy + 47, '#e1bcff', 15)
     }
-    if (m.gates.includes(r.id)) words(c, '跃迁井', r.x, r.y + 40, '#e3beff', 15)
-    if (v.map === 3 && r.id === 7) words(c, '首尾穿梭', r.x, r.y - 55, cyan, 15)
     for (const b of r.blocks) {
       if (dist(b, self) > 590) continue
       const flicker = Math.sin(t * 0.0025 + b.x)

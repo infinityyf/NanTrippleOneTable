@@ -97,8 +97,7 @@ svg {
   background: #0b1433db;
   box-shadow: 0 3px 8px #02061444;
 }
-.primary,
-.op.primary {
+.primary {
   background: linear-gradient(165deg, #ffe577, #ffbc27);
   color: #171627;
   border: 2px solid #ffe983;
@@ -656,68 +655,111 @@ progress::-webkit-progress-value {
   box-shadow: 0 5px 14px #03071780;
 }
 .actions {
+  --action-size: 76px;
+  --power-size: 86px;
+  /* Stay visible and disabled over the tunnel transition within the HUD. */
+  z-index: 31;
   bottom: 6vh;
   right: 3vw;
-  width: min(314px, 36vw);
+  width: min(384px, 40vw);
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-/* Keep report and local interaction under the same thumb positions. */
-.actions > :first-child:nth-last-child(odd) {
-  grid-column: 2;
+  place-items: center;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: var(--action-size) var(--power-size) var(--action-size);
+  /* The same action always has the same cell. Omit only map- and role-inapplicable actions. */
+  grid-template-areas:
+    '.      scan   device .'
+    '.      call   jam    disable'
+    'repair tunnel report task';
+  gap: 10px;
 }
 .op {
+  --rim: #96eaff;
+  --face: #247192;
+  position: relative;
   min-width: 0;
-  min-height: 60px;
-  gap: 7px;
-  padding: 7px 5px;
-  font-size: 15px;
-  line-height: 1.3;
-  color: #deedff;
-  border: 1px solid #86b3f9;
-  background: #13294cf5;
-  box-shadow: 0 3px #06142d;
-  white-space: nowrap;
+  width: min(100%, var(--action-size));
+  aspect-ratio: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding: 0 0 3px;
+  border: 2px solid var(--rim);
+  border-radius: 50%;
+  font-size: 13px;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: #fff;
+  background: radial-gradient(circle at 45% 24%, var(--face) 16%, #0b162c 125%);
+  box-shadow: inset 0 2px 1px #ffffff36, inset 0 -3px #0002, 0 0 0 2px #061023, 0 3px 0 2px #061023;
+  text-shadow: 0 1px 2px #050921;
 }
-.op span {
+.op svg {
+  width: 52%;
+  height: 52%;
+  filter: drop-shadow(0 1px 1px #05092180);
+}
+.op:active:enabled {
+  transform: none;
+  filter: brightness(1.35);
+}
+.op small,
+.op kbd {
+  position: absolute;
   display: grid;
-  gap: 2px;
-  text-align: left;
+  place-items: center;
+  top: -3px;
+  right: -2px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  font: 700 11px/1 system-ui;
+  border-radius: 30px;
+  border: 1px solid var(--rim);
+  color: white;
+  background: #121d34;
 }
 .op small {
-  font-size: 12px;
-  font-weight: 500;
+  right: auto;
+  left: -5px;
+  background: #9a1133;
 }
-.op kbd {
-  font: 700 11px system-ui;
-  border: 1px solid currentColor;
-  padding: 1px 4px;
-  border-radius: 5px;
+.op.primary {
+  --rim: #ffdc71;
+  --face: #bf7221;
 }
-.op.warn {
-  background: #b8324a;
-  color: white;
-  border-color: #ff8696;
+.op.secret {
+  --rim: #d1acff;
+  --face: #8446b8;
 }
-.op:disabled,
-.op.primary:disabled,
-.op.secret:disabled {
-  color: #ceddf1;
-  background: #111f39ed;
-  border: 1px solid #486381;
-  box-shadow: 0 2px #06142d;
+.op.warn,
+.op.knife {
+  --rim: #ff9a99;
+  --face: #cf2448;
+}
+.op.knife {
+  width: min(var(--power-size), 100%);
+}
+.op.knife:enabled {
+  border-color: #ffd3b1;
+  background: radial-gradient(circle at 46% 25%, #ff7964, #db2343 55%, #8e112e);
+  box-shadow: 0 0 0 2px #370c24, 0 3px 0 2px #210923, 0 0 19px #ff35497a;
+}
+.op:disabled {
+  --rim: #909aa9;
+  color: #c2c8d2;
+  background: linear-gradient(#434b57ef, #222935ef);
+  box-shadow: inset 0 2px #ffffff1c, 0 0 0 2px #111724, 0 3px 0 2px #111724;
   opacity: 1;
 }
-.op:disabled small {
-  color: #9cb5d1;
+.op:disabled svg {
+  filter: grayscale(1) brightness(1.15);
+  opacity: 0.8;
 }
-.op.warn:disabled svg {
-  color: #ff93a7;
-}
-.op.primary:disabled svg {
-  color: #ffd669;
+.op:disabled small,
+.op:disabled kbd {
+  background: #252d37;
 }
 .mapPanel {
   width: min(94vw, 104vh);
@@ -947,7 +989,7 @@ input {
     bottom: 52px;
   }
   .actions {
-    width: min(292px, calc(91vw - 120px));
+    width: min(326px, calc(91vw - 120px));
     bottom: 50px;
   }
   .council {
@@ -1098,8 +1140,8 @@ input {
     bottom: 15px;
   }
   .actions {
-    bottom: 17px;
-    width: min(300px, 42vw);
+    bottom: 13px;
+    width: min(310px, 42vw);
   }
   .info {
     font-size: 11px;
@@ -1395,11 +1437,6 @@ input {
   }
 }
 
-.op.secret {
-  background: #442d71;
-  border-color: #c39aff;
-  color: #f4e7ff;
-}
 .inTunnel:not([hidden]) {
   position: absolute;
   inset: 0;
@@ -1460,47 +1497,55 @@ input {
   border-radius: 6px;
 }
 @media (max-width: 900px), (max-height: 530px) {
-  .op,
-  .op.primary {
-    font-size: 13px;
-    min-height: 48px;
-    padding: 5px 2px;
-    gap: 5px;
-    border-radius: 11px;
+  .actions {
+    --action-size: 60px;
+    --power-size: 66px;
+    gap: 8px;
   }
-  .op small {
+  .op {
     font-size: 11px;
-  }
-  .op svg {
-    width: 18px;
-    height: 18px;
+    padding-bottom: 2px;
   }
   .op kbd {
     display: none;
   }
-}
-@media (max-width: 430px), (max-height: 440px) {
-  .actions {
-    gap: 6px;
-  }
-  .op,
-  .op.primary {
-    font-size: 12px;
-    gap: 4px;
-  }
   .op small {
+    height: 17px;
     font-size: 10px;
+    padding: 0 3px;
+    left: -3px;
   }
 }
-@media (max-width: 350px) {
-  .op svg {
-    display: none;
+@media (max-width: 445px) and (orientation: portrait) {
+  .stick {
+    width: clamp(78px, 23vw, 98px);
+    height: auto;
+    aspect-ratio: 1;
+    left: 3vw;
   }
-  .op span {
-    text-align: center;
+  .actions {
+    width: calc(92vw - clamp(78px, 23vw, 98px));
+    gap: 7px;
   }
 }
-
+@media (max-width: 365px), (max-height: 365px) {
+  .actions {
+    --action-size: 49px;
+    --power-size: 52px;
+    gap: 7px;
+  }
+  .op { font-size: 10px; }
+  .op small { font-size: 9px; height: 15px; }
+}
+@media (max-height: 365px) and (orientation: landscape) {
+  .mini { top: 46px; width: 84px; }
+}
+@media (max-height: 530px) and (orientation: landscape) {
+  .inTunnel:not([hidden]) {
+    align-items: start;
+    padding-top: 22vh;
+  }
+}
 #tools .radio {
   width: auto;
   border-radius: 28px;

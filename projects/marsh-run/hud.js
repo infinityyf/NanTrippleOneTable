@@ -34,12 +34,27 @@ export function chart(canvas,d,seat,target){
   c.shadowColor='#101d20';c.shadowBlur=4
   for(const [a,b,label] of landmarks)text(c,x(a),y(b),label,15,warm,'center')
   text(c,x(radio[0]),y(radio[1])-10,'◆',26,d.online.includes(d.map)?mint:gold,'center')
-  for(const [a,b] of exits)text(c,x(a),y(b)+10,'⇱',34,mint,'center')
+  // Pin names toward the outer edge to keep the interior legible.
+  function pin(a,b,name,color,entry){
+    const u=x(a),v=y(b),w=26+name.length*20
+    const cx=Math.max(w/2+5,Math.min(1435-w/2,u))
+    const cy=v>850?v+32:v-32
+    box(c,cx-w/2,cy-16,w,32,ink,6)
+    text(c,cx,cy+7,name,20,color,'center')
+    dot(c,u,v,16,ink)
+    c.strokeStyle=color;c.lineWidth=3;c.stroke()
+    text(c,u,v+7,entry?'入':'出',19,color,'center')
+  }
+  pin(...map.start,'#ffbc62',true)
+  for(const [a,b,name] of exits)pin(a,b,name,mint,false)
   for(const p of d.people)if(!['out','lost'].includes(p.mode)){
     dot(c,x(p.x),y(p.z),10,ink);dot(c,x(p.x),y(p.z),7,p.seat===seat?'#fff':mint)
-    if(p.seat===seat)text(c,x(p.x),y(p.z)+28,'你',19,'#fff','center')
+    if(p.seat===seat)text(c,x(p.x)+(p.x>284?-32:32),y(p.z)+7,'你',19,'#fff','center')
   }
-  if(target)text(c,x(target[0]),y(target[1]),'◎',31,gold,'center')
+  if(target){
+    c.beginPath();c.arc(x(target[0]),y(target[1]),exits.includes(target)?21:13,0,Math.PI*2)
+    c.strokeStyle=gold;c.lineWidth=4;c.stroke()
+  }
   c.shadowBlur=0
 }
 export function interaction(d,p){
@@ -115,7 +130,9 @@ export function hud(c,v,projection,p,me,target,dialog,fx){
   c.restore();c.strokeStyle='#e2d29e';c.lineWidth=2;c.stroke()
   text(c,X,Y-60,'N',13,warm,'center')
   const closest=exits.reduce((a,b)=>near(p,a)<near(p,b)?a:b)
-  for(const [xy,color] of [[closest,mint],[target,gold]])if(xy)arrow(c,W,H,W/2,H/2,screen(...xy.slice(0,2)),(xy===closest?'撤离':'标记')+' · '+Math.round(near(p,xy))+' m',color)
+  const goal=exits.includes(target)?target:closest
+  arrow(c,W,H,W/2,H/2,screen(goal[0],goal[1]),goal[2]+' · '+Math.round(near(p,goal))+' m',mint)
+  if(target&&target!==goal)arrow(c,W,H,W/2,H/2,screen(target[0],target[1]),'标记 · '+Math.round(near(p,target))+' m',gold)
   for(const [x,z,title] of landmarks)if(near(p,[x,z])<12){
     const [a,b]=screen(x,z,2.8)
     if(Math.abs(a-W/2)>75||Math.abs(b-H/2)>85){box(c,a-47,b-15,94,22,'#2d3326bd');text(c,a,b,title,12,warm,'center')}

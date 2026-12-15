@@ -197,19 +197,17 @@ export function furnish(c, r, m, { box, orb, line, glow, words, prop }) {
     box(c, x - 4, y - 23, 8, 43, 2, metal, ink)
   }
   c.restore()
-  // Meeting table, landing target, or access point. These are walkable.
+  // Meeting table, equipment pad, or floor marking. These are walkable.
   if (r.id) {
-    const gate = m.gates.includes(r.id)
-    const special = m.bridge.includes(r.id) || m.device[0] === r.id || (r.theme === 3 && r.id === 7)
-    const col = gate ? '#c5a0ff' : special ? light : edge
+    const special = m.device?.[0] === r.id
+    const col = special ? light : edge
     orb(c, 0, 0, 79, '#1019336a', '#121e39a3', 6, 58)
     orb(c, 0, 0, 69, '#0f21496b', col + '99', 3, 51)
     c.setLineDash([14, 7])
     orb(c, 0, 0, 59, null, col + '8f', 5, 45)
     c.setLineDash([])
     orb(c, 0, 0, 46, '#1b3048ad', ink, 3, 34)
-    if (gate) words(c, '»', 0, -1, col, 42)
-    else if (special) words(c, '◆', 0, 0, col, 25)
+    if (special) words(c, '◆', 0, 0, col, 25)
     else for (let i = -1; i <= 1; i++) box(c, -23, i * 10 - 2, 46, 4, 2, '#566583')
   } else {
     orb(c, 0, 0, 95, '#0c1438ab', ink, 4, 64)

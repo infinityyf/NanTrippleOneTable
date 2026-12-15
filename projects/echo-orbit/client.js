@@ -245,7 +245,7 @@ function mapPanel(focus = -1) {
   const note =
     mapFocus >= 0
       ? '已标出' + m.rooms[mapFocus].label + '，关闭地图后手动前往。'
-      : '蓝点是你，黄框为任务，虚线两端可开桥。'
+      : '蓝点是你，黄框为任务。靠近紫色格栅可查看暗道出口。'
   add(box, plan, el('p', '', note + m.rule))
   const list = el('div', 'destinations')
   for (const room of m.rooms) {
@@ -351,6 +351,9 @@ function perform(option) {
   act(option.type)
   if (option.type === 'scan') mapPanel()
 }
+const captions = {
+  repair: '抢修', report: '报告', call: '会议', jam: '故障', scan: '扫描',
+}
 function actionRow() {
   const transit = $('.inTunnel')
   transit.hidden = !me.transit
@@ -359,13 +362,18 @@ function actionRow() {
       '暗道穿行  ›  ' + m.rooms[me.exit].label + '   ' + (me.transit / 1000).toFixed(1) + 's'
   const row = $('.actions')
   const options = controls(v, id)
-  // Keep the same buttons under the pointer when a timer ticks.
+  // Buttons stay mounted for the entire round, including when the player can no longer use them.
   const previous = new Map([...row.children].map((b) => [b.dataset.action, b]))
-  for (const [index, o] of options.entries()) {
+  for (const o of options) {
     let b = previous.get(o.type)
     if (!b) {
-      b = add(btn('', 'op'), icon(o.type), add(el('span'), el('b'), el('small')), el('kbd'))
+      const device = { 0: 'device', 2: 'heat', 4: 'leaf' }[v.map]
+      const symbol = o.type === 'device' ? device : o.type
+      const caption = o.type === 'device' ? o.label.slice(-2) : captions[o.type] || o.label.slice(0, 2)
+      b = add(btn('', 'op'), icon(symbol), el('b', '', caption), el('small'), el('kbd'))
       b.dataset.action = o.type
+      b.style.gridArea = o.type
+      row.append(b)
     }
     previous.delete(o.type)
     const disabled = !can() || !o.enabled
@@ -373,17 +381,24 @@ function actionRow() {
     if (b.dataset.state !== signature) {
       b.dataset.state = signature
       b.className = 'op ' + o.kind
-      b.querySelector('b').textContent = o.label
-      b.querySelector('small').textContent = o.hint
+      const badge = b.querySelector('small')
+      const target = o.enabled && (o.type === 'disable' || o.type === 'report')
+      badge.textContent = target ? o.hint : o.hint.match(/^(?:冷却|等待) (\d+s)$/)?.[1] || ''
+      badge.hidden = !badge.textContent
+      b.title = o.label + ' · ' + o.hint
+      b.setAttribute('aria-label', o.label + ' ' + o.hint)
       b.querySelector('kbd').hidden = !o.key
       b.querySelector('kbd').textContent = o.key || ''
       b.dataset.key = o.key || ''
+      if (o.key) b.setAttribute('aria-keyshortcuts', o.key)
+      else b.removeAttribute('aria-keyshortcuts')
       b.disabled = disabled
       b.onclick = () => perform(o)
     }
-    if (row.children[index] !== b) row.insertBefore(b, row.children[index] || null)
   }
   for (const b of previous.values()) b.remove()
+  const route = options.find((o) => o.enabled && o.type === 'tunnel')
+  if (route) $('.info').textContent = route.label + ' ' + route.hint
 }
 function updateHud() {
   const r = roomOf(m, self),
@@ -431,21 +446,18 @@ function updateHud() {
       ? '✦ ' + ids.join('、') + ' 号 · ' + effects[v.map] + '认证'
       : v.clearAir
         ? '空气净化 ' + seconds(v.clearAir) + 's'
-        : v.bridge
-          ? '浮桥展开 ' + seconds(v.bridge) + 's'
-          : ''
+        : ''
   feed.hidden = !feed.textContent
   $('.info').textContent = me.ghost
     ? '回声状态 · 仍可检修'
     : me.clue
-      ? '你目击了 ' + me.clue + ' 号的脉冲'
+      ? '你看到 ' + me.clue + ' 号出刀了'
       : fog === -2
         ? '离子风暴'
         : fog > 0
           ? '孢子雾 · ' + m.rooms[fog].label
           : me.role === 'rift'
-            ? '脉冲 ' +
-              (me.cd ? seconds(me.cd) + 's' : '就绪') +
+            ? (me.cd ? '击杀冷却 ' + seconds(me.cd) + 's' : '靠近目标点刀键') +
               (me.allies.length ? ' · 同伴 ' + me.allies[0] + ' 号' : '')
             : '点任务看位置 · 靠近后交互'
   actionRow()
@@ -491,7 +503,7 @@ function council() {
   input.onkeydown = (e) => {
     if (e.key === 'Enter' && !e.isComposing) send()
   }
-  const quick = btn('', 'quick', () => act('say', { text: '我目击了 ' + me.clue + ' 号释放脉冲。' }))
+  const quick = btn('', 'quick', () => act('say', { text: '我看到 ' + me.clue + ' 号出刀了。' }))
   if (me?.clue) quick.textContent = '报告目击 · ' + me.clue + ' 号'
   quick.hidden = !me?.clue
   add(
@@ -607,14 +619,15 @@ window.addEventListener('keydown', (e) => {
     close()
     return
   }
-  if (e.target.tagName === 'INPUT' || v?.phase !== 'run' || !me || me.transit || !can() || e.repeat) return
+  if (e.target.tagName === 'INPUT' || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return
+  if (v?.phase !== 'run' || !me || me.transit || !can() || e.repeat) return
   const key = e.key.toLowerCase()
   if (key === 'm' && (!modalType || modalType === 'map')) {
     mapPanel()
     return
   }
   if (modalType) return
-  if (key === 'e' || key === 'r') {
+  if (key === 'e' || key === 'r' || key === 'q') {
     $('.op[data-key="' + key.toUpperCase() + '"]:enabled')?.click()
     return
   }
