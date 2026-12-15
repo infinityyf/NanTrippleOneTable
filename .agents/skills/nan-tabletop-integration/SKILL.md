@@ -44,3 +44,7 @@ description: 在独立游戏工程中接入 NanTrippleOne（南桌游社）平�
 ## 实时输入扩展
 
 仅在发现文档支持 realtime.format=1 且候选声明 contract.realtime=1 时使用。按 integration.md 实现 stream 和 frame，act 返回 running 后采用 SDK input 与 onView。服务端统一计时，逐条验证和去重，禁止直接连接宿主套接字。联调验证并发、回执、失联停步、接管和结算。
+
+## 可选对局语音
+
+先读 discovery.voice 与[语音协议](references/voice.md)。仅在 format=1 时选择 contract.voice=1，检查 enabled，模板支持 driver.voice。规则每个结果单独返回服务器矩阵，禁止放进投影。前端只用 onVoice 和 openVoice，不能发起采集、自动开麦或展示隐私名单。保留文字路径，服务端逐条复核发言权。验证发言中撤权、只听、断线、旧设备、旁观、频道和再来一局。

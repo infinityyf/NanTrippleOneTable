@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { Voice } from './voice.jsx'
 import { call, subscribe } from './api.js'
 const back = () => location.replace('/#room')
 const ops = {
@@ -13,10 +14,17 @@ const ops = {
 const withController = new Set(['act', 'view', 'write', 'remove'])
 export function Play({ matchId }) {
   const [view, setView] = useState(),
+    [enabled, setEnabled] = useState(false),
     [url, setURL] = useState(),
     [status, setStatus] = useState('正在恢复对局…'),
     [notice, setNotice] = useState(''),
     [online, setOnline] = useState(false)
+  const bridge = useRef(),
+    voiceState = useRef()
+  function report(state) {
+    voiceState.current = state
+    port.current?.postMessage({ type: 'voice', state })
+  }
   const frame = useRef(),
     port = useRef(),
     refresh = useRef(),
@@ -100,7 +108,11 @@ export function Play({ matchId }) {
         }
       } catch (e) {
         if (request !== current || closed) return
-        if (['ROOM_EXPIRED', 'GAME_MAINTENANCE', 'GAME_OFFLINE', 'MATCH_RELEASED', 'GAME_DRAINING'].includes(e.code)) {
+        if (
+          ['ROOM_EXPIRED', 'GAME_MAINTENANCE', 'GAME_OFFLINE', 'MATCH_RELEASED', 'GAME_DRAINING'].includes(
+            e.code,
+          )
+        ) {
           closed = true
           stop()
           for (const id of pending.keys()) finish(id, null, e)
@@ -121,6 +133,7 @@ export function Play({ matchId }) {
       .then(async (config) => {
         await refresh.current()
         if (closed) return
+        setEnabled(!!config.voice)
         setURL(config.gameOrigin)
       })
     const stop = subscribe(
@@ -185,9 +198,15 @@ export function Play({ matchId }) {
       e.source.postMessage({ type: 'nan.connect', sdk: 1 }, origin, [channel.port2])
       link.postMessage({ type: 'view', view: latest.current })
       link.postMessage({ type: 'status', online: navigator.onLine })
+      if (voiceState.current) link.postMessage({ type: 'voice', state: voiceState.current })
       link.onmessage = async ({ data }) => {
         if (!data || typeof data.id !== 'string' || link !== port.current) return
         const { id, method, body } = data
+        if (method === 'openVoice') {
+          const ok = !!bridge.current
+          if (ok) bridge.current()
+          return link.postMessage({ type: 'reply', id, result: { ok } })
+        }
         if (method === 'back') {
           link.postMessage({ type: 'reply', id, result: { ok: true } })
           back()
@@ -234,11 +253,25 @@ export function Play({ matchId }) {
             接管座位
           </button>
         )}
+        {enabled &&
+          view?.game.voice === 1 &&
+          view.me.seat &&
+          controller.current &&
+          (view.canAct || view.status !== 'active') && (
+            <Voice
+              matchId={matchId}
+              controller={controller.current}
+              online={online}
+              bridge={bridge}
+              report={report}
+            />
+          )}
       </header>
       {!!status && <div class="load">{status}</div>}
       {safe && (
         <iframe
           ref={frame}
+          allow="microphone 'none'; camera 'none'"
           sandbox="allow-scripts allow-same-origin"
           referrerPolicy="no-referrer"
           title={view.game.name}

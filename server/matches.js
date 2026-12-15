@@ -1,3 +1,4 @@
+import { routing } from './voice.js'
 import { admit } from './operations.js'
 import { ensure, uid, hash, subject } from './security.js'
 import { release } from './catalog.js'
@@ -46,7 +47,7 @@ export function startMatch({ db, room, now, compute }) {
     '请检查入座人数',
   )
   const id = uid()
-  const { state, views } = compute(game, { op: 'setup', seats, ...(game.bot ? { bots } : {}) })
+  const { state, views, voice } = compute(game, { op: 'setup', seats, ...(game.bot ? { bots } : {}) })
   db.run(
     'INSERT INTO matches(id,room,game,version,state,views,created) VALUES(?,?,?,?,?,?,?)',
     id,
@@ -57,6 +58,7 @@ export function startMatch({ db, room, now, compute }) {
     JSON.stringify(views),
     now,
   )
+  if (game.voice) db.run('INSERT INTO room_voice VALUES(?,?,?)', room.id, id, routing(seats, voice))
   for (const p of players) db.run('INSERT INTO participants(match,uid,seat) VALUES(?,?,?)', id, p.uid, p.seat)
   for (const seat of bots) db.run('INSERT INTO match_bots(match,seat) VALUES(?,?)', id, seat)
   if (bots.length) wakeBots(db, id, now)
@@ -134,7 +136,7 @@ export function applyFrame(c, match, commands) {
   }
 }
 
-function commit({ db, notify, now }, game, m, seats, { state, views, out }, actor, before) {
+function commit({ db, notify, now }, game, m, seats, { state, views, out, voice }, actor, before) {
   const frame = actor === undefined
   if (out.running) {
     ensure(game.realtime === 1 && !out.private && !out.scores && !frame, 'BAD_RESULTS', '无效时钟切换', 502)
@@ -157,6 +159,15 @@ function commit({ db, notify, now }, game, m, seats, { state, views, out }, acto
           '私密操作改变了他人视图',
           500,
         )
+    }
+  }
+  if (game.voice) {
+    const policy = routing(seats, voice)
+    const prior = db.one('SELECT policy FROM room_voice WHERE match=?', m.id)
+    if (prior?.policy !== policy) {
+      ensure(!out.private, 'PRIVATE_LEAK', '私密动作不能改变语音路由', 500)
+      db.run('UPDATE room_voice SET policy=? WHERE match=?', policy, m.id)
+      notify.voice?.(m.id)
     }
   }
   const next = m.window + (out.private ? 0 : 1)
@@ -185,6 +196,7 @@ function commit({ db, notify, now }, game, m, seats, { state, views, out }, acto
         : db.run('UPDATE match_bots SET score=? WHERE match=? AND seat=?', out.scores[i], m.id, row.seat),
     )
     finish(db, m, 'finished', now)
+    if (game.voice) notify.voice?.(m.id)
   }
   if (!frame && !out.running && !ack.finished && game.bot) wakeBots(db, m.id, now, out.private ? actor : null)
   if (!out.private && (!frame || ack.finished)) notify.room(m.room)
@@ -267,6 +279,7 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute }) 
   if (op === 'matches/abort') {
     ensure(room.host === user, 'HOST_ONLY', '仅房主可中止对局', 403)
     finish(db, m, 'aborted', now)
+    if (game.voice) notify.voice?.(m.id)
     recordActivity(db, m.room, now)
     notify.room(m.room)
     return { ok: true }
@@ -285,6 +298,7 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute }) 
       )
     }
     notify.user(user)
+    if (game.voice) notify.voice?.(m.id)
     return { controller }
   }
   ensure(p, 'SPECTATOR', '观众没有此权限', 403)

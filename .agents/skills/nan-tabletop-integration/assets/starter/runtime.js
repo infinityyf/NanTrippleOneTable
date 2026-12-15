@@ -20,5 +20,5 @@ export function run(driver, input) {
     }
   }
   const views = [null, ...seats].map((s) => driver.view.parse(driver.project(structuredClone(state), s)))
-  return { state, views, out }
+  return { state, views, out, ...(driver.voice ? {voice:driver.voice(structuredClone(state), [...seats])} : {}) }
 }

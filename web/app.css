@@ -734,3 +734,23 @@ iframe {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+
+.voice, .voice-panel > div {display:flex;align-items:center;gap:6px}
+.voice button {padding:8px 11px;min-height:38px}
+.voice .voice-toggle {gap:5px;color:var(--lime)}
+.voice .ptt {touch-action:none;user-select:none;-webkit-touch-callout:none}
+.voice .speaking {background:var(--lime);color:var(--bg)}
+.voice-panel {position:absolute;top:100%;right:10px;z-index:20;width:min(330px,calc(100vw - 20px));max-height:calc(100dvh - 100% - 12px);overflow:auto;display:grid;gap:12px;padding:18px;border-radius:16px;border:1px solid var(--border);background:#172b27;box-shadow:0 14px 44px #0007}
+.play header:has(.voice) {position:relative}
+.voice-panel > div {justify-content:space-between}
+.voice-panel p {color:var(--muted);font-size:13px}
+.voice-panel p[role] {color:var(--lime)}
+.voice-panel meter {flex:1}
+.voice-panel select {min-width:0;width:100%;background:var(--card)}
+@media(max-width:680px){
+ .play header:has(.voice) {gap:5px}
+ .play header:has(.voice) > span {display:none}
+ .play header:has(.voice) button {font-size:12px;padding:7px}
+ .play header:has(.voice .ptt) > b {display:none}
+ .voice {margin-left:auto}
+}

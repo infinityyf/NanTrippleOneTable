@@ -30,3 +30,5 @@ npm start
 ## 更新本游戏
 
 `compatibility.json` 写入签名包顶层。saveSchema 表示写出的存档格式号，reads 列出确实能读取的格式号，包含自己。测试新读旧及旧读新，并随交付说明回退限制。修改游戏须递增 game.json 与 package.json 的版本并同步锁文件。按需提供 `boot/cover.webp`。宿主处理维护到期和返回好友房。交付后由平台独立暂存、预检、维护和开放，无需改动平台或其他游戏。
+
+如需语音，按 Skill 的 references/voice.md 为规则实现 voice(state,seats)，构建器自动声明 voice:1。默认不开启。

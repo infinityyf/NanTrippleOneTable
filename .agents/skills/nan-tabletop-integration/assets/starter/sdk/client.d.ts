@@ -18,6 +18,7 @@ export interface GameView<T> {
     bundleId?: string
     resourceFormat?: 1
     bot?: 1
+    voice?: 1
     realtime?: 1
     minPlayers: number
     maxPlayers: number
@@ -33,8 +34,17 @@ export type Receipt = { commandId: string; window: number; finished: boolean }
 export type Save = { revision: number; data: unknown; updated: number | null }
 /** ROOM_EXPIRED ends this session's room. Stop retrying and let the host return to the lobby. */
 export type GameError = Error & { code: string; fields?: string[] }
+/** No remote identities, tracks, grant, device or microphone access. */
+export type VoiceState = {
+  status: 'off' | 'connecting' | 'ready' | 'retry' | 'unavailable'
+  canSpeak: boolean
+  transmitting: boolean
+  receiving: boolean
+}
 export interface Client<T, Action> {
   connected: Promise<void>
+  /** Opens host controls only. */
+  openVoice(): Promise<{ok:boolean}>
   input(action: Action, commandId?: string): Promise<Receipt>
   act(action: Action, window: number, commandId?: string): Promise<Receipt>
   receipt(commandId: string): Promise<Receipt>
@@ -49,5 +59,6 @@ export interface Client<T, Action> {
 export function connect<T = unknown, Action = Record<string, unknown>>(options: {
   host: string
   onView: (view: GameView<T>) => void
+  onVoice?: (state: VoiceState) => void
   onStatus?: (online: boolean) => void
 }): Client<T, Action>

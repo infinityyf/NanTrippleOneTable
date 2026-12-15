@@ -182,6 +182,10 @@
           "type": "number",
           "const": 1
         },
+        "voice": {
+          "type": "number",
+          "const": 1
+        },
         "realtime": {
           "type": "number",
           "const": 1

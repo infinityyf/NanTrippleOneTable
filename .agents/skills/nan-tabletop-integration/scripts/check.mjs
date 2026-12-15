@@ -164,6 +164,7 @@ if (mode === 'external') {
     assert(!m.theme || m.theme === theme)
     assert(!theme || ['cards', 'stones', 'cubes'].includes(theme))
     assert(!Object.hasOwn(p.contract, 'realtime') || p.contract.realtime === 1, '不支持的实时协议')
+    assert(!Object.hasOwn(p.contract, 'voice') || p.contract.voice === 1, '不支持的语音协议')
     const { min, max, view, action } = p.contract
     assert(!Object.hasOwn(p.contract, 'bot') || p.contract.bot === 1, '不支持的机器人协议')
     assert(

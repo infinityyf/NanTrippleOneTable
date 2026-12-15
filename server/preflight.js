@@ -1,3 +1,4 @@
+import { routing } from './voice.js'
 import { join } from 'node:path'
 import { ensure, hash } from './security.js'
 import { execute, stream } from './runtime.js'
@@ -26,7 +27,7 @@ export async function verifyRelease(db, id, version, { gameOrigin, attest = fals
   )
   ensure(r && !r.paused, 'NOT_AVAILABLE', '目标不存在或规则已暂停')
   const g = JSON.parse(r.manifest)
-  const { minPlayers, maxPlayers, bundleId, resourceFormat, bot, realtime, ...m } = g
+  const { minPlayers, maxPlayers, bundleId, resourceFormat, bot, realtime, voice, ...m } = g
   const compatibility = JSON.parse(r.compatibility)
   ensure(
     fingerprint(r.manifest, r.files, r.worker, r.contract, compatibility) === r.digest,
@@ -62,18 +63,24 @@ export async function verifyRelease(db, id, version, { gameOrigin, attest = fals
     contract.min === minPlayers &&
       contract.max === maxPlayers &&
       contract.bot === bot &&
+      contract.voice === voice &&
       contract.realtime === realtime,
     'BAD_CONTRACT',
     '规则人数不符',
   )
   for (const n of new Set([minPlayers, maxPlayers])) {
     const seats = Array.from({ length: n }, (_, i) => i + 1)
-    const run = (input) => execute(r.worker, input, { mode: process.env.NAN_RUNNER || 'local' })
+    const check = (result) => {
+      if (voice && result.state !== undefined) routing(seats, result.voice, true)
+      return result
+    }
+    const run = async (input) =>
+      check(await execute(r.worker, input, { mode: process.env.NAN_RUNNER || 'local' }))
     const { state, views } = await run({ op: 'setup', seats, ...(bot ? { bots: [1] } : {}) })
     if (realtime) {
       const child = stream(r.worker, { mode: process.env.NAN_RUNNER || 'local' })
       try {
-        await child.run({ op: 'frame', state, seats, inputs: [], now: Date.now() })
+        check(await child.run({ op: 'frame', state, seats, inputs: [], now: Date.now() }))
       } finally {
         child.close()
       }
