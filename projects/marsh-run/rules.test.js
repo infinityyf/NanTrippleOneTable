@@ -30,6 +30,7 @@ test('全图步行通路与交互点',()=>{
   for(const id of zones.keys()){
     const r=audit(id)
     assert.deepEqual(r.failures,[])
+    assert.ok(r.routes.every(route=>route.minimum>=200&&route.walk>=205&&route.walk<600&&route.crossings>=1))
     assert.ok(r.boxes>=130&&r.bridges>=5&&r.huts>=23)
   }
   for(const [x,z] of [...boxes,...spawn,...exits,...guards,...stations])assert.equal(blocked(x,z),false)
@@ -54,12 +55,12 @@ test('旧输入与重复序号无效，断线后自动停步',()=>{
   const s=raid([1,3]),p=s.people[0]
   advance(s,50,[[1,'',{x:1}],[3,'',{x:30}],[1,'',{z:1},1],[1,'',{z:1},2,1000]])
   assert.equal(p.seq,1);assert.equal(s.people[1].seq,0)
-  assert.ok(p.x>0&&p.x<=.23);assert.equal(p.z,14)
+  assert.ok(p.x>spawn[0][0]&&p.x<=spawn[0][0]+.23);assert.equal(p.z,spawn[0][1])
   skip(s,500);const x=p.x;skip(s,500);assert.equal(p.x,x)
 })
 test('容器按格揭示，遮挡与观众不泄露，共抢只成功一次',()=>{
   const s=raid([1,2,3]);const [a,b,c]=s.people
-  move(b,[1.07,14]);move(c,[7,14])
+  move(b,[spawn[0][0]+1.07,spawn[0][1]]);move(c,boxes[2])
   advance(s,50,[[1,'open']]);skip(s,450)
   const peek=seat=>driver.project(s,seat).crates.find(c=>c.idx===0)?.loot
   assert.equal(peek(1).length,1);assert.equal(peek(2).length,1)
@@ -168,6 +169,49 @@ test('领队选图、旧选择拒绝、准备后锁定、重连不串图',()=>{
   assert.ok(r.views.every(v=>v.map===4))
   assert.deepEqual(s.enemies.filter(e=>e.boss>=0).map(e=>e.boss),[8,9])
   assert.equal(s.crates.length,region(4).boxes.length)
+})
+test('147 件物品有唯一中文名，配装和收藏品保留原编号',()=>{
+  const active=items.filter(Boolean),names=active.map(it=>it[0])
+  assert.equal(active.length,147)
+  assert.equal(new Set(names).size,names.length)
+  for(const [name,,price,weight,details] of active){
+    assert.match(name,/^[\p{Script=Han}]{2,5}$/u)
+    assert.ok(price>=0&&weight>0&&details.length>3&&!details.includes('架空型号'))
+  }
+  assert.equal(active.filter(it=>it[1]==='武器').length,10)
+  const old=fresh()
+  old.store=items.flatMap((it,i)=>i>0&&it?[i]:[]).slice(0,48)
+  const loaded=readKit(JSON.parse(JSON.stringify(old)))
+  assert.deepEqual(loaded,old)
+  assert.equal(items[loaded.kit.tool][0],'轻型冲锋枪')
+  assert.equal(items[loaded.kit.second][0],'随身手枪')
+})
+test('六图四人出生安全，撤离必须穿越地图，每个出口都能完成结算',()=>{
+  for(const id of zones.keys()){
+    const m=region(id),s=depart(id,[1,2,3,4])
+    const guards=[...s.enemies]
+    assert.equal(new Set(m.exits.map(e=>e[2])).size,4)
+    for(const [i,p] of s.people.entries()){
+      assert.deepEqual([p.x,p.z],m.spawn[i])
+      assert.equal(m.risk(p.x,p.z),-1)
+      assert.ok(guards.every(q=>Math.hypot(p.x-q.x,p.z-q.z)>20))
+      assert.ok(m.exits.every(([x,z])=>Math.hypot(p.x-x,p.z-z)>=200))
+      assert.ok(Math.hypot(p.x-m.boxes[0][0],p.z-m.boxes[0][1])<5)
+    }
+    const escape=s.people.map(p=>[p.seat,'exit'])
+    advance(s,50,escape);skip(s,3400)
+    assert.ok(s.people.every(p=>p.mode==='live'&&!p.escape&&p.hp===p.max))
+    s.enemies=[];s.shots=[]
+    for(const [i,[x,z]] of m.exits.entries()){
+      assert.equal(m.blocked(x,z,2.5),false)
+      assert.ok(guards.every(q=>Math.hypot(x-q.x,z-q.z)>12))
+      for(let j=0;j<24;j++)assert.ok(!m.blocked(x+2.1*Math.cos(j*Math.PI/12),z+2.1*Math.sin(j*Math.PI/12)))
+      move(s.people[i],[x,z])
+    }
+    advance(s,50,escape);skip(s,3300)
+    assert.ok(s.people.every(p=>p.mode==='out'))
+    assert.equal(s.phase,'return')
+  }
 })
 test('六图各自的出生点、四个出口、两名首领与独立电台库',()=>{
   for(const id of zones.keys()){
@@ -279,7 +323,7 @@ test('短按同帧松手保留角度，只结算一次，换弹与闪避期间�
 })
 
 test('可见弹丸、火光与碰撞只发给看得见的席位，遮挡表面区分材质',()=>{
-  const s=raid([1,2]);s.enemies=[];move(s.people[1],[90,14])
+  const s=raid([1,2]);s.enemies=[];move(s.people[0],[0,14]);move(s.people[1],[90,14])
   advance(s,50,[[1,'',{tap:true,a:Math.atan2(5.6,-3)}]])
   const far=driver.project(s,2),near=driver.project(s,1)
   assert.equal(far.shots.length,0);assert.equal(far.fx.length,0)
@@ -293,6 +337,7 @@ test('可见弹丸、火光与碰撞只发给看得见的席位，遮挡表面�
 
 test('格挡、有效伤害、多人终击归属与准星去重',()=>{
   const s=raid([1,2]),e=enemy(1,14,1,0,1,12);s.enemies=[e];e.guard=1000
+  move(s.people[0],[0,14]);move(s.people[1],[-1,14])
   const hit=seat=>{
     s.shots.push({id:++s.serial,seat,x:e.x,z:e.z,dx:0,dz:1,kind:1,ttl:430})
     advance(s)

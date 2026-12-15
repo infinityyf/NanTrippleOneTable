@@ -1,4 +1,5 @@
 // Sample the same driver events and audio graph used by the live preview.
+import {items} from '../kit.js'
 import {mixer} from '../sound.js'
 import {feedback} from '../feedback.js'
 import {randomize} from '../world.js'
@@ -34,7 +35,7 @@ export async function renderMix(reset,step){
   }
   const stats={peak,rms:Math.sqrt(square/(length*2)),clipped,cues:cues.length,types:[...new Set(cues.map(c=>c[1]))]}
   const url=URL.createObjectURL(new Blob([data],{type:'audio/wav'}))
-  document.body.innerHTML='<main style="color:#f9f5dc;margin:10vw;font:16px system-ui"><h1>雾汀行动 · 交战试听</h1><p>C-12　／　S-20　／　R-04　／　S-07</p><audio controls></audio><p><a style="color:#ffda88" download="marsh-run.wav">下载 15 秒立体声 WAV</a></p><output></output></main>'
+  document.body.innerHTML='<main style="color:#f9f5dc;margin:10vw;font:16px system-ui"><h1>雾汀行动 · 交战试听</h1><p>'+[1,2,3,44].map(i=>items[i][0]).join('　／　')+'</p><audio controls></audio><p><a style="color:#ffda88" download="marsh-run.wav">下载 15 秒立体声 WAV</a></p><output></output></main>'
   document.querySelector('output').textContent=JSON.stringify(stats)
   document.querySelector('audio').src=url
   document.querySelector('a').href=url

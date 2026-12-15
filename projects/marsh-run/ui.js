@@ -124,6 +124,11 @@ function mapPreview(canvas){
   for(const [i,[x,z,,radius]] of m.danger.entries()){
     c.beginPath();c.arc(x,z,radius+2,0,7);c.strokeStyle=i===2?'#ffe06c':'#ff7142';c.lineWidth=6;c.stroke()
   }
+  for(const [i,[x,z]] of [m.start,...m.exits].entries()){
+    c.beginPath();c.arc(x,z,i?9:11,0,7);c.fillStyle=i?'#72ffcb':'#ffc156';c.fill()
+    c.strokeStyle='#102f31';c.lineWidth=4;c.stroke()
+    if(!i){c.beginPath();c.arc(x,z,4,0,7);c.fillStyle='#142b2e';c.fill()}
+  }
 }
 export function paintIcons(node){
   node.querySelectorAll('[data-region]').forEach(mapPreview)
@@ -136,7 +141,10 @@ export function tooltip(){
     if(!el){tip.textContent='';return}
     const id=+el.dataset.item,[name,type,value,w,desc]=items[id],r=rarity(id)
     tip.innerHTML='<b class="tint rank'+r+'">'+name+' · '+ranks[r]+'</b><p>'+type+'　'+w+' kg<br>'+desc+'</p><em>'+gold(value)+'</em>'
-    tip.style.left=Math.max(0,Math.min(innerWidth-234,e.clientX+15))+'px';tip.style.top=Math.max(0,Math.min(innerHeight-155,e.clientY+15))+'px'
+    const rect=el.getBoundingClientRect(),tipWidth=tip.offsetWidth
+    const left=rect.left>tipWidth+16?rect.left-tipWidth-10:rect.right+10
+    tip.style.left=Math.max(0,Math.min(innerWidth-tipWidth-5,left))+'px'
+    tip.style.top=Math.max(0,Math.min(innerHeight-tip.offsetHeight-5,rect.top))+'px'
   })
 }
 export function dockUI(v,profile,tab,mode,sell,filter,busy){
@@ -150,7 +158,7 @@ export function dockUI(v,profile,tab,mode,sell,filter,busy){
     const crew=crews[map]
     sections.push('<div class="line"><h3>行动目的地</h3><small>'+(locked?'本局地图已锁定':captain?'准备后锁定全队地图':'由领队选择目的地')+'</small></div>'+
       '<div class="areas">'+zones.map((z,i)=>btn('<canvas data-region="'+i+'" width="360" height="240"></canvas><span>'+z[2]+'</span><small>'+['入门','常规','进阶','进阶','困难','困难'][i]+'</small>','select:'+i,'area '+(i===map?'chosen':''),!allow||locked||!captain||map===i)).join('')+'</div>'+
-      '<div class="line"><h3>'+area.title+'　/　'+crew.name+'</h3>'+btn('查看路线','map','slim')+'</div><p class="note">'+crew.habit+'　·　'+area.boxes.length+' 处补给　·　4 个出口。接通'+area.radio[2]+'后可开启'+area.danger[2][2]+'，翻找时会引来守卫。</p>'+
+      '<div class="line"><h3>'+area.title+'　/　'+crew.name+'</h3>'+btn('查看路线','map','slim')+'</div><p class="note"><em>入口 · '+area.start[2]+'</em>　<span class="mint">绿色为撤离点</span><br>'+area.hint+'<br>'+crew.habit+'　·　'+area.boxes.length+' 处补给　·　4 个出口。接通'+area.radio[2]+'后可开启'+area.danger[2][2]+'，翻找时会引来守卫。</p>'+
       area.bosses.map(b=>list(130+b.id,b.name+' · '+b.site+'<br>'+moves[b.first][0]+' / 半血后增加'+moves[b.second][0],'map','路线')).join(''))
   }
   if(tab===0){
