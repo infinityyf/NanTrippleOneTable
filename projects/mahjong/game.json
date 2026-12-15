@@ -1,0 +1,10 @@
+{
+  "id": "mahjong",
+  "version": "1.0.0",
+  "name": "月汀麻将",
+  "description": "四人经典与地方麻将，三人山西、两人清一色。可邀好友或添加机器人，支持牌桌聊天、语音报牌与旁观。",
+  "genre": "麻将",
+  "driver": "mahjong-v1",
+  "theme": "stones",
+  "sdk": 1
+}

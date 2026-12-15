@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>月汀麻将</title>
+    <link rel="stylesheet" href="./game.css" />
+  </head>
+  <body>
+    <canvas id="felt"></canvas><canvas id="shadows"></canvas><canvas id="board"></canvas>
+    <main>
+      <header>
+        <div id="tag"></div>
+        <nav id="tools"></nav>
+      </header>
+      <div id="seats"></div>
+      <div id="dial"></div>
+      <div id="hits"></div>
+      <div id="status"></div>
+      <div id="actions"></div>
+      <div id="overlay"></div>
+      <aside hidden>
+        <div id="panel"></div>
+        <div class="composer">
+          <input maxlength="100" aria-label="聊天内容" placeholder="发给同桌…" /><button>发送</button>
+        </div>
+      </aside>
+      <output role="status">正在连入牌桌…</output>
+    </main>
+    <script type="module" src="./client.js"></script>
+  </body>
+</html>
