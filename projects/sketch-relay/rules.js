@@ -785,13 +785,18 @@ function handleWhisperInput(state, seat, a, now) {
   }
 }
 
+function quantizeRemaining(deadline, clock, durationMs) {
+  const raw = deadline ? Math.max(0, deadline - clock) : durationMs
+  return Math.min(durationMs, Math.ceil(raw / 500) * 500)
+}
+
 function projectStage(state, seat) {
   const st = state.stage
   if (!st) return null
   const isDrawer = seat === st.drawer
   const hasGuessed = seat !== null && st.guessed.includes(seat)
   const canSeeWord = isDrawer || hasGuessed || st.subphase === 'roundEnd'
-  const remainingMs = st.deadline ? Math.max(0, st.deadline - state.clock) : st.durationMs
+  const remainingMs = quantizeRemaining(st.deadline, state.clock, st.durationMs)
   const remainRatio = st.durationMs > 0 ? remainingMs / st.durationMs : 1
 
   const hint =
@@ -805,7 +810,7 @@ function projectStage(state, seat) {
       if (m.scope === 'guessed') return isDrawer || hasGuessed
       return seat !== null && m.scope === seat
     })
-    .slice(-40)
+    .slice(-12)
     .map(({ id, seat: s, text, kind }) => ({ id, seat: s, text, kind }))
 
   const roundDeltas =
@@ -856,7 +861,7 @@ function countReactions(map) {
 function projectWhisper(state, seat) {
   const wh = state.whisper
   if (!wh) return null
-  const remainingMs = wh.deadline ? Math.max(0, wh.deadline - state.clock) : wh.durationMs
+  const remainingMs = quantizeRemaining(wh.deadline, state.clock, wh.durationMs)
 
   let task = null
   if (seat !== null && (wh.subphase === 'prompt' || wh.subphase === 'draw' || wh.subphase === 'guess')) {
@@ -866,6 +871,7 @@ function projectWhisper(state, seat) {
     if (wh.subphase === 'prompt') {
       task = {
         kind: 'prompt',
+        freePrompt: state.config.promptMode === 'free',
         promptText: null,
         choices: (wh.promptChoices[seat] ?? []).map((c) => ({
           w: c.w,
@@ -1116,7 +1122,7 @@ export default {
       leader: state.leader,
       seats: state.seats,
       scores: state.scores,
-      config: state.config,
+      config: state.phase === 'setup' ? state.config : null,
       stage: projectStage(state, seat),
       whisper: projectWhisper(state, seat),
       end: state.end,

@@ -488,6 +488,7 @@ export function createUI(root, modalRoot, toastEl, fx, actions) {
       el: shell,
       update(view, meta) {
         const d = view.data
+        if (!d.config) return
         cfg = d.config
         const isHost = view.me.seat === d.leader && view.canAct && view.status === 'active'
         onlineBadge.textContent = meta.online ? '在线' : '重连中…'
@@ -1016,7 +1017,7 @@ export function createUI(root, modalRoot, toastEl, fx, actions) {
             choiceGrid.hidden = true
             return
           }
-          const choiceOnly = view.data.config.promptMode === 'choice'
+          const choiceOnly = task.freePrompt === false
           form.hidden = choiceOnly
           choiceTitle.textContent = choiceOnly ? '请三选一作为你的开篇题目' : '灵感推荐（点击可直接提交）'
           input.disabled = !canAct

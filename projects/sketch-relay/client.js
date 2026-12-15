@@ -67,7 +67,7 @@ const ui = createUI(appRoot, modalRoot, toastEl, fx, {
   whisperDraftChanged(step, rev, ops) {
     pendingDraft = { step, rev, ops }
     clearTimeout(draftTimer)
-    draftTimer = setTimeout(() => flushWhisperDraft(), 850)
+    draftTimer = setTimeout(() => flushWhisperDraft(), 1800)
   },
   whisperFlushNow(step, rev, ops) {
     pendingDraft = { step, rev, ops }
@@ -149,6 +149,8 @@ async function submitInput(action) {
     return await sdk.input(action, id)
   } catch (err) {
     if (err?.code === 'NETWORK' || err?.code === 'TIMEOUT') {
+      // Avoid extra HTTP receipt round-trips for high-frequency draw packets on slow WAN.
+      if (action.type === 'draw' || action.type === 'whisperChunk') return null
       return await sdk.receipt(id).catch(() => null)
     }
     handleError(err)

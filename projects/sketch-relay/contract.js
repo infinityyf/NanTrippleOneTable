@@ -188,6 +188,7 @@ const whisperView = z.strictObject({
   task: z
     .strictObject({
       kind: z.enum(['prompt', 'draw', 'guess']),
+      freePrompt: b.optional(),
       promptText: s.nullable(),
       choices: z.array(wordChoiceView).nullable(),
       sourceOps: z.array(drawOpView).nullable(),
@@ -243,18 +244,20 @@ export const view = z.strictObject({
   leader: seat,
   seats: z.array(seat),
   scores: z.array(i),
-  config: z.strictObject({
-    mode: modeSchema,
-    rounds: i,
-    drawSec: i,
-    guessSec: i,
-    promptMode: promptModeSchema,
-    chainMode: chainModeSchema,
-    difficulty: difficultySchema,
-    categories: z.array(catIdSchema),
-    customCount: i,
-    customLabel: s,
-  }),
+  config: z
+    .strictObject({
+      mode: modeSchema,
+      rounds: i,
+      drawSec: i,
+      guessSec: i,
+      promptMode: promptModeSchema,
+      chainMode: chainModeSchema,
+      difficulty: difficultySchema,
+      categories: z.array(catIdSchema),
+      customCount: i,
+      customLabel: s,
+    })
+    .nullable(),
   stage: stageView.nullable(),
   whisper: whisperView.nullable(),
   end: endView.nullable(),

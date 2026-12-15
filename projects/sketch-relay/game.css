@@ -390,7 +390,7 @@ select {
   border-radius: 0 999px 999px 0;
   transform-origin: left center;
   will-change: transform;
-  transition: transform 0.12s linear;
+  transition: transform 0.48s linear;
 }
 
 /* Setup Screen */

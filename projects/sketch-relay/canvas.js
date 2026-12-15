@@ -334,7 +334,7 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
     if (!pendingPts.length && !final) return
 
     if (!active.startedSent) {
-      const simplified = simplifyPoints(active.pts, 1.5)
+      const simplified = simplifyPoints(active.pts, 2.4)
       if (!simplified.length) return
       const d = encodePoints(simplified)
       if (!d || d.length > 1100) return
@@ -352,7 +352,7 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
 
     if (pendingPts.length) {
       const withAnchor = [[active.lastSentX, active.lastSentY], ...pendingPts]
-      const simplified = simplifyPoints(withAnchor, 1.5).slice(1)
+      const simplified = simplifyPoints(withAnchor, 2.4).slice(1)
       if (!simplified.length) {
         active.sentIdx = active.pts.length
         return
@@ -437,10 +437,10 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
     } else if (mode === 'whisper') {
       let op = null
       if (active.k === 'p' || active.k === 'e') {
-        const simplified = simplifyPoints(active.pts, 1.7)
+        const simplified = simplifyPoints(active.pts, 2.4)
         let d = encodePoints(simplified)
-        if (d.length > 3800) {
-          d = encodePoints(simplifyPoints(active.pts, 3.5))
+        if (d.length > 3600) {
+          d = encodePoints(simplifyPoints(active.pts, 4.0))
         }
         if (d && d.length <= 4096) {
           op = { id: active.id, k: active.k, c: active.k === 'e' ? 1 : active.c, w: active.w, d }
@@ -510,7 +510,7 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
       }
       if (mode === 'stage') {
         clearInterval(flushTimer)
-        flushTimer = setInterval(() => flushStageStroke(false), 110)
+        flushTimer = setInterval(() => flushStageStroke(false), 220)
       }
       composite()
       return
@@ -543,7 +543,7 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
       const last = active.pts[active.pts.length - 1]
       const dx = x - last[0]
       const dy = y - last[1]
-      if (dx * dx + dy * dy < 5) return
+      if (dx * dx + dy * dy < 12) return
       active.pts.push([x, y])
       composite()
     } else {

@@ -16,10 +16,10 @@
 
 ## 原创素材记录（软萌童话绘本风，Nano Banana 定制）
 
-全套 17 项 WebP 资源均为本次原创生成的软萌儿童绘本插画（统一马卡龙柔和色系、温暖可可棕彩铅描边与绒面蜡笔水彩质感，零文字、零水印、未使用任何第三方 IP 或原作素材），按平台资源包 v1 分级打包（启动组 2 项 79.5 KB，按需组 15 项 201.1 KB，总计 280.6 KB）：
+全套 17 项 WebP 资源均为本次原创生成的软萌儿童绘本插画（统一马卡龙柔和色系、温暖可可棕彩铅描边与绒面蜡笔水彩质感，零文字、零水印、未使用任何第三方 IP 或原作素材），按平台资源包 v1 分级打包并针对弱网压缩优化（启动组 2 项 31.4 KB，按需组 15 项 100.5 KB，总计 131.9 KB）：
 
-- `resources/boot/cover.webp`（1280×720，70.9 KB）：软萌绘本风主视觉封面（左侧静谧星空云海留白，右侧小兔与橘猫画师在云朵画桌涂鸦）
-- `resources/boot/desk-bg.webp`（768×768，8.6 KB）：暖奶白低对比水彩纸纹底图
+- `resources/boot/cover.webp`（1024×576，29.2 KB）：软萌绘本风主视觉封面（左侧静谧星空云海留白，右侧小兔与橘猫画师在云朵画桌涂鸦）
+- `resources/boot/desk-bg.webp`（512×512，2.2 KB）：暖奶白低对比水彩纸纹底图
 - `resources/play/mode-stage.webp` / `mode-whisper.webp`：舞台抢答与传画接龙专属模式插画卡
 - `resources/play/mod-meme.webp` / `mod-acg.webp` / `mod-movie.webp` / `mod-scene.webp`：4 套热门主题模组封面
 - `resources/play/trophy-banner.webp`：终局派对颁奖台庆祝横幅

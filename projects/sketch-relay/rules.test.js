@@ -140,8 +140,47 @@ test('pure-custom launch succeeds with empty categories and rejects empty catego
     },
   })
   assert.equal(ok.out.running, true)
+  assert.equal(ok.views[1].config, null)
+  assert.equal(ok.views[1].stage.remainingMs % 500, 0)
   const choices = ok.views[1].stage.choices.map((c) => c.w).sort()
   assert.deepEqual(choices, ['测试丙', '测试乙', '测试甲'])
+})
+
+test('Stage projection slims config, caps chat at 12, and quantizes timer to 500ms steps', () => {
+  const seats = [1, 2]
+  let cur = run(driver, { op: 'setup', seats })
+  assert.ok(cur.views[1].config !== null)
+  cur = run(driver, {
+    op: 'act',
+    seats,
+    seat: 1,
+    state: cur.state,
+    action: { ...defaultCfg, type: 'launch', mode: 'stage', categories: ['daily'] },
+  })
+  let now = 50000
+  cur = run(driver, { op: 'frame', seats, state: cur.state, inputs: [], now })
+  cur = run(driver, {
+    op: 'frame',
+    seats,
+    state: cur.state,
+    now: now + 50,
+    inputs: [{ seat: 1, received: now + 50, action: { type: 'pickWord', index: 0 } }],
+  })
+  now += 100
+  // Spam 20 non-matching guesses
+  const inputs = Array.from({ length: 20 }, (_, i) => ({
+    seat: 2,
+    received: now + i,
+    action: { type: 'guess', text: '无关猜测' + i },
+  }))
+  cur = run(driver, { op: 'frame', seats, state: cur.state, now, inputs })
+  assert.equal(cur.views[1].config, null)
+  assert.equal(cur.views[1].stage.chat.length, 12)
+  assert.equal(cur.views[1].stage.remainingMs % 500, 0)
+  // Two frames 50ms apart within the same 500ms bucket yield byte-identical views
+  const f1 = run(driver, { op: 'frame', seats, state: cur.state, now: now + 50, inputs: [] })
+  const f2 = run(driver, { op: 'frame', seats, state: f1.state, now: now + 100, inputs: [] })
+  assert.equal(JSON.stringify(f1.views[2]), JSON.stringify(f2.views[2]))
 })
 
 test('preflight contract: setup, deterministic project, and empty initial frame', () => {

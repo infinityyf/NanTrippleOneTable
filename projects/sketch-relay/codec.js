@@ -35,9 +35,9 @@ const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 const REV = new Int8Array(128).fill(-1)
 for (let i = 0; i < B64.length; i++) REV[B64.charCodeAt(i)] = i
 
-export const STAGE_MAX_OPS = 240
-export const STAGE_MAX_BYTES = 16000
-export const WHISPER_MAX_OPS = 180
+export const STAGE_MAX_OPS = 200
+export const STAGE_MAX_BYTES = 10000
+export const WHISPER_MAX_OPS = 160
 
 const FULL_RE = /^[A-Za-z0-9_-]{4}(?:![A-Za-z0-9_-]{4}|[A-Za-z0-9_-]{2})*$/
 const TAIL_RE = /^(?:![A-Za-z0-9_-]{4}|[A-Za-z0-9_-]{2})*$/
