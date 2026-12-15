@@ -11,6 +11,7 @@ import { root, openStore } from './db.js'
 import { api } from './schema.js'
 import { signIn, ensure, Problem, principal, sessionKey, duration } from './security.js'
 import { dispatch, sweep } from './lobby.js'
+import { SWEEP_MS } from './rooms.js'
 import { templates } from './catalog.js'
 import { createRuntime } from './runtime.js'
 import { realtime } from './realtime.js'
@@ -112,7 +113,9 @@ export function platform({
   const online = (u) => !!clients.get(u)?.size
   const batch = () => {
     const users = new Set()
+    const released = new Set()
     return {
+      release: (id) => released.add(id),
       user: (id) => users.add(id),
       room: (id) => db.all('SELECT uid FROM members WHERE room=?', id).forEach((p) => users.add(p.uid)),
       related(u) {
@@ -123,6 +126,7 @@ export function platform({
           users.add(f.sender === u ? f.recipient : f.sender)
       },
       flush() {
+        for (const match of released) live.release(match)
         for (const id of users)
           for (const s of clients.get(id) ?? []) {
             if (!principal(db, s.key)) s.close(4001, 'signed out')
@@ -283,7 +287,7 @@ export function platform({
       const first = !online(user)
       if (first) clients.set(user, new Set())
       clients.get(user).add(ws)
-      db.run('UPDATE members SET seen=? WHERE uid=?', Date.now(), user)
+      if (first) db.run('UPDATE members SET seen=0 WHERE uid=?', user)
       ws.on('error', () => ws.terminate())
       live.connect(ws, user, watch?.[1])
       ws.on('pong', () => {
@@ -374,7 +378,23 @@ export function platform({
     res.writeHead(404).end()
   })
   let closing = false
+  // Only a single site process owns presence. Reset lost sockets, never the idle clock.
+  db.run('UPDATE members SET seen=? WHERE seen=0', Date.now())
   const live = realtime({ db, transact, batch, limit })
+  let continuation
+  function maintainRooms() {
+    if (closing) return
+    clearImmediate(continuation)
+    const notify = batch()
+    try {
+      const more = db.transaction(() => sweep({ db, online, notify, now: Date.now() }))
+      notify.flush()
+      if (more) continuation = setImmediate(maintainRooms)
+    } catch (e) {
+      console.error('room sweep', e.code ?? e.name)
+    }
+  }
+  maintainRooms()
   const stopBots = scheduleBots(db, transact, batch)
   let cursor = db.one('SELECT coalesce(max(seq),0) AS seq FROM deployment_events').seq
   const changes = setInterval(() => {
@@ -411,10 +431,8 @@ export function platform({
       }
     }
     for (const [k, item] of counts) if (Date.now() >= item.until) counts.delete(k)
-    const notify = batch()
-    db.transaction(() => sweep({ db, online, notify, now: Date.now() }))
-    notify.flush()
-  }, 15000).unref()
+    maintainRooms()
+  }, SWEEP_MS).unref()
   function listen(server, p) {
     return new Promise((done, fail) => {
       server.once('error', fail)
@@ -425,12 +443,14 @@ export function platform({
     db,
     origin,
     gameOrigin,
+    sweep: maintainRooms,
     async start() {
       await listen(site, port)
       await listen(games, gamePort)
     },
     async close() {
       closing = true
+      clearImmediate(continuation)
       clearInterval(changes)
       clearInterval(timer)
       for (const s of sockets.clients) s.terminate()

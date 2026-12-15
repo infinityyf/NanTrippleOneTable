@@ -116,7 +116,24 @@ function App() {
     try {
       const state = await call('state')
       const catalog = await call('games/status').catch(() => null)
-      if (n === request.current) setData({ ...state, catalog: catalog?.games })
+      if (n !== request.current) return
+      const previous = sessionStorage.getItem('nanRoomId')
+      if (state.room) {
+        sessionStorage.setItem('nanRoomId', state.room.id)
+        if (state.room.matchId) sessionStorage.setItem('nanMatchId', state.room.matchId)
+      } else {
+        if (previous && previous === state.expiredRoomId) {
+          const match = sessionStorage.getItem('nanMatchId')
+          if (match) sessionStorage.removeItem(match)
+          setModal(null)
+          setError('')
+          note('房间已连续 60 分钟无人操作，已自动释放')
+          if (location.hash === '#room') go('home')
+        }
+        sessionStorage.removeItem('nanRoomId')
+        sessionStorage.removeItem('nanMatchId')
+      }
+      setData({ ...state, catalog: catalog?.games })
     } catch {
       if (n === request.current) setError('连接失败，请检查网络后重试')
     }

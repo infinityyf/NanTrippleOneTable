@@ -88,7 +88,7 @@ test('签名清单、增量资源、空闲切换、重复检查和跨游戏隔�
   assert.equal((await synchronize(db, snap, io)).failures, 0)
   const keep = plan(db, 'beta')
   db.run("INSERT INTO users VALUES('u','user','p','n',0,1)")
-  db.run("INSERT INTO rooms VALUES('r','c','u','alpha','1.0.0',1,1,NULL)")
+  db.run("INSERT INTO rooms(id,code,host,game,version,created,updated) VALUES('r','c','u','alpha','1.0.0',1,1)")
   const change = snapshot([next.target, b.target], 3)
   await synchronize(db, change, io, new Set(['alpha']))
   assert.equal(plan(db, 'alpha').current, '1.0.0')

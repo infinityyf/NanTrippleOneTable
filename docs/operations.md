@@ -27,7 +27,7 @@
 
 ## 数据库模型
 
-[001.sql](../migrations/001.sql) 、[002.sql](../migrations/002.sql) 至 [006.sql](../migrations/006.sql) 为可执行基线。打开数据库时按文件名顺序，在 BEGIN IMMEDIATE 内应用 migrations 表未登记的编号。新增例如 007.sql，已使用版本不要回填更改。每个连接启用外键、WAL、FULL 同步与 5 秒忙等待。写事务内不能 await。
+[001.sql](../migrations/001.sql) 至 [009.sql](../migrations/009.sql) 为可执行基线。打开数据库时按文件名顺序，在 BEGIN IMMEDIATE 内应用 migrations 表未登记的编号。迁移只追加新编号。每个连接启用外键、WAL、FULL 同步与 5 秒忙等待。写事务内不能 await。
 
 | 表 | 权威职责 | 关键约束 |
 |---|---|---|
@@ -35,7 +35,8 @@
 | migrations | 记录已安装变更 | name 唯一 |
 | users、sessions | 账号、昵称、头像、口令派生值与会话摘要 | UUID 主键，登录名不区分大小写，令牌摘要唯一并设到期时间 |
 | friends | 双向关系和申请 | 对称唯一索引，不能添加自身 |
-| rooms、members | 好友房、房号、房主、选择的版本、在线时间、座位与准备 | uid 同时只能属于一房，房内非空座次唯一，closed 标记关闭 |
+| rooms、members | 好友房、房号、房主、选桌、房间活动和成员状态 | uid 同时只能属于一房，房内非空座次唯一。closed 标记关闭，last_activity 独立计时，presence_due 排定下次成员检查 |
+| room_expirations | 到期提示 | 每个账号至多保留一条本人上次过期的房间 ID，重新入房即清除 |
 | invites、requests、chat | 邀请与审批、最近聊天 | 链接只存摘要，兑换扣减与加入在同一事务。房间关闭清理相关记录 |
 | releases、game_owners | 已核准版本、入口、规则指纹、创作者 | game 与 version 组成主键，每款游戏至多一个当前版本 |
 | game_ops、release_site | 单游戏维护任务、修订号、截止时间与实例 HTTPS 游戏来源 | 一个游戏一份维护状态，发布 CLI 复用实例来源 |
@@ -65,6 +66,27 @@ npm run platform -- backup ./data/backup-001.sqlite
 - list 显示版本与激活标志。静态与外站候选只从合入 main 的单游戏 GitHub PR 获取，按[交付规范](delivery.md)核对作者、目录、版本、来源和摘要。
 - stage-web、stage 或其别名 install 都只暂存。按[单款游戏维护手册](game-updates.md)执行预检、维护、释放、开放、下架或回退。使用与平台一致的服务账号和环境。
 - 托管版本指纹覆盖清单、静态文件、规则、契约与存档声明。清单中的 bundleId 还绑定资源索引。独立外站仍需自行保证 URL 内容不可变。规则包的验签安装、暂停和恢复按 [工程边界](boundaries.md) 操作。
+
+### 房间回收与 009 迁移
+
+- 见[活动定义与断线规则](protocol.md#房间空闲期限)。以服务端 Unix 毫秒判断 `last_activity <= now - 3600000`。提交动作和机器人、实时帧重新进入事务时均复核。到期后即拒绝旧操作，创建或加入新房可在同一事务释放旧占用。仅关闭房间的生命周期，不改变游戏发布状态。
+- 启动时立即检查，之后复用 15 秒全站巡检。按开放房间的 `idle_rooms` 索引从最早到期开始，每个写事务最多释放 32 间。满批通过 setImmediate 让出事件循环再取下一批。普通负载下最迟约 60 分 15 秒加一次事务耗时。积压另加排在前面的批次处理时间。停机、系统时钟跳变、锁争用或事件循环阻塞时没有硬实时上限。保持主机校时，排查日志中的 `room sweep` 错误，下轮会重试。
+- 只在加入、首次连接、最后断开和启动恢复等事件写成员状态。members.seen 为 0 表示有连接，重启将遗留的 0 更新为当时的断线时间。成员检查由 `presence_checks` 索引驱动。没有按房间创建定时器。会话、失效邀请、用尽邀请和申请分别按索引每批最多清 128 条。
+- 选到的到期房间在同一 BEGIN IMMEDIATE 事务中中止活动局，写入 `aborted / ROOM_EXPIRED`，触发清理机器人任务、实时钟和房内机器人。清除控制权、成员、邀请、申请和聊天，六位号可再分配。历史仍按原 UUID 关联。提交后取消实时队列、释放对应规则流并通知在线成员。已派发的一次性规则进程受原有超时限制，迟到结果不得提交。账号、好友、有效登录、历史、积分、回执、个人存档及版本均保留。
+
+**上线顺序**　仅在平台维护获批后执行。先在隔离备份验证迁移、健康、恢复与外键。停旧宿主和共用该库的更新进程，用旧版工具保留一致的 SQLite 备份、WAL、配套 .assets 和旧版平台包。核对新包 SHA256SUMS，确认包含 server/rooms.js 和 migrations/009.sql，按[平台交付流程](delivery.md)安装并启动单实例。任一新版工具首次打开数据库均会执行迁移。旧库缺少动作时间，所有尚未关闭的房间从迁移时刻统一获得一次 60 分钟宽限，已关闭房间归还六位号。后续重启照计停机时间。复查 /health、目录、旧局恢复和下列只读指标后再恢复更新进程。无需重装游戏。
+
+```sql
+SELECT name,applied FROM migrations WHERE name='009.sql';
+SELECT count(*) AS overdue, min(last_activity) AS oldest_activity
+FROM rooms WHERE closed IS NULL AND last_activity<=CAST(unixepoch('subsec')*1000 AS INTEGER)-3600000;
+SELECT count(*) AS leaked_members FROM members m JOIN rooms r ON r.id=m.room WHERE r.closed IS NOT NULL;
+SELECT count(*) AS leaked_clocks FROM match_clocks c JOIN matches m ON m.id=c.match WHERE m.ended IS NOT NULL;
+PRAGMA foreign_key_check;
+PRAGMA integrity_check;
+```
+
+**恢复**　若需回退整个平台，先停止写入并保存故障现场，在新路径用升级前的库、媒体和旧包按[备份和恢复](#备份和恢复)验证。恢复旧快照会丢失快照之后的变更，上线后已有新数据时先核对差异和恢复授权，优先前向修复。勿直接删除迁移记录、改写关闭标记或用旧进程继续写新库。普通到期由玩家重新建房，不能从历史回执恢复被中止的牌局。
 
 ### 004 到 005
 

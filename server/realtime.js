@@ -2,6 +2,11 @@ import { z } from 'zod'
 import { dispatch } from './lobby.js'
 import { applyFrame } from './matches.js'
 import { principal, ensure, Problem } from './security.js'
+import { IDLE_MS } from './rooms.js'
+
+// Anchor this 50 ms query at the <=12 clocks. SQLite may otherwise scan match history.
+export const activeClocks =
+  'SELECT f.match FROM match_clocks f CROSS JOIN matches m ON m.id=f.match CROSS JOIN rooms r ON r.id=m.room WHERE r.last_activity>?'
 
 const message = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('watch'), controller: z.uuid().nullable() }),
@@ -122,7 +127,7 @@ export function realtime({ db, transact, batch, limit }) {
       notify.flush()
     } catch (e) {
       for (const item of entries) reply(item, null, e)
-      if (e.code !== 'RULE_BUSY') {
+      if (!['RULE_BUSY', 'ENDED', 'ROOM_EXPIRED'].includes(e.code) && db.one('SELECT 1 FROM match_clocks WHERE match=?', match)) {
         if (!retry.has(match)) console.warn('clock paused', e.code ?? 'RULE_UNAVAILABLE')
         retry.set(match, Date.now() + 1000)
       }
@@ -130,7 +135,7 @@ export function realtime({ db, transact, batch, limit }) {
   }
   const tick = () => {
     const now = Date.now()
-    const active = new Set(db.all('SELECT match FROM match_clocks').map((r) => r.match))
+    const active = new Set(db.all(activeClocks, now - IDLE_MS).map((r) => r.match))
     for (const [id, items] of queued)
       if (!active.has(id)) {
         queued.delete(id)
@@ -156,6 +161,13 @@ export function realtime({ db, transact, batch, limit }) {
   const timer = setInterval(tick, 50).unref()
   return {
     connect,
+    release(match) {
+      watching.delete(match)
+      retry.delete(match)
+      for (const item of queued.get(match) ?? []) reply(item, null, new Problem(410, 'ROOM_EXPIRED', '房间已自动释放'))
+      queued.delete(match)
+      transact.release(match)
+    },
     async close() {
       closed = true
       clearInterval(timer)

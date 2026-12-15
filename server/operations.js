@@ -239,7 +239,7 @@ export function advance(db, now = Date.now(), size = 32, only = null) {
           db.run('UPDATE participants SET controller=NULL,session=NULL WHERE match=?', m.id)
         }
         db.run(
-          'UPDATE rooms SET game=NULL,version=NULL,updated=max(updated+1,?) WHERE id=? AND game=?',
+          'UPDATE rooms SET game=NULL,version=NULL,presence_due=0,updated=max(updated+1,?) WHERE id=? AND game=?',
           now,
           room,
           id,

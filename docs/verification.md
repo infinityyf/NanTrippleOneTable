@@ -1,4 +1,45 @@
-# 本地验收 · 2026-12-14
+# 本地验收 · 2026-12-15
+
+## 房间空闲一小时回收
+
+在平台独立工作树、Windows、Node.js 24.13.0、SQLite WAL + FULL 下运行。平台构建与测试不需要检出 projects。使用全新的测试库，禁止指向用户或生产数据。
+
+```powershell
+$env:NAN_DB = "output/idle-$([guid]::NewGuid()).sqlite"
+$env:NAN_DELIVERY = '0'
+$env:NAN_RUNNER = 'local'
+npm run build
+npm run contracts
+node --test tests/idle.test.js
+npm run test:core
+npm test
+node tests/room-load.js
+```
+
+- 构建、35 个接口契约和漂移检查通过。核心回归 23/23，全量回归 36/36，均无跳过。按 CI 流程在本地组装运行包，53 项 SHA-256 校验通过。精简锁文件离线安装后，独立宿主加载 009.sql，回环地址 /health 返回 HTTP 200。
+- [6 组宿主测试](../tests/idle.test.js)使用临时文件、可控 Date、真实 HTTP、WebSocket 与隔离规则进程。覆盖 3,599,999 和 3,600,000 毫秒、临界聊天、空房和结算房、带座长局、在途动作、重复命令、掉线重连、转让和离线席位、008 升级宽限、停机、时钟与机器人、存档、分数和单游戏空闲切换。两款测试规则由平台测试生成。启动时自动回收可用单独的批量脚本复核。
+- [负载脚本](../tests/room-load.js)在一次性文件库构造 2,048 个房间，每间一名成员、一条消息、一条待处理邀请，半数有一场含机器人任务的对局。1,024 间到期，另 1,024 间保留。每轮 32 个满批和一次收尾检查，批间让出事件循环。成员通知查库，未模拟大量真实网络连接和重型规则计算。脚本同时检查执行计划、外键和完整性。
+
+| 本机实测，单位为毫秒 | 第 1 轮 | 第 2 轮 | 第 3 轮 |
+|---|---:|---:|---:|
+| 回收 1,024 间总耗时 | 118.912 | 120.249 | 117.631 |
+| 单批 P95 / 最慢 | 3.885 / 6.307 | 4.343 / 5.880 | 3.559 / 6.767 |
+| 回收前无到期任务，100 次平均 | 0.049 | 0.049 | 0.050 |
+| 回收后无到期任务，100 次平均 | 0.045 | 0.045 | 0.048 |
+| 将余下 1,024 间设为到期，重启宿主至自动清空 | 104.547 | 108.433 | 106.289 |
+
+每轮回收前后各 100 次稳定巡检，SQLite total_changes 增量均为 0。原巡检每 15 秒按在线成员逐行更新 seen，按一直在线的 2,048 名房间成员估算，每小时可省 491,520 次行更新。该估算不等同于磁盘写入次数或生产 CPU 降幅。新逻辑会在有效操作事务中维护活动时间和索引，活跃实时输入仍有写入成本。
+
+**浏览器复测**　按下文浏览器路径启动独立预览并打开 Chrome。在同一 CLI 会话运行 tests/browser-flow.js 和 `node_modules/.bin/playwright-cli -s=nan run-code --filename tests/browser-idle.js`。后者使用新浏览器上下文。当游戏页与房间页同时出现后，在 55 秒内只对该一次性预览库执行以下测试 SQL。应仅命中一行。等待真实巡检，核对两个页面提示、返回大厅、清除控制编号和再次创建房间。本次两个脚本均返回 success=true，errors 为空，截图在 output/playwright/expired-0.png 和 expired-1.png。
+
+```sql
+UPDATE rooms SET last_activity=CAST(unixepoch('subsec')*1000 AS INTEGER)-3600000
+ WHERE host=(SELECT id FROM users WHERE login GLOB 'idle_browser_*' ORDER BY created DESC LIMIT 1)
+ AND closed IS NULL AND EXISTS(SELECT 1 FROM matches WHERE room=rooms.id AND ended IS NULL);
+```
+
+上线与回退见[009 迁移说明](operations.md#房间回收与-009-迁移)。本地验收不涉及生产环境。
+
 ## 单游戏更新 · 2026-12-14
 
 - `npm run build`、`npm run contracts`、`npm test`。34 个业务路径。tests/delivery.test.js 补充签名同步、重放拦截、发布代次、并发进房、增量资源、自动回退和双游戏隔离。`tests/updates.test.js` 覆盖签名 CLI、失败保持旧版、目标修订号、幂等、重启续清、在途动作、回执、旧链接、回退和另一桌连续操作。`tests/resources.test.js` 覆盖候选隔离、入口探针与动态封面。Chrome 缓存复测结果与下表一致。

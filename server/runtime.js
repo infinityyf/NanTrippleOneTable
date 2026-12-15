@@ -225,6 +225,9 @@ export function createRuntime(db, { mode = process.env.NAN_RUNNER || 'local', ti
   transact.close = () => {
     for (const p of pool.values()) p.close()
   }
+  transact.release = (match) => {
+    for (const [scope, child] of pool) if (scope.startsWith(match)) child.close()
+  }
   return transact
   async function transact(fn) {
     const cached = new Map()

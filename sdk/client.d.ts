@@ -31,6 +31,7 @@ export interface GameView<T> {
 }
 export type Receipt = { commandId: string; window: number; finished: boolean }
 export type Save = { revision: number; data: unknown; updated: number | null }
+/** ROOM_EXPIRED ends this session's room. Stop retrying and let the host return to the lobby. */
 export type GameError = Error & { code: string; fields?: string[] }
 export interface Client<T, Action> {
   connected: Promise<void>

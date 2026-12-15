@@ -28,7 +28,7 @@ const files = [
   'sdk/resources.js',
   'sdk/resources.d.ts',
   'sdk/resource-pack.mjs',
-  ...'app catalog db lobby matches operations packages preflight realtime runtime schema security start sync'
+  ...'app catalog db lobby matches operations packages preflight realtime rooms runtime schema security start sync'
     .split(' ')
     .map((x) => 'server/' + x + '.js'),
   ...'discovery.json openapi.json game.schema.json resources.schema.json release.schema.json resources.md integration.md boundaries.md game-updates.md'

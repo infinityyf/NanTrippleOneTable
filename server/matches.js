@@ -1,6 +1,7 @@
 import { admit } from './operations.js'
 import { ensure, uid, hash, subject } from './security.js'
 import { release } from './catalog.js'
+import { checkPreviousRoom, IDLE_MS, recordActivity, requireLive } from './rooms.js'
 
 function validateState(data) {
   const s = JSON.stringify(data)
@@ -67,7 +68,7 @@ export function finish(db, m, reason, now) {
     'ENDED',
     '对局已经结束',
   )
-  db.run('UPDATE rooms SET updated=max(updated+1,?) WHERE id=?', now, m.room)
+  db.run('UPDATE rooms SET updated=max(updated+1,?),presence_due=0 WHERE id=?', now, m.room)
 }
 
 export function botProfile(seat) {
@@ -105,17 +106,21 @@ function applyAction({ db, compute, notify, now }, game, m, seats, actor, action
 export function applyFrame(c, match, commands) {
   const { db, compute, now } = c
   const m = db.one(
-    'SELECT m.* FROM matches m JOIN match_clocks f ON m.id=f.match WHERE m.id=? AND m.ended IS NULL',
+    'SELECT m.*,r.last_activity FROM matches m JOIN match_clocks f ON m.id=f.match JOIN rooms r ON r.id=m.room WHERE m.id=? AND m.ended IS NULL AND r.closed IS NULL',
     match,
   )
   ensure(m, 'ENDED', '对局已经结束')
-  admit(db, m.game, { continuing: true, now: Date.now() })
+  // Simulation time is fixed across replays. Admission must use the actual commit clock.
+  const checkedAt = Date.now()
+  requireLive(m, checkedAt)
+  admit(db, m.game, { continuing: true, now: checkedAt })
   const game = release(db, m.game, m.version)
   ensure(game.realtime === 1, 'INVALID', '当前版本未启用实时模式')
   const seats = seatList(db, m.id)
   const inputs = commands.map(({ seat, action, received }) => ({ seat, action, received }))
   const step = compute(game, { op: 'frame', seats, state: JSON.parse(m.state), inputs, now }, m.id)
   const { ack } = commit(c, game, m, seats, step)
+  if (commands.length) recordActivity(db, m.room, checkedAt)
   for (const cmd of commands) {
     cmd.ack = { commandId: cmd.commandId, ...ack }
     db.run(
@@ -191,12 +196,13 @@ function commit({ db, notify, now }, game, m, seats, { state, views, out }, acto
 export function playBot(c, { match, seat, ticket }) {
   const { db, now, compute } = c
   const m = db.one(
-    'SELECT m.* FROM matches m JOIN match_bots b ON b.match=m.id WHERE m.id=? AND b.seat=? AND b.ticket=? AND m.ended IS NULL',
+    'SELECT m.*,r.last_activity FROM matches m JOIN match_bots b ON b.match=m.id JOIN rooms r ON r.id=m.room WHERE m.id=? AND b.seat=? AND b.ticket=? AND m.ended IS NULL AND r.closed IS NULL',
     match,
     seat,
     ticket,
   )
   if (!m) return
+  requireLive(m, now)
   admit(db, m.game, { continuing: true, now })
   const game = release(db, m.game, m.version)
   ensure(game.bot === 1, 'NO_BOTS', '当前版本不支持机器人')
@@ -212,6 +218,7 @@ export function playBot(c, { match, seat, ticket }) {
 
 export function matchCall({ db, op, b, user, key, now, room, notify, compute }) {
   const m = db.one('SELECT * FROM matches WHERE id=?', b.matchId)
+  if (!room && m) checkPreviousRoom(db, user, m.room)
   ensure(m && room?.id === m.room, 'NO_MATCH', '当前房间没有该对局', 404)
   const game = release(db, m.game, m.version)
   const p = db.one('SELECT * FROM participants WHERE uid=? AND match=?', user, m.id)
@@ -260,13 +267,15 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute }) 
   if (op === 'matches/abort') {
     ensure(room.host === user, 'HOST_ONLY', '仅房主可中止对局', 403)
     finish(db, m, 'aborted', now)
+    recordActivity(db, m.room, now)
     notify.room(m.room)
     return { ok: true }
   }
   if (op === 'matches/claim') {
     ensure(!m.ended, 'ENDED', '对局已结束')
     const controller = p ? uid() : null
-    if (p)
+    if (p) {
+      recordActivity(db, m.room, now)
       db.run(
         'UPDATE participants SET controller=?,session=? WHERE match=? AND uid=?',
         controller,
@@ -274,6 +283,7 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute }) 
         m.id,
         user,
       )
+    }
     notify.user(user)
     return { controller }
   }
@@ -305,6 +315,7 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute }) 
     ensure(!clock, 'CLOCK_ACTIVE', '对局已启用实时输入')
     ensure(m.window === b.window, 'STALE_WINDOW', '局面已更新，请重新选择')
     const step = applyAction({ db, compute, notify, now }, game, m, seatList(db, m.id), p.seat, b.action)
+    recordActivity(db, m.room, now)
     const ack = { commandId: b.commandId, ...step.ack }
     db.run(
       'INSERT INTO receipts VALUES(?,?,?,?,?)',
@@ -341,10 +352,12 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute }) 
   ensure((saved?.revision ?? 0) === b.revision, 'SAVE_CHANGED', '存档已更改，请重新读取')
   if (op === 'saves/delete') {
     db.run('DELETE FROM saves WHERE uid=? AND game=? AND slot=?', user, m.game, b.slot)
+    if (saved) recordActivity(db, m.room, now)
     return { ok: true }
   }
   const json = JSON.stringify(b.data)
   ensure(json && Buffer.byteLength(json) <= 16384, 'SAVE_LIMIT', '存档最多 16 KiB', 413)
+  if (saved?.data !== json) recordActivity(db, m.room, now)
   if (!saved)
     ensure(
       db.one('SELECT count(*) n FROM saves WHERE uid=? AND game=?', user, m.game).n < 16,
@@ -384,6 +397,7 @@ export function scheduleBots(db, transact, batch) {
       })
       notify.flush()
     } catch (e) {
+      if (e.code === 'ROOM_EXPIRED') return
       const delay = Math.min(30000, 500 * 2 ** Math.min(6, job.failures))
       const result = db.run(
         'UPDATE match_bots SET failures=failures+1,due=? WHERE match=? AND seat=? AND ticket=?',
@@ -398,8 +412,9 @@ export function scheduleBots(db, transact, batch) {
   const tick = () => {
     if (busy.size >= 8) return
     const due = db.all(
-      'SELECT b.match,b.seat,b.ticket,b.failures,m.game FROM match_bots b JOIN matches m ON b.match=m.id WHERE b.due<=? ORDER BY b.due LIMIT 128',
+      'SELECT b.match,b.seat,b.ticket,b.failures,m.game FROM match_bots b JOIN matches m ON b.match=m.id JOIN rooms r ON r.id=m.room WHERE b.due<=? AND r.last_activity>? ORDER BY b.due LIMIT 128',
       Date.now(),
+      Date.now() - IDLE_MS,
     )
     for (const job of due) {
       const active = perGame.get(job.game) ?? 0

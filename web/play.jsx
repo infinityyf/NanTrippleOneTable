@@ -100,14 +100,20 @@ export function Play({ matchId }) {
         }
       } catch (e) {
         if (request !== current || closed) return
-        if (['GAME_MAINTENANCE', 'GAME_OFFLINE', 'MATCH_RELEASED', 'GAME_DRAINING'].includes(e.code)) {
+        if (['ROOM_EXPIRED', 'GAME_MAINTENANCE', 'GAME_OFFLINE', 'MATCH_RELEASED', 'GAME_DRAINING'].includes(e.code)) {
+          closed = true
+          stop()
+          for (const id of pending.keys()) finish(id, null, e)
           sessionStorage.removeItem(matchId)
           sessionStorage.setItem('nanReleaseNote', e.message)
           port.current?.close()
           setView(null)
+          if (e.code === 'ROOM_EXPIRED') location.replace('/#home')
+          else back()
+        } else if (['UNAUTHORIZED', 'NO_MATCH'].includes(e.code)) {
+          sessionStorage.removeItem(matchId)
           back()
-        } else if (['UNAUTHORIZED', 'NO_MATCH'].includes(e.code)) back()
-        else setStatus(e.message)
+        } else setStatus(e.message)
       }
     }
     fetch('/config.json')

@@ -65,6 +65,7 @@ const lobby = obj({
   me: player.nullable(),
   games: z.array(game),
   room: room.nullable(),
+  expiredRoomId: id.optional(),
   friends: z.array(player.extend({ online: bool, status: z.enum(['accepted', 'incoming', 'outgoing']) })),
   invitations: z.array(obj({ id, roomId: id, code: str, sender: str, expires: int })),
   history: z.array(
