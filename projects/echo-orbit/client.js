@@ -2,6 +2,7 @@ import { connect } from './sdk/client.js'
 import host from '/config.js'
 import { maps, roles, roleNotes, dist, roomOf, weather, roleTeam } from './maps.js'
 import { missionTitle, inReach, taskLabel, groupNames, effects } from './missions.js'
+import { controls } from './actions.js'
 import { draw, portrait, chart } from './paint.js'
 import { $, el, btn, add, icon, iconBtn, badge, dialog, instructions, puzzle, soundFx } from './ui.js'
 
@@ -25,11 +26,10 @@ let online = true,
   modalType = '',
   taskId,
   actors = [],
-  topAction,
+  mapFocus = -1,
   lastStatus = '',
   notice = '',
   timer,
-  actionKey = '',
   chatKey = '',
   voteKey = '',
   picker = 0,
@@ -199,49 +199,33 @@ function watch() {
   chart(plan, v.map, v, null, 'full')
   root.replaceChildren(add(el('div', 'center watching'), el('h2', '', m.name), plan, el('p', 'watchText')))
 }
-function mapPanel() {
+function mapPanel(focus = -1) {
   if (modalType === 'map') {
     close()
     return
   }
   stop()
   modalType = 'map'
+  mapFocus = Number.isInteger(focus) ? focus : -1
   const box = dialog(m.name, close)
   box.classList.add('mapPanel')
   const plan = el('canvas', 'largeMap')
   plan.width = 1120
   plan.height = 670
-  chart(plan, v.map, v, self, 'full')
-  add(box, plan, el('p', '', '点图去舱室中央，点任务直达设备。黄框有任务，虚线两端可开桥。' + m.rule))
-  const quick = el('div', 'destinations')
+  chart(plan, v.map, v, self, 'full', mapFocus)
+  const note =
+    mapFocus >= 0
+      ? '已标出' + m.rooms[mapFocus].label + '，关闭地图后手动前往。'
+      : '蓝点是你，黄框为任务，虚线两端可开桥。'
+  add(box, plan, el('p', '', note + m.rule))
+  const list = el('div', 'destinations')
   for (const room of m.rooms) {
-    const tile = btn(room.label, '', () => {
-      routeTo(room.id)
-      close()
-    })
-    tile.disabled = !can()
+    const tile = el('span', '', room.label)
     tile.dataset.job = String(me.jobs.some((j) => !j.done && j.id === room.id))
-    quick.append(tile)
+    if (room.id === mapFocus) tile.classList.add('selected')
+    list.append(tile)
   }
-  box.append(quick)
-  plan.onclick = (e) => {
-    const area = plan.getBoundingClientRect()
-    const room = chart(
-      plan,
-      v.map,
-      v,
-      self,
-      'full',
-    )(((e.clientX - area.x) * plan.width) / area.width, ((e.clientY - area.y) * plan.height) / area.height)
-    if (room && can()) {
-      act('route', { to: room.id })
-      close()
-    }
-  }
-}
-function routeTo(to, goal = 'center') {
-  stop()
-  act('route', { to, goal })
+  box.append(list)
 }
 function hud() {
   if (!me) {
@@ -262,11 +246,10 @@ function hud() {
   for (const i of me.jobs.keys()) {
     const button = btn('', 'job', () => {
       const j = me.jobs[i]
-      if (j.until > v.elapsed) {
-        routeTo(j.id, 'station')
-        flash('设备运转中，可先完成其他任务')
-      } else if (inReach(m, self, j.id) && !me.ready) openJob(j)
-      else routeTo(j.id, 'station')
+      if (roomOf(m, self) !== j.id || !inReach(m, self, j.id)) mapPanel(j.id)
+      else if (j.until > v.elapsed || me.ready)
+        flash('等待设备就绪 · ' + seconds(Math.max(j.until - v.elapsed, me.ready)) + 's')
+      else openJob(j)
     })
     add(button, el('b', 'category'), el('span'), el('small'))
     jobList.append(button)
@@ -287,8 +270,9 @@ function hud() {
       r = b.width * 0.34
     const x = e.clientX - b.x - b.width / 2,
       y = e.clientY - b.y - b.height / 2,
-      d = Math.max(r, Math.hypot(x, y))
-    joy = [x / d, y / d]
+      length = Math.hypot(x, y),
+      d = Math.max(r, length)
+    joy = length < 6 ? [0, 0] : [x / d, y / d]
     stick.firstChild.style.transform = 'translate(' + joy[0] * r + 'px,' + joy[1] * r + 'px)'
     drive()
   }
@@ -315,11 +299,9 @@ function hud() {
   )
   root.replaceChildren(hud)
 }
-const near = (n) => self && dist(self, m.rooms[n]) <= 105
 function openJob(j) {
   if (!can()) return
   stop()
-  if (me.to >= 0) act('move', { x: 0, y: 0 })
   taskId = j.id
   modalType = 'task'
   puzzle(
@@ -333,79 +315,46 @@ function openJob(j) {
     v.visual,
   )
 }
+function perform(option) {
+  if (!option.enabled || !can() || modalType || me.transit) return
+  if (option.type === 'task') return openJob(option.job)
+  if (option.type === 'disable') return act('disable', { target: option.target })
+  act(option.type)
+  if (option.type === 'scan') mapPanel()
+}
 function actionRow() {
   const transit = $('.inTunnel')
   transit.hidden = !me.transit
-  if (me.transit) {
+  if (me.transit)
     transit.textContent =
       '暗道穿行  ›  ' + m.rooms[me.exit].label + '   ' + (me.transit / 1000).toFixed(1) + 's'
-    topAction = null
-    return
-  }
-  const options = [],
-    r = roomOf(m, self),
-    center = r >= 0 && near(r),
-    bad = me.role === 'rift'
-  const option = (label, fn, cls = '', delay = 0) => options.push({ label, fn, cls, delay: seconds(delay) })
-  if (!me.ghost) {
-    if (v.lost.some((p) => dist(p, self) < 118)) option('报告信标', () => act('report'), 'warn')
-    if (v.jam && center && v.repairs.includes(r)) option('紧急抢修', () => act('repair'), 'warn')
-    if (bad) {
-      const p = v.visible
-        .filter((a) => a.id !== id && !me.allies.includes(a.id) && dist(a, self) <= 98)
-        .sort((a, b) => dist(self, a) - dist(self, b))[0]
-      if (p) option('脉冲 · ' + p.id + ' 号', () => act('disable', { target: p.id }), 'warn', me.cd)
+  const row = $('.actions')
+  const options = controls(v, id)
+  // Keep the same buttons under the pointer when a timer ticks.
+  const previous = new Map([...row.children].map((b) => [b.dataset.action, b]))
+  for (const [index, o] of options.entries()) {
+    let b = previous.get(o.type)
+    if (!b) {
+      b = add(btn('', 'op'), icon(o.type), add(el('span'), el('b'), el('small')), el('kbd'))
+      b.dataset.action = o.type
     }
-  }
-  const job = me.jobs.find((j) => j.id === r && !j.done)
-  if (job && me.to === -1 && inReach(m, self, r))
-    option(
-      (bad ? '模拟检修' : '检修终端') + ' · ' + taskLabel(v.map, job),
-      () => openJob(job),
-      'primary',
-      Math.max(me.ready, job.until - v.elapsed),
-    )
-  if (!me.ghost && center) {
-    if (!v.bridge && m.bridge.includes(r)) option('展开浮桥', () => act('bridge'))
-    if (r === m.device[0] && [0, 2, 4].includes(v.map))
-      option(m.device[1], () => act('device'), '', v.deviceCD)
-  }
-  if (!me.ghost) {
-    const hatch = m.rooms[r]?.hatch
-    if (hatch) {
-      if (dist(self, hatch) <= 84)
-        option('暗道 → ' + m.rooms[hatch.to].label, () => act('tunnel'), 'secret', me.hatchCD)
-      else if (me.to === -1) option('走向暗道', () => routeTo(r, 'hatch'), 'secret', me.hatchCD)
+    previous.delete(o.type)
+    const disabled = !can() || !o.enabled
+    const signature = [o.label, o.hint, o.kind, o.key, o.target, o.job?.id, o.job?.step, disabled].join('/')
+    if (b.dataset.state !== signature) {
+      b.dataset.state = signature
+      b.className = 'op ' + o.kind
+      b.querySelector('b').textContent = o.label
+      b.querySelector('small').textContent = o.hint
+      b.querySelector('kbd').hidden = !o.key
+      b.querySelector('kbd').textContent = o.key || ''
+      b.dataset.key = o.key || ''
+      b.disabled = disabled
+      b.onclick = () => perform(o)
     }
-    if (center && !r && me.call && !v.jam) option('召集会议', () => act('call'))
-    if (center && m.gates.includes(r) && (bad || me.role === 'tech'))
-      option('跃迁', () => act('jump'), '', me.jump)
-    if (center && v.map === 3 && [1, 7].includes(r)) option('乘车', () => act('ride'), '', me.jump)
-    if (me.role === 'scan' || (v.map === 1 && center && !r))
-      option(
-        '扫描',
-        () => {
-          act('scan')
-          mapPanel()
-        },
-        '',
-        me.scan,
-      )
-    if (bad && !v.jam) option('制造故障', () => act('jam'), 'warn', v.jamCD)
+    if (row.children[index] !== b) row.insertBefore(b, row.children[index] || null)
   }
-  if (me.to !== -1) option('停止寻路', () => act('move', { x: 0, y: 0 }))
-  if (!options.length) option('查看地图', mapPanel)
-  const key = JSON.stringify(options) + can() + r + job?.id
-  if (key === actionKey) return
-  actionKey = key
-  topAction = options.find((o) => !o.delay)?.fn
-  $('.actions').replaceChildren(
-    ...options.map((o) => {
-      const b = btn(o.label + (o.delay ? ' ' + o.delay + 's' : ''), 'op ' + o.cls, o.fn)
-      b.disabled = !can() || !!o.delay
-      return b
-    }),
-  )
+  for (const b of previous.values()) b.remove()
 }
 function updateHud() {
   const r = roomOf(m, self),
@@ -429,17 +378,14 @@ function updateHud() {
     b.title = missionTitle(v.map, j, v.visual) + (j.next >= 0 ? ' → ' + m.rooms[j.next].label : '')
     b.disabled = j.done || !can()
     b.classList.toggle('done', j.done)
-    b.classList.toggle(
-      'focus',
-      !j.done && ((me.to === j.id && me.goal === 'station') || inReach(m, self, j.id)),
-    )
+    b.classList.toggle('focus', !j.done && r === j.id && inReach(m, self, j.id))
   }
   $('.place').textContent = r === -1 ? m.name + ' · 通道' : m.name + ' · ' + m.rooms[r].label
   $('.alert').hidden = !v.jam
   const alarm = $('.alert')
   if (alarm.dataset.repairs !== v.repairs.join()) {
     alarm.dataset.repairs = v.repairs.join()
-    alarm.replaceChildren(el('b'), ...v.repairs.map((i) => btn(m.rooms[i].label, '', () => routeTo(i))))
+    alarm.replaceChildren(el('b'), ...v.repairs.map((i) => btn(m.rooms[i].label, '', () => mapPanel(i))))
   }
   if (v.jam) alarm.firstChild.textContent = '抢修 ' + seconds(v.jam) + 's'
   const feed = $('.feed')
@@ -468,18 +414,14 @@ function updateHud() {
         ? '离子风暴'
         : fog > 0
           ? '孢子雾 · ' + m.rooms[fog].label
-          : me.to >= 0
-            ? '正在前往 ' +
-              m.rooms[me.to].label +
-              (me.goal === 'station' ? ' · 终端' : me.goal === 'hatch' ? ' · 暗道' : ' · 中央')
-            : me.role === 'rift'
-              ? '脉冲 ' +
-                (me.cd ? seconds(me.cd) + 's' : '就绪') +
-                (me.allies.length ? ' · 同伴 ' + me.allies[0] + ' 号' : '')
-              : '点击任务自动寻路'
+          : me.role === 'rift'
+            ? '脉冲 ' +
+              (me.cd ? seconds(me.cd) + 's' : '就绪') +
+              (me.allies.length ? ' · 同伴 ' + me.allies[0] + ' 号' : '')
+            : '点任务看位置 · 靠近后交互'
   actionRow()
   chart($('.mini canvas'), v.map, v, self)
-  if (modalType === 'map') chart($('.largeMap'), v.map, v, self, 'full')
+  if (modalType === 'map') chart($('.largeMap'), v.map, v, self, 'full', mapFocus)
   if (
     modalType === 'task' &&
     (!inReach(m, self, taskId) || !me.jobs.some((j) => j.id === taskId && !j.done) || !can())
@@ -643,8 +585,8 @@ window.addEventListener('keydown', (e) => {
     return
   }
   if (modalType) return
-  if (key === 'e') {
-    topAction?.()
+  if (key === 'e' || key === 'r') {
+    $('.op[data-key="' + key.toUpperCase() + '"]:enabled')?.click()
     return
   }
   if (['a', 'd', 's', 'w', 'arrowright', 'arrowleft', 'arrowup', 'arrowdown'].includes(key)) {
@@ -679,8 +621,7 @@ function accept(next) {
     close()
     scene = key
     actors = []
-    topAction = null
-    actionKey = voteKey = chatKey = ''
+    voteKey = chatKey = ''
     document.body.dataset.phase = v.phase
     world.hidden = v.phase !== 'run' || !me
     ;({ pick: initPick, intro, run: hud, meeting: council, result, end })[v.phase]()

@@ -27,6 +27,19 @@ const icons = {
   planet: '<circle cx="12" cy="12" r="8"/><path d="M4 12c-10 12 24-4 16-6M7 17c6-1 12-5 15-8"/>',
   close: '<path d="M5 5l14 14M19 5 5 19"/>',
   check: '<path d="M4 12l5 5L20 6"/>',
+  interact: '<circle cx="12" cy="12" r="6"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/>',
+  task: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M9 21h6m-3-4v4M7 9l2 2-2 2m5 0h4"/>',
+  report: '<path d="M5 19h14M3 22h18M6 19v-6a6 6 0 0112 0v6M12 1v2M3 5l2 2m16-2-2 2M12 11v3m0 2v.2"/>',
+  repair: '<path d="M14 3a6 6 0 00-4 8L3 18a2 2 0 003 3l7-7a6 6 0 008-7l-4 4-4-4 4-4z"/>',
+  call: '<path d="M2 10h5l13-6v16L7 14H2zM7 10v4l2 6H5l-1-6"/>',
+  bridge: '<path d="M2 14h20M5 5v15M19 5v15M5 6q7 12 14 0m-7 6v2"/>',
+  device: '<circle cx="12" cy="12" r="8"/><path d="M12 2v9m-6-6a9 9 0 1012 0" />',
+  tunnel: '<path d="M3 20v-9a9 9 0 0118 0v9zM7 20v-9a5 5 0 0110 0v9M10 11l2-2 2 2m-2-2v7"/>',
+  scan: '<circle cx="12" cy="12" r="9"/><path d="M12 12l7-7m-2 7a5 5 0 11-5-5"/>',
+  jump: '<path d="M3 12h16m-5-5 5 5-5 5M6 7a8 8 0 100 10"/>',
+  ride: '<rect x="5" y="3" width="14" height="15" rx="3"/><path d="M5 11h14m-10 3h.1m6 0h.1M8 18l-3 4m11-4 3 4"/>',
+  jam: '<path d="M3 4l18 16M2 8q3-3 6-3m5-1q5 0 9 4M5 12q4-4 8-3M9 16q3-3 6 0m-3 3h.1"/>',
+  disable: '<path d="M2 12h5l3-9 4 18 3-9h5"/>',
   locate: '<path d="M4 11l16-7-7 16-2-7z"/>',
 }
 export function icon(key) {
@@ -59,7 +72,7 @@ export function instructions(close) {
   const rows = [
     [
       '巡航组',
-      '点击任务直达设备，点地图到舱室中央。靠近终端完成 4 项检修。全队完成任务或投出所有潜伏者即胜利。',
+      '点任务查看位置，手动前往标记舱室。靠近终端完成 4 项检修。全队完成任务或投出所有潜伏者即胜利。',
     ],
     [
       '潜伏者',
@@ -83,7 +96,7 @@ export function instructions(close) {
     ],
     [
       '操作',
-      'WASD、方向键或左下摇杆移动。M 打开地图，E 触发右侧首个可用操作，Esc 关闭弹窗。点击右上角可调声音或返回房间。',
+      'WASD、方向键或左下摇杆移动。M 打开地图，E 执行标有 E 的现场操作，R 报告信标，技能和召集会议请单独点击，Esc 关闭弹窗。点击右上角可调声音或返回房间。',
     ],
   ]
   for (const [title, body] of rows) add(box, el('h3', '', title), el('p', '', body))

@@ -50,7 +50,7 @@ function deck(name, rule, hue, tint, names, coords, links, gates, critical, brid
 export const maps = [
   deck(
     '星环船坞',
-    '外环加速 · 可展开货运栈桥',
+    '调阅门禁 · 可展开货运栈桥',
     '#53e2ff',
     '#29436a',
     '调度厅 货运栈 信标塔 镜阵室 动力井 观测台 燃料仓 回收站 接驳桥',
@@ -175,6 +175,7 @@ export const maps = [
     [5, '驱散孢子'],
   ),
 ]
+export const reach = { center: 105, report: 118, pulse: 98, hatch: 84 }
 export const floor = (v) => (v.bridge ? maps[v.map].open : maps[v.map])
 export const contains = (r, p, inset = 0) => {
   const dx = Math.abs(p.x - r.x) - (r.w / 2 - r.curve),
@@ -200,11 +201,11 @@ export function clear(m, a, b) {
     if (!walkable(m, { x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n })) return false
   return true
 }
-export function route(m, p, to) {
+export function botPath(m, p, to) {
   if (to >= 100) {
     const room = to % 100
     if (clear(m, p, pointOf(m, to))) return [to]
-    const path = route(m, p, room)
+    const path = botPath(m, p, room)
     return path.length ? [...path, to] : []
   }
   if (clear(m, p, m.rooms[to])) return [to]
@@ -218,12 +219,12 @@ export function route(m, p, to) {
     }
   }
   if (start < 0) {
-    // A player may be behind a stack of cargo. Route via the room's clear inner ring.
+    // A bot may be behind a stack of cargo. Route via the room's clear inner ring.
     const room = roomOf(m, p)
     if (room < 0) return []
     const via = detour(m, p, m.rooms[room])
     if (!via.length) return []
-    return room === to ? via : [...via, ...route(m, m.rooms[room], to)]
+    return room === to ? via : [...via, ...botPath(m, m.rooms[room], to)]
   }
   const path = [start]
   while (path.at(-1) !== to) path.push(m.next[path.at(-1)][to])
@@ -259,7 +260,7 @@ export const roleNotes = {
 export const roleTeam = (r) => (r === 'rift' ? '潜伏者' : '巡航组')
 export { jobCode } from './missions.js'
 
-// Automatic waypoints are generated server-side. The client can only specify a room and goal.
+// Only the bot controller uses waypoints. Human input is a direction vector.
 export function pointOf(m, node) {
   if (typeof node === 'object') return node
   return node >= 200 ? m.rooms[node - 200].hatch : node >= 100 ? m.rooms[node - 100].stand : m.rooms[node]

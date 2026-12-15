@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { build } from 'esbuild'
 import driver from './rules.js'
+import { controls } from './actions.js'
 import { run } from './runtime.js'
 import { equipment, inReach, station, allocate } from './missions.js'
-import { maps, clear, walkable, roomOf, jobCode, dist, weather } from './maps.js'
+import { maps, botPath, floor, clear, walkable, roomOf, jobCode, dist, weather } from './maps.js'
 const range = (n) => Array.from({ length: n }, (_, i) => i + 1)
 function create(map = 0, seats = range(6), bots = []) {
   const s = driver.setup({ seats, bots })
@@ -27,6 +28,10 @@ function wait(s, ms) {
     ms -= d
   }
   return out
+}
+function planBot(s, p, node) {
+  p.path = botPath(floor(s), p, node)
+  p.motion = null
 }
 const go = (s, p, r) => Object.assign(p, { x: maps[s.map].rooms[r].x, y: maps[s.map].rooms[r].y })
 const atStation = (s, p, id) => Object.assign(p, station(maps[s.map], id))
@@ -80,14 +85,14 @@ test('gapped rosters, role counts, reconnect and spectator privacy', () => {
   }
 })
 for (const [map, m] of maps.entries()) {
-  test(m.name + ' · route every ordered pair of rooms without crossing walls', () => {
+  test(m.name + ' · bots route every ordered pair of rooms without crossing walls', () => {
     const s = create(map),
       a = s.actors[0]
     for (const origin of m.rooms)
       for (const target of m.rooms) {
         go(s, a, origin.id)
         s.left = 420000
-        step(s, 0, cmd(a.id, 'route', { to: target.id }))
+        planBot(s, a, target.id)
         for (let n = 0; n < 470 && a.path.length; n++) {
           step(s, 50)
           assert.ok(walkable(m, a))
@@ -137,10 +142,82 @@ test('server clock bounds speed, ignores invalid commands and stops stale motion
   )
   wait(s, 200)
   assert.equal(dist(p, stop), 0)
-  step(s, 0, cmd(1, 'route', { to: 2 }))
-  step(s, 100)
+  for (const goal of ['center', 'station', 'hatch']) {
+    const legacy = cmd(1, 'route', { to: 2, goal })
+    assert.equal(driver.action.safeParse(legacy.action).success, false)
+    step(s, 0, legacy)
+    step(s, 100)
+    assert.equal(dist(p, stop), 0)
+  }
+  assert.equal('to' in view(s, 1).me, false)
+  assert.equal('goal' in view(s, 1).me, false)
   step(s, 0, cmd(1, 'move', { x: 0, y: 0 }))
   assert.deepEqual(p.path, [])
+})
+test('all roles, ghosts, corridors and analog inputs share one walking speed', () => {
+  for (const [map, m] of maps.entries()) {
+    const s = create(map, range(12))
+    const lane = m.lanes
+      .map((l) => ({ x: l.x + (l.ux * l.length) / 2, y: l.y + (l.uy * l.length) / 2 }))
+      .find((p) => roomOf(m, p) === -1 && walkable(m, p))
+    assert.ok(lane)
+    for (const origin of [m.rooms[0], lane])
+      for (const ghost of [true, false]) {
+        for (const [x, y] of [
+          [1, 0],
+          [1, 1],
+          [0.1, 0],
+          [0.2, -0.3],
+        ]) {
+          for (const a of s.actors) Object.assign(a, { x: origin.x, y: origin.y, ghost })
+          step(s, 0, ...s.actors.map((a) => cmd(a.id, 'move', { x, y })))
+          step(s, 100)
+          for (const p of s.actors) assert.ok(Math.abs(dist(p, origin) - 22.5) < 1e-6, m.name + ' ' + p.role)
+          step(s, 0, ...s.actors.map((a) => cmd(a.id, 'move', { x: 0, y: 0 })))
+          step(s, 100)
+          for (const p of s.actors) assert.ok(Math.abs(dist(p, origin) - 22.5) < 1e-6)
+        }
+      }
+  }
+})
+test('manual walking speed stays constant across every deployed bridge', () => {
+  for (const [map, m] of maps.entries()) {
+    const s = create(map),
+      p = s.actors[0]
+    const [a, b] = m.bridge.map((i) => m.rooms[i])
+    go(s, p, a.id)
+    step(s, 0, cmd(p.id, 'bridge'))
+    const length = dist(a, b)
+    const v = { x: (b.x - a.x) / length, y: (b.y - a.y) / length }
+    for (let i = 0; i < Math.floor(length / 22.5); i++) {
+      const start = { ...p }
+      step(s, 0, cmd(p.id, 'move', v))
+      step(s, 100)
+      assert.ok(Math.abs(dist(p, start) - 22.5) < 1e-6, m.name)
+    }
+    const end = { ...p }
+    step(s, 0, cmd(p.id, 'move', { x: 0, y: 0 }))
+    step(s, 100)
+    assert.equal(dist(p, end), 0)
+  }
+})
+test('direction expires after exactly 340 ms and bot waypoints share the same distance budget', () => {
+  const s = create(),
+    [p, q] = s.actors
+  go(s, p, 0)
+  go(s, q, 0)
+  q.path = [
+    { x: 5, y: 0 },
+    { x: 10, y: 0 },
+    { x: 100, y: 0 },
+  ]
+  step(s, 0, cmd(p.id, 'move', { x: 1, y: 0 }))
+  step(s, 100)
+  assert.equal(p.x, q.x)
+  step(s, 240)
+  assert.equal(p.x, 76.5)
+  step(s, 100)
+  assert.equal(p.x, 76.5)
 })
 test('out-of-sight identities, roles, remote targets and cooldowns', () => {
   const s = create(),
@@ -377,7 +454,7 @@ for (const [map, m] of maps.entries()) {
       assert.ok(!inReach(m, r, r.id))
       const p = crew(s)[0]
       go(s, p, 0)
-      step(s, 0, cmd(p.id, 'route', { to: r.id, goal: 'station' }))
+      planBot(s, p, 100 + r.id)
       wait(s, 25000)
       assert.ok(inReach(m, p, r.id))
       const j = p.jobs[0]
@@ -395,7 +472,8 @@ for (const [map, m] of maps.entries()) {
     const [start, end] = m.bridge
     go(s, p, start)
     assert.ok(m.open.cost[start][end] < m.cost[start][end])
-    step(s, 0, cmd(p.id, 'bridge'), cmd(p.id, 'route', { to: end }))
+    step(s, 0, cmd(p.id, 'bridge'))
+    planBot(s, p, end)
     assert.equal(s.bridge - s.elapsed, 22000)
     wait(s, Math.round(dist(m.rooms[start], m.rooms[end]) / 0.45))
     assert.ok(walkable(m.open, p))
@@ -403,7 +481,7 @@ for (const [map, m] of maps.entries()) {
     step(s, 0, cmd(p.id, 'move', { x: 0, y: 0 }))
     wait(s, 22000)
     assert.ok(s.bridge > s.elapsed)
-    step(s, 0, cmd(p.id, 'route', { to: end }))
+    planBot(s, p, end)
     wait(s, 6000)
     assert.equal(roomOf(m, p), end)
     assert.equal(s.bridge, 0)
@@ -496,7 +574,7 @@ for (const [map, m] of maps.entries()) {
       go(s, p, r.id)
       step(s, 0, cmd(p.id, 'tunnel'))
       assert.equal(p.exit, -1)
-      step(s, 0, cmd(p.id, 'route', { to: r.id, goal: 'hatch' }))
+      planBot(s, p, 200 + r.id)
       wait(s, 1600)
       assert.ok(dist(p, r.hatch) < 1)
       Object.assign(observer, { x: p.x, y: p.y, scanUntil: s.elapsed + 5000, cd: 0 })
@@ -537,7 +615,7 @@ for (const [map, m] of maps.entries()) {
         if (!walkable(m, far)) continue
         Object.assign(p, far)
         s.left = 420000
-        step(s, 0, cmd(p.id, 'route', { to: r.id }))
+        planBot(s, p, r.id)
         wait(s, 4500)
         assert.ok(dist(p, r) < 1, JSON.stringify([r.label, b, p.x, p.y]))
       }
@@ -564,7 +642,7 @@ test('a meeting interrupts a passage and a new round cannot inherit its exit', (
   step(s, 0, cmd(p.id, 'tunnel'))
   assert.equal(p.exit, -1)
 })
-test('every terminal can route to every other on its map, including with the bridge deployed', () => {
+test('bots can travel from every terminal to every other on its map, including with the bridge deployed', () => {
   for (const [map, m] of maps.entries()) {
     const s = create(map),
       a = s.actors[0]
@@ -574,7 +652,7 @@ test('every terminal can route to every other on its map, including with the bri
           s.left = 420000
           s.bridge = active ? s.elapsed + 30000 : 0
           Object.assign(a, start.stand)
-          step(s, 0, cmd(a.id, 'route', { to: end.id, goal: 'station' }))
+          planBot(s, a, 100 + end.id)
           for (let i = 0; i < 55 && a.path.length; i++) step(s, 500)
           assert.ok(
             dist(a, end.stand) < 0.01 && inReach(m, a, end.id),
@@ -594,4 +672,96 @@ test('a stalled rescue times out and yields the correct team score', () => {
     out.scores.reduce((a, b) => a + b, 0),
     1,
   )
+})
+
+const buttons = (s, p) => controls(view(s, p.id), p.id)
+const button = (s, p, type) => buttons(s, p).find((o) => o.type === type)
+
+test('interaction controls explain range and wait time and stay usable by ghosts at the console', () => {
+  for (const [map, m] of maps.entries()) {
+    const s = create(map),
+      p = crew(s)[0],
+      j = p.jobs[0]
+    assert.deepEqual(controls(view(s), null), [])
+    go(s, p, 0)
+    assert.equal(button(s, p, 'call').enabled, false)
+    assert.match(button(s, p, 'call').hint, /冷却/)
+    assert.equal(button(s, p, 'report').key, 'R')
+    assert.equal(button(s, p, 'report').enabled, false)
+    wait(s, 8100)
+    assert.ok(button(s, p, 'call').enabled)
+    assert.equal(button(s, p, 'call').key, undefined)
+    go(s, p, j.id)
+    wait(s, 50)
+    assert.equal(button(s, p, 'task').hint, '靠近终端')
+    atStation(s, p, j.id)
+    assert.match(button(s, p, 'task').hint, /等待/)
+    wait(s, 1100)
+    assert.ok(button(s, p, 'task').enabled)
+    assert.equal(button(s, p, 'task').key, 'E')
+    p.ghost = true
+    assert.deepEqual(
+      buttons(s, p).map((o) => o.type),
+      ['task'],
+    )
+    go(s, p, 0)
+    assert.equal(button(s, p, 'task'), undefined)
+    assert.equal(button(s, p, 'interact').enabled, false)
+    const lane = m.lanes[0]
+    Object.assign(p, {
+      x: lane.x + (lane.ux * lane.length) / 2,
+      y: lane.y + (lane.uy * lane.length) / 2,
+      ghost: false,
+    })
+    assert.ok(buttons(s, p).length >= 2)
+  }
+})
+test('all five maps expose usable local facilities without leaking a hatch destination at range', () => {
+  for (const [map, m] of maps.entries()) {
+    const s = create(map),
+      p = s.actors.find((a) => a.role === 'tech')
+    for (const [room, type] of [
+      [m.bridge[0], 'bridge'],
+      [m.gates[0], 'jump'],
+      [m.device[0], ['device', 'scan', 'device', 'ride', 'device'][map]],
+    ]) {
+      go(s, p, room)
+      assert.ok(button(s, p, type).enabled, m.name + type)
+    }
+    for (const r of m.rooms.filter((r) => r.hatch)) {
+      go(s, p, r.id)
+      assert.equal(button(s, p, 'tunnel').hint, '靠近格栅')
+      Object.assign(p, { x: r.hatch.x, y: r.hatch.y })
+      assert.equal(button(s, p, 'tunnel').hint, '→ ' + m.rooms[r.hatch.to].label)
+    }
+    step(s, 0, cmd(p.id, 'tunnel'))
+    assert.deepEqual(buttons(s, p), [])
+    wait(s, 2100)
+    assert.equal(button(s, p, 'tunnel').enabled, false)
+    assert.match(button(s, p, 'tunnel').hint, /冷却/)
+  }
+})
+test('pulse, disruption and report have separate controls and only a local repair takes E', () => {
+  const s = create(),
+    enemy = bad(s),
+    [victim, witness] = crew(s)
+  wait(s, 21000)
+  for (const a of [enemy, victim, witness]) go(s, a, 0)
+  const pulse = button(s, enemy, 'disable')
+  assert.ok(pulse.enabled)
+  assert.equal(pulse.key, undefined)
+  assert.ok(button(s, enemy, 'jam').enabled)
+  assert.equal(button(s, enemy, 'jam').key, undefined)
+  assert.equal(button(s, witness, 'disable'), undefined)
+  step(s, 0, cmd(enemy.id, 'disable', { target: victim.id }), cmd(enemy.id, 'jam'))
+  assert.ok(button(s, witness, 'report').enabled)
+  assert.equal(button(s, witness, 'call').enabled, false)
+  assert.equal(button(s, victim, 'report'), undefined)
+  go(s, witness, s.repairs[0])
+  const fix = button(s, witness, 'repair')
+  assert.equal(fix.key, 'E')
+  assert.ok(fix.enabled)
+  assert.equal(button(s, witness, 'report').enabled, false)
+  step(s, 0, cmd(witness.id, 'repair'))
+  assert.equal(button(s, witness, 'repair'), undefined)
 })

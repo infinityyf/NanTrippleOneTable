@@ -43,8 +43,16 @@ async (page) => {
         await x.button('地图 M').click()
         const map = x.frame.locator('.largeMap')
         await map.click()
+        if (!(await map.isVisible())) throw Error('map click selected a destination')
+        await x.button('关闭').click()
+        const key = ['w', 'd', 's', 'a'][x.seat - 1]
+        await x.p.keyboard.down(key)
+        await x.p.waitForTimeout(x.seat % 2 ? 410 : 620)
+        await x.p.keyboard.up(key)
       }),
     )
+    await shot(villain, 'abilities')
+    await shot(team[1], 'controls-phone')
     const pulse = villain.button(/脉冲 · /)
     await pulse.click(wait)
     const victim = await Promise.any(
@@ -54,7 +62,9 @@ async (page) => {
       }),
     )
     const reporter = team.find((x) => x !== villain && x !== victim)
-    await reporter.button('报告信标').click()
+    await reporter.frame.locator('[data-action="report"]:enabled').waitFor(wait)
+    await shot(reporter, 'report')
+    await reporter.p.keyboard.press('r')
     await reporter.frame.locator('input').fill('我在调度厅看到 ' + villain.seat + ' 号。')
     await reporter.button('发送').click()
     await watch.frame.getByText(/我在调度厅看到/).waitFor(wait)

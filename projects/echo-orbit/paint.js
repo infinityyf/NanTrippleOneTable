@@ -189,7 +189,7 @@ function fit(m, w, h, pad) {
   const k = Math.min((w - 2 * pad) / (right - left), (h - 2 * pad) / (bottom - top))
   return { k, x: w / 2 - ((left + right) * k) / 2, y: h / 2 - ((top + bottom) * k) / 2 }
 }
-export function chart(canvas, map, v, self, mode = 'mini') {
+export function chart(canvas, map, v, self, mode = 'mini', focus = -1) {
   const m = maps[map],
     big = mode === 'full',
     thumb = mode === 'card'
@@ -243,6 +243,7 @@ export function chart(canvas, map, v, self, mode = 'mini') {
       color,
       big ? 3 : 2,
     )
+    if (big && focus === r.id) box(c, a - rw / 2 - 8, b - rh / 2 - 8, rw + 16, rh + 16, 18, null, ice, 5)
     if (!big && job) orb(c, a, b, 7, gold, ink, 2)
     if (big) {
       words(c, r.label, a, b - 8, color, 26)
@@ -277,7 +278,6 @@ export function chart(canvas, map, v, self, mode = 'mini') {
     orb(c, px, py, big ? 13 : 10, ice, ink, 3)
     orb(c, px, py, big ? 7 : 5, '#0087df')
   }
-  return (u, v) => m.rooms.find((r) => Math.abs(u - point(r)[0]) <= 78 && Math.abs(v - point(r)[1]) <= 46)
 }
 function prop(c, x, y, kind, hue) {
   c.save()
