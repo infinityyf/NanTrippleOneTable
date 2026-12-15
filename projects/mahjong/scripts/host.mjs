@@ -8,7 +8,7 @@ const origin = 'http://127.0.0.1:' + Number(process.env.PORT || 16702)
 const base = origin + '/api/v1/'
 import { readFileSync } from 'node:fs'
 const game = { id: 'mahjong', version: JSON.parse(readFileSync('game.json')).version }
-const out = 'output/porcelain/host-' + Number(process.env.PORT || 16702) + '/'
+const out = 'output/motion/host-' + Number(process.env.PORT || 16702) + '/'
 mkdirSync(out, { recursive: true })
 const browser = await chromium.launch({
   channel: process.env.BROWSER || 'chrome',
@@ -25,6 +25,9 @@ async function launch(i, copy = false) {
   const c = await browser.newContext({
     viewport: { width: i === 3 ? 884 : 1360, height: i === 3 ? 444 : 820 },
     locale: 'zh-CN',
+    ...(i === 1 && process.argv.includes('--record')
+      ? { recordVideo: { dir: out + 'live', size: { width: 1360, height: 820 } } }
+      : {}),
   })
   await c.exposeBinding('noteAudio', (_, kind) => played.push([i, kind]))
   await c.addInitScript(() => {
@@ -241,8 +244,29 @@ async function room() {
   await start()
   await Promise.all(users.map((u, i) => enter(u, i !== 4)))
   await snap(a, 'start')
+  await Promise.all(
+    users.map((u) =>
+      u.frame.locator('#board').evaluate((board) => {
+        const record = () => {
+          const phase = board.dataset.motion
+          if (window.motionStages.at(-1) !== phase) window.motionStages.push(phase)
+        }
+        window.motionStages = []
+        new MutationObserver(record).observe(board, { attributes: true, attributeFilter: ['data-motion'] })
+        record()
+      }),
+    ),
+  )
   await pick(a, 'classic')
   await Promise.all(users.map((u) => u.frame.locator('.seat').first().waitFor()))
+  await a.frame.locator('#skip-deal').waitFor()
+  await a.page.screenshot({ path: out + 'shuffle.png' })
+  await Promise.all(users.map((u) => u.frame.locator('#board[data-motion="idle"]').waitFor()))
+  for (const u of users) {
+    const stages = await u.frame.locator('#board').evaluate(() => window.motionStages)
+    console.log('opening', u.i, stages.join(' '))
+    assert.ok(stages.includes('wash') && stages.includes('deal') && stages.at(-1) === 'idle')
+  }
   await screenshotTable(a)
   await snap(a, 'opening')
   const views = await Promise.all(users.map(read))
@@ -329,8 +353,23 @@ try {
   } else {
     await interaction()
     await finish(users.slice(0, 4), { ui: true })
+    const stages = await users[0].frame.locator('#board').evaluate(() => window.motionStages)
+    assert.ok(stages.includes('draw') && stages.includes('discard'))
+    console.log(
+      'observed live motion',
+      Object.fromEntries(['discard', 'draw'].map((type) => [type, stages.filter((p) => p === type).length])),
+    )
     await users[0].frame.locator('.summary').waitFor()
     await snap(users[0], 'settled')
+    if (process.argv.includes('--record')) {
+      const video = users[0].page.video()
+      await users[0].page.close()
+      await video.saveAs(out + 'local-match.webm')
+      users[0].page = await users[0].c.newPage()
+      users[0].frame = users[0].page.frameLocator('iframe')
+      users[0].page.setDefaultTimeout(12000)
+      users[0].page.on('pageerror', (e) => issues.push(e.message))
+    }
     const [a, b, c, d, e] = users
     await guard(b, 'seat', { seat: null })
     await guard(c, 'seat', { seat: 2 })
@@ -377,6 +416,8 @@ try {
     await start()
     await enter(a)
     await pick(a, 'classic')
+    await a.frame.locator('#board[data-motion="idle"]').waitFor()
+    await snap(a, 'bots')
     assert.equal((await read(a)).players.filter((p) => p.bot).length, 3)
     await finish([a], { bots: true })
     await guard(a, 'close')

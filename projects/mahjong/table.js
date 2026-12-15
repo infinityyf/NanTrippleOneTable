@@ -1,5 +1,6 @@
 import { faces } from './art.js'
-import { range } from './tiles.js'
+import { arrange } from './layout.js'
+import { opening, timing, turn } from './motion.js'
 const vert = `#version 300 es
 in vec3 point,normal;
 in vec4 item;
@@ -50,7 +51,7 @@ void main(){
  vec2 pt=abs(uv-.5)*vec2(1.,1.35);
  float edge=min(.5-pt.x,.675-pt.y);
  // Warm porcelain with a cooler reflected tint toward the table.
- float shade=smoothstep(-.32,.30,z);
+ float shade=smoothstep(-.32,.30,height>0.?abs(z):z);
  vec3 bone=mix(vec3(.73,.66,.55),vec3(.963,.942,.886),.34+.66*shade);
  bone+=.027*(.6-uv.y)-.045*smoothstep(.15,.77,uv.x)*uv.y;
  bone-=vec3(.055,.052,.043)*(1.-smoothstep(.018,.125,edge));
@@ -58,7 +59,7 @@ void main(){
  jade+=vec3(.04,.142,.151)*(.93-uv.y);
  vec3 base=mix(bone,jade,seam);
  base=mix(base,vec3(.98,.78,.39),trim*.85);
- if(back&&z>.24){
+ if(height>.24){
    vec2 q=pt-vec2(.39,.565);
    float rim=length(max(q,0.))+min(max(q.x,q.y),0.)-.048;
    base*=1.-.32*band(rim,.0,.014);
@@ -66,9 +67,9 @@ void main(){
    base+=vec3(.035,.08,.072)*(1.-smoothstep(-.24,.37,uv.x+.48*uv.y-.60));
  }
  float sheen=smoothstep(.135,.21,view)*(1.-smoothstep(.39,.62,view));
- float front=smoothstep(.21,.32,z);
+ float front=smoothstep(.21,.32,abs(z));
  vec3 tinted=base*(.695+.267*light+.042*view);
- tinted*=.88+.12*smoothstep(-.32,-.08,z);
+ tinted*=.88+.12*smoothstep(-.32,-.08,height>0.?abs(z):z);
  tinted+=.025*vec3(.43,.9,.85)*(1.-front);
  // Two broad studio panels, a narrower rim and a soft edge reflection.
  float key=pow(max(0.,dot(N,normalize(vec3(-.31,.045,.95)))),33.);
@@ -76,7 +77,7 @@ void main(){
  float top=pow(max(0.,dot(N,normalize(vec3(.0,-.39,.93)))),31.);
  vec3 reflections=vec3(1.,.982,.896)*(.31*key+.23*top+.16*fill+.06*sheen);
  reflections+=vec3(.078,.094,.097)*pow(1.-view,3.);
- if(!back){
+ if(!back&&z>.2){
   // Premultiplied pattern with a shadow inside the upper lip and a
   // polished lower lip. Mips are isolated per tile, including at distance.
   vec2 coord=uv;
@@ -105,6 +106,7 @@ void main(){
 // Six rounded faces, shared by every tile. The bevel has its own normals.
 function geometry() {
   const mesh = [],
+    indices = [],
     limits = [0.5, 0.675, 0.32],
     radius = 0.096
   const grid = limits.map((x) => [
@@ -132,16 +134,19 @@ function geometry() {
         const n = diff.map((x) => x / len)
         return [...core.map((x, k) => x + radius * n[k]), ...n]
       }
+      const base = mesh.length / 6
+      for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) mesh.push(...at(i, j))
       for (let i = 0; i < 7; i++)
         for (let j = 0; j < 7; j++) {
-          const a = at(i, j),
-            b = at(i + 1, j),
-            c = at(i + 1, j + 1),
-            d = at(i, j + 1)
-          mesh.push(...a, ...b, ...c, ...a, ...c, ...d)
+          const a = base + i * 8 + j,
+            b = a + 8,
+            c = b + 1,
+            d = a + 1
+          if (sign === 1) indices.push(a, b, c, a, c, d)
+          else indices.push(a, c, b, a, d, c)
         }
     }
-  return new Float32Array(mesh)
+  return { mesh: new Float32Array(mesh), indices: new Uint16Array(indices) }
 }
 function gpu(canvas, art) {
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true, preserveDrawingBuffer: true })
@@ -166,7 +171,9 @@ function gpu(canvas, art) {
     gl.vertexAttribPointer(a, len, gl.FLOAT, false, step, offset)
     gl.vertexAttribDivisor(a, div)
   }
-  const mesh = geometry()
+  const { mesh, indices } = geometry()
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW)
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
   gl.bufferData(gl.ARRAY_BUFFER, mesh, gl.STATIC_DRAW)
   attr('point', 3, 24, 0, 0)
@@ -193,6 +200,8 @@ function gpu(canvas, art) {
   gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
   for (const param of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
     gl.texParameteri(target, param, gl.CLAMP_TO_EDGE)
+  gl.enable(gl.CULL_FACE)
+  gl.frontFace(gl.CW)
   gl.enable(gl.DEPTH_TEST)
   gl.depthFunc(gl.LEQUAL)
   return (data, w, h) => {
@@ -200,7 +209,7 @@ function gpu(canvas, art) {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     gl.uniform2f(gl.getUniformLocation(prog, 'size'), w, h)
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW)
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, mesh.length / 6, data.length / 8)
+    gl.drawElementsInstanced(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0, data.length / 8)
   }
 }
 
@@ -254,196 +263,170 @@ export function porcelain(ctx, x, y, a, t, rot = 0, tilt = 0.275, light = 0) {
   ctx.restore()
 }
 
-export const side = (v, i) => {
-  const seats = v.data.seats,
-    n = seats.length
-  const offset = (seats.indexOf(i) - Math.max(0, seats.indexOf(v.me.seat)) + n) % n
-  return n === 2 ? 2 * offset : n === 3 && offset === 2 ? 3 : offset
-}
-export function table(canvas, bg, shadow, hits, choose) {
+export { side } from './layout.js'
+export function table(canvas, bg, shadow, hits, choose, knock = () => {}) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  let hover = -1
-  const rises = []
-  const art = faces(),
-    renderer = gpu(canvas, art),
-    shade = shadow.getContext('2d')
+  const renderer = gpu(canvas, faces())
+  const shade = shadow.getContext('2d')
   const ctx = renderer ? null : canvas.getContext('2d')
+  const skip = document.getElementById('skip-deal')
+  const body = document.body
+  const rises = []
   let current,
+    layout,
     selected = [],
+    hover = -1,
     animation = 0,
-    width,
-    height,
-    density,
-    targets = [],
-    event = 0,
-    started = -1
+    density = 1
+  let start = 0,
+    queue = [],
+    remembered = null,
+    phase = 'idle',
+    last = 0
+  const shadows = new Map()
   canvas.dataset.renderer = renderer ? 'WebGL2' : 'Canvas2D'
+  canvas.dataset.motion = phase
   function size() {
     const w = innerWidth,
       h = innerHeight,
       d = Math.min(2, devicePixelRatio)
-    if (width === w && height === h && density === d) return
-    width = w
-    height = h
+    if (layout?.w === w && layout?.h === h && density === d) return
     density = d
-    for (const c of [bg, canvas, shadow]) {
+    for (const c of [canvas, shadow]) {
       c.width = Math.round(w * d)
       c.height = Math.round(h * d)
     }
-
     shade.setTransform(d, 0, 0, d, 0, 0)
     ctx?.setTransform(d, 0, 0, d, 0, 0)
+    shadows.clear()
+  }
+  function state(next) {
+    if (phase === next) return
+    phase = next
+    canvas.dataset.motion = next
+    const intro = ['wash', 'stack', 'deal', 'turn'].includes(next)
+    if (intro) body.dataset.dealing = next
+    else delete body.dataset.dealing
+    if (skip) skip.hidden = !intro
+    const actions = document.getElementById('actions')
+    if (actions) actions.inert = intro
+    hits.inert = next !== 'idle'
+  }
+  function stop() {
+    queue = []
+    state('idle')
+    cancelAnimationFrame(animation)
   }
   function paint(now) {
-    if (!current) return
-    size()
-    const v = current,
-      q = v.data,
-      w = width,
-      h = height,
-      small = w < h * 1.14
-    const cx = w / 2,
-      cy = 0.455 * h,
-      unit = Math.min(h, w * 0.985),
-      data = []
+    cancelAnimationFrame(animation)
+    const dt = Math.max(0, Math.min(56, now - last))
+    last = now
+    while (queue.length && now - start >= queue[0].duration) {
+      start += queue.shift().duration
+    }
+    const seq = queue[0],
+      ms = Math.max(0, now - start)
+    if (seq) {
+      state(
+        seq.intro
+          ? ms < timing.wash
+            ? 'wash'
+            : ms < timing.deal
+              ? 'stack'
+              : ms < timing.turn
+                ? 'deal'
+                : 'turn'
+          : seq.discard && ms < 350
+            ? 'discard'
+            : seq.draw && ms >= seq.delay
+              ? 'draw'
+              : 'move',
+      )
+      let hit = false
+      while (seq.cues.length && seq.cues[0] <= ms) {
+        const cue = seq.cues.shift()
+        if (ms - cue < 90) hit = true
+      }
+      if (hit && !document.hidden) knock(phase)
+    } else state('idle')
+    const { w, h, cx, cy } = layout
     shade.clearRect(0, 0, w, h)
     ctx?.clearRect(0, 0, w, h)
-    targets = []
-    let moving = false
-    const time = Math.min(1, Math.max(0, (now - started) / 265))
-    function tile(x, y, a, t, rot = 0, tilt = 0, lift = 0, light = 0) {
-      const z = 0.31 * a + lift,
-        worldY = (y - cy + 0.57236 * z) / 0.82
-      data.push(x - cx, worldY, z, a, rot, tilt, t, light)
-      contact(shade, x, y, a, rot, tilt, lift, light, density)
-      if (ctx) porcelain(ctx, x, y, a, t, rot, tilt, light)
-    }
-    const last = q.events.findLast((e) => e.kind === '出牌')
-    // Shared physical tile dimensions for the walls, racks, calls and rivers.
-    // Only the interactive hand at the bottom is enlarged for pointing.
-    const pitch = unit * 0.039,
-      step = pitch * 1.022
-    const river = pitch * Math.min(1, 4 / Math.max(4, ...q.players.map((p) => Math.ceil(p.river.length / 6))))
-    const rackDistance = Math.min(w * 0.423, unit * 0.565)
-    const stacks = Math.ceil(q.left / 2)
-    for (const j of range(4)) {
-      const sign = j > 1 ? -1 : 1,
-        vertical = j % 2
-      const cells = Math.min(18, Math.ceil((stacks - j) / 4))
-      for (let u = 0; u < cells; u++) {
-        const off = (u - (cells - 1) / 2) * step
-        const x = vertical ? cx + sign * Math.min(w * 0.337, unit * 0.414) : cx + off
-        const y = vertical ? cy + off * 0.82 : cy + sign * unit * 0.297
-        tile(x, y, pitch, -1, (-j * Math.PI) / 2)
-        if ((u * 4 + j) * 2 + 1 < q.left)
-          tile(x, y - pitch * 0.363, pitch, -1, (-j * Math.PI) / 2, 0, pitch * 0.64)
-      }
-    }
-    for (const p of q.players) {
-      const j = side(v, p.seat),
-        angle = (-j * Math.PI) / 2,
-        cos = Math.cos(angle),
-        sin = Math.sin(angle)
-      const orient = (dx, dy) => [cx + dx * cos - dy * sin, cy + (dy * cos + dx * sin) * 0.82]
-      p.river.forEach((t, k) => {
-        const ix = k % 6,
-          iy = Math.floor(k / 6)
-        const [x, y] = orient((ix - 2.5) * river * 1.042, unit * 0.142 + iy * river * 1.46)
-        const recent = last?.seat === p.seat && last.tile === t && k === p.river.length - 1
-        const f = recent && event === last.id ? 1 - time : 0
-        tile(
-          x + f * f * -sin * unit * 0.16,
-          y + f * f * cos * unit * 0.135,
-          river,
-          t,
-          angle,
-          0,
-          Math.sin(f * Math.PI) * river * 1.9,
-          recent ? 0.85 : 0,
-        )
-      })
-      const local = v.me.seat === p.seat
-      const shown = p.melds.flatMap((g) => (g.tiles.length ? g.tiles : [-1, -1, -1, -1]))
-      const rowLength = p.count + shown.length
-      const dist = j % 2 ? rackDistance : unit * (j === 2 && w <= 1.6 * h ? 0.45 : 0.478)
-      if (!local) {
-        for (let k = 0; k < p.count; k++) {
-          const dx = (k - (rowLength - 1) / 2) * step
-          tile(...orient(dx, dist), pitch, -1, angle)
-        }
-      }
-      for (const [k, t] of shown.entries()) {
-        if (!local) tile(...orient((k + p.count - (rowLength - 1) / 2 + 0.45) * step, dist), pitch, t, angle)
-      }
-    }
-    if (!v.me.seat) {
-      // Public layout already contains four racks of backs.
-    } else if (q.hand.length) {
-      const n = q.hand.length
-      const melds = q.players.find((p) => p.seat === v.me.seat).melds
-      const span = melds.reduce((l, g) => l + (g.tiles.length || 4) + 0.35, 0)
-      const width = w * (small ? 0.966 : 0.92)
-      const avail = width - (span ? step * (span + 0.62) : 0)
-      const a = Math.min(avail / (n * 1.025 + 0.36), width / (14 * 1.025 + 0.36), h * 0.112)
-      const offset = span ? (step * (span + 0.62)) / 2 : 0
-      const y = h - Math.max(h * 0.106, a * 0.93)
-      let left = cx - offset + ((n * 1.025 + 0.36) * a) / 2 + step
-      for (const g of melds) {
-        for (const t of g.tiles.length ? g.tiles : [-1, -1, -1, -1]) {
-          tile(left, y, pitch, t)
-          left += step
-        }
-        left += step * 0.35
-      }
-      const gap = q.drawn !== null ? 0.28 : 0
-      for (const [k, t] of q.hand.entries()) {
-        const x = cx - offset + ((k - (n - 1) / 2) * 1.025 + (k === n - 1 ? gap : 0) - gap / 2) * a
+    const items = seq ? seq.sample(ms) : layout.tiles
+    const data = []
+    let active = false
+    if (ctx && seq) items.sort((a, b) => a.lift - b.lift || a.y - b.y)
+    for (const p of items) {
+      const { x, a, rot, tilt, t, k } = p
+      let { y, lift, light } = p
+      if (p.local && !seq) {
         const up = selected.includes(k)
-        const f =
-          q.drawn !== null && k === n - 1 && event === q.events.findLast((e) => e.kind === '摸牌')?.id
-            ? 1 - time
-            : 0
         const target = up ? 0.228 : k === hover ? 0.097 : 0
-        const was = rises[k] ?? 0
-        const nowUp = (rises[k] =
-          reduced.matches || Math.abs(target - was) < 0.003 ? target : was + 0.36 * (target - was))
-        if (nowUp !== target) moving = true
-        const dy = a * nowUp
-        tile(
-          x + f * a * 0.37,
-          y - dy - f * a * 0.29,
-          a,
-          t,
-          0,
-          0.228,
-          dy + f * a * 0.24,
-          up ? 0.9 : k === hover ? 0.36 : 0,
-        )
-        const extra = up ? a * 0.228 : 0
-        targets.push({ x: x - a * 0.51, y: y - a * 0.75 - extra, w: a * 1.02, h: a * 1.53 + extra, k, t })
+        const prev = rises[k] || 0
+        const rise = (rises[k] =
+          reduced.matches || Math.abs(target - prev) < 0.002
+            ? target
+            : prev + (target - prev) * (1 - Math.exp(-dt / 39)))
+        if (target !== rise) active = true
+        lift += a * rise
+        y -= a * rise
+        light = up ? 0.9 : k === hover ? 0.36 : 0
+      }
+      const z = 0.32 * a + lift
+      data.push(x - cx, (y - cy + 0.57236 * z) / 0.82, z, a, rot, tilt, t, light)
+      // Reuse soft contact masks across frames. Airborne tiles cast a more
+      // diffuse, offset shadow, with their contact tightening on landing.
+      const key = (light ? 2 : 0) + (lift > a * 0.72 ? 1 : 0)
+      if (!shadows.has(key)) {
+        const sprite = document.createElement('canvas')
+        sprite.width = sprite.height = 256
+        contact(sprite.getContext('2d'), 128, 128, 80, 0, 0, (key % 2) * 72, light, 1)
+        shadows.set(key, sprite)
+      }
+      shade.save()
+      shade.translate(x, y + lift * 0.33)
+      shade.rotate(rot)
+      shade.globalAlpha = Math.max(0.31, 1 - (lift / a) * 0.22)
+      shade.drawImage(shadows.get(key), -1.6 * a, -1.6 * a, 3.2 * a, 3.2 * a)
+      shade.restore()
+      if (ctx) {
+        const flip = tilt < -0.06
+        if (flip) {
+          const angle = tilt - 0.609
+          ctx.save()
+          ctx.translate(x, y)
+          ctx.rotate(rot)
+          ctx.scale(1, 0.39 + 0.61 * Math.abs(Math.cos(angle)))
+          porcelain(ctx, 0, 0, a, Math.cos(angle) < 0 ? -1 : t, 0, 0, light)
+          ctx.restore()
+        } else porcelain(ctx, x, y, a, t, rot, tilt, light)
       }
     }
     renderer?.(data, w, h)
-    if (time < 1 || moving) animation = requestAnimationFrame(paint)
+    if (active || seq) animation = requestAnimationFrame(paint)
   }
-  function refresh() {
-    if (!current) return
-    cancelAnimationFrame(animation)
-    paint(performance.now())
+  function controls() {
     hits.replaceChildren()
-    for (const r of targets) {
+    for (const r of layout.targets) {
       const b = document.createElement('button')
       b.className = 'hit'
       b.ariaLabel = choose.nameOf(r.t)
       b.dataset.tile = r.t
       b.dataset.index = r.k
-      b.ariaPressed = String(selected.includes(r.k))
+      const up = selected.includes(r.k)
+      b.ariaPressed = String(up)
+      const extra = up ? r.w * 0.224 : 0
       b.disabled =
         !current.canAct ||
         !current.data.actions.some((a) => a.type === 'swap' || (a.type === 'discard' && a.tile === r.t))
-      Object.assign(b.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' })
+      Object.assign(b.style, {
+        left: r.x + 'px',
+        top: r.y - extra + 'px',
+        width: r.w + 'px',
+        height: r.h + extra + 'px',
+      })
       const focus = (i) => {
-        if (b.disabled || i === hover) return
+        if (b.disabled || i === hover || queue.length) return
         hover = i
         cancelAnimationFrame(animation)
         animation = requestAnimationFrame(paint)
@@ -456,26 +439,101 @@ export function table(canvas, bg, shadow, hits, choose) {
         if (b.matches(':focus-visible')) focus(r.k)
       }
       b.onblur = () => focus(-1)
-      b.onclick = () => choose(r.k)
+      b.onclick = () => {
+        if (!queue.length) choose(r.k)
+      }
       hits.append(b)
     }
   }
-  addEventListener('resize', refresh)
-  return (v, selection) => {
-    const previous = current?.data.events.at(-1)?.id
-    if (current?.data.hand.join() !== v.data.hand.join() || !v.canAct) {
+  function finish() {
+    stop()
+    if (current) paint(performance.now())
+  }
+  if (skip) skip.onclick = finish
+  reduced.addEventListener('change', finish)
+  document.addEventListener('visibilitychange', finish)
+  addEventListener('resize', () => {
+    if (!current) return
+    if (layout.w === innerWidth && layout.h === innerHeight && density === Math.min(2, devicePixelRatio))
+      return
+    size()
+    layout = arrange(current, innerWidth, innerHeight)
+    // Re-project both endpoints at the current time. Orientation changes
+    // must neither skip the last frames nor play the intro a second time.
+    for (const m of queue) {
+      const from = m.before && arrange(m.before, innerWidth, innerHeight)
+      const to = arrange(m.after, innerWidth, innerHeight)
+      const next = m.intro ? opening(m.after, to) : turn(from, to, m.events, m.chosen)
+      m.sample = next.sample
+    }
+    controls()
+    paint(performance.now())
+  })
+  return (v, selection, reset = false) => {
+    const q = v.data,
+      prev = current?.data
+    const now = performance.now()
+    size()
+    const next = arrange(v, innerWidth, innerHeight)
+    if (
+      current !== v &&
+      remembered &&
+      (reset ||
+        !prev ||
+        v.matchId !== current.matchId ||
+        v.me.seat !== current.me.seat ||
+        prev.round !== q.round)
+    )
+      remembered = null
+    const seen = prev?.events.at(-1)?.id ?? 0
+    const incoming = q.events.filter((e) => e.id > seen)
+    const openingEvent = incoming.find((e) => e.kind === '开局')
+    if (
+      reset ||
+      !current ||
+      current.matchId !== v.matchId ||
+      current.me.seat !== v.me.seat ||
+      current.me.id !== v.me.id ||
+      reduced.matches ||
+      document.hidden ||
+      v.status !== 'active' ||
+      ['choose', 'between', 'done'].includes(q.phase) ||
+      (!v.canAct && current.canAct) ||
+      (incoming.length && incoming[0].id !== seen + 1)
+    ) {
+      stop()
+    } else if (
+      openingEvent &&
+      q.round !== prev.round &&
+      q.players.every((p) => !p.river.length && !p.melds.length)
+    ) {
+      stop()
+      queue.push({ ...opening(v, next), intro: true, after: v })
+      start = performance.now()
+    } else if (incoming.some((e) => e.kind !== '聊天')) {
+      const discardCount = incoming.filter((e) => e.kind === '出牌').length
+      // Several bots can move while the wall is being built. Preserve the
+      // opening, bound the live backlog and always allow skipping to the current view.
+      if (queue.length >= (queue[0]?.intro ? 7 : 3) || discardCount > 1 || q.round !== prev.round) stop()
+      if (discardCount <= 1 && q.round === prev.round) {
+        const plan = turn(layout, next, incoming, remembered ?? selected)
+        if (plan.duration) {
+          if (!queue.length) start = now
+          else if (!queue[0].intro) start = Math.min(start, now - queue[0].duration + 115)
+          queue.push({ ...plan, before: current, after: v, events: incoming, chosen: remembered ?? selected })
+        }
+      }
+    }
+    if (prev?.hand.join() !== q.hand.join() || !v.canAct || queue.length) {
       rises.length = 0
       hover = -1
     }
+    if (reset || prev?.hand.join() !== q.hand.join() || !v.canAct || q.phase !== 'play') remembered = null
+    else if (selection.length === 1) remembered = [...selection]
     current = v
-    selected = selection
-    const recent =
-      v.data.events.findLast((e) => e.kind === '出牌' && e.id > previous) ||
-      v.data.events.findLast((e) => e.kind === '摸牌' && e.id > previous)
-    if (recent && !reduced.matches) {
-      event = recent.id
-      started = performance.now()
-    }
-    refresh()
+    layout = next
+    selected = [...selection]
+    paint(performance.now())
+    controls()
   }
 }

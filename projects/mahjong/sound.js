@@ -47,6 +47,14 @@ function click(frequency, offset, length, volume) {
   osc.start(time)
   osc.stop(time + length)
 }
+export function tileSound(phase) {
+  if (!enabled || !unlocked || document.hidden) return
+  const softness = phase === 'wash' ? 0.33 : phase === 'stack' ? 0.78 : 0.53
+  const f = phase === 'wash' ? 842 : phase === 'deal' ? 1160 : 1350
+  click(f, 0, 0.052, 0.066 * softness)
+  click(f * 2.08, 0.005, 0.025, 0.039 * softness)
+  click(f * 0.59, 0.016, 0.069, 0.064 * softness)
+}
 export function play(events, me) {
   if (!enabled || !unlocked || !events.length) return
   const e =
