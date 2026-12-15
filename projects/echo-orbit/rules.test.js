@@ -431,7 +431,7 @@ test('bundled stream worker registers frame, handles preflight and JSON restore'
     delete globalThis.nanInput
   }
 })
-test('first release has no external personal save dependency', () => {
+test('no external personal save dependency', () => {
   const compatibility = JSON.parse(readFileSync('compatibility.json', 'utf8'))
   assert.deepEqual(compatibility.reads, [compatibility.saveSchema])
   assert.doesNotMatch(readFileSync('client.js', 'utf8'), /sdk\.(write|read|remove|list)\(/)
@@ -587,12 +587,16 @@ for (const [map, m] of maps.entries()) {
         cmd(observer.id, 'disable', { target: p.id }),
       )
       assert.equal(view(s, p.id).me.transit, 2000)
+      const routes = driver.voice(s,s.seats).rows
+      assert.equal(routes[p.id - 1],null)
+      assert.equal(routes[observer.id - 1][p.id - 1],0)
       assert.equal(view(s, observer.id).me.counts[r.id], 1)
       assert.ok(!view(s, observer.id).visible.some((a) => a.id === p.id))
       assert.equal(p.ghost, false)
       assert.equal(p.motion, null)
       wait(s, 2100)
       assert.ok(dist(p, dest.hatch) < 1)
+      assert.ok(driver.voice(s,s.seats).rows[p.id - 1])
       assert.ok(!s.records.some((a) => a.id === p.id && a.room === dest.id))
       step(s, 0, cmd(p.id, 'tunnel'))
       assert.equal(p.exit, -1)
@@ -764,4 +768,65 @@ test('pulse, disruption and report have separate controls and only a local repai
   assert.equal(button(s, witness, 'report').enabled, false)
   step(s, 0, cmd(witness.id, 'repair'))
   assert.equal(button(s, witness, 'repair'), undefined)
+})
+
+const audio = s => run(driver, { op:'project', seats:s.seats, state:restore(s) }).voice
+test('voice stays separate from projections for spectators, gaps, pick, distances and bots', () => {
+  const seats = [2, 4, 8, 12]
+  const { voice, views } = run(driver, { op:'setup', seats, bots:[4] })
+  assert.deepEqual(voice.rows, [[0,0,100,100],null,[100,0,0,100],[100,0,100,0]])
+  assert.ok(views.every(v => !('voice' in v) && !('rows' in v)))
+  const s = create(0,seats)
+  const [a,b,c,d]=s.actors
+  go(s,a,0);go(s,b,0)
+  assert.equal(audio(s).rows[0][1],100)
+  go(s,c,0);c.x+=141
+  assert.ok(audio(s).rows[0][2]>0 && audio(s).rows[0][2]<100)
+  go(s,d,8)
+  assert.equal(audio(s).rows[0][3],0)
+})
+test('in-frame elimination revokes publishing before a report, permits listening and rejects last words',()=>{
+  for(const n of [4,12]) {
+    const s=create(0,range(n))
+    const enemy=bad(s),[a,b,c]=crew(s)
+    for (const p of s.actors) go(s,p,0)
+    go(s,c,8)
+    wait(s,14000)
+    const now=s.clock
+    const previous=view(s,c.id)
+    const killed=run(driver,{op:'frame',seats:s.seats,state:s,now,inputs:[{...cmd(enemy.id,'disable',{target:a.id}),received:now}]})
+    assert.equal(killed.voice.rows[a.id-1],null)
+    assert.equal(killed.voice.rows[b.id-1][a.id-1],100)
+    assert.equal(killed.voice.channel,'field')
+    assert.deepEqual(killed.views[c.id],previous)
+    assert.deepEqual(killed.voice,audio(killed.state))
+    const next=killed.state
+    step(next,0,cmd(b.id,'report'),cmd(a.id,'say',{text:'blocked'}),cmd(c.id,'say',{text:'ok'}))
+    assert.deepEqual(next.meeting.chat,[{id:c.id,text:'ok'}])
+    assert.equal(audio(next).rows[a.id-1],null)
+    assert.equal(audio(next).rows[c.id-1][a.id-1],100)
+  }
+})
+test('ejected player remains listen-only on results, reload, next round and meeting; settlement restores chat',()=>{
+  const s=create(),[a,b]=crew(s)
+  go(s,b,0);wait(s,14000)
+  step(s,0,cmd(b.id,'call'))
+  wait(s,12000)
+  step(s,0,...s.seats.map(id=>cmd(id,'vote',{target:a.id})))
+  step(s,50)
+  assert.equal(s.phase,'result')
+  assert.equal(audio(s).rows[a.id-1],null)
+  wait(s,16000)
+  assert.equal(s.phase,'run')
+  assert.equal(audio(s).rows[a.id-1],null)
+  const enemy=bad(s)
+  go(s,enemy,0)
+  step(s,0,cmd(enemy.id,'call'),cmd(a.id,'say',{text:'no'}))
+  assert.deepEqual(s.meeting.chat,[])
+  assert.equal(audio(s).rows[a.id-1],null)
+  wait(s,12000)
+  step(s,0,...s.seats.map(id=>cmd(id,'vote',{target:enemy.id})))
+  wait(s,5000)
+  assert.equal(s.phase,'end')
+  assert.equal(audio(s).rows[a.id-1][b.id-1],100)
 })

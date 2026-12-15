@@ -169,6 +169,33 @@ function victory(s) {
   else if (bad * 2 >= alive.length) finish(s, '潜伏者', '潜伏者已占据半数席位')
   else if (s.done >= s.total) finish(s, '巡航组', '全队检修完成，通讯已恢复')
 }
+// The relay consumes this separate result. No route or microphone metadata in projections.
+function canSpeak(actor) {
+  return !!actor && !actor.ghost && actor.exit < 0
+}
+function voice(s, seats) {
+  const meeting = s.phase === 'meeting' || s.phase === 'result'
+  const open = s.phase === 'pick' || s.phase === 'end'
+  const channel = open ? s.phase : meeting ? 'meeting' : 'field'
+  const actors = seats.map((id) => byId(s, id))
+  const map = floor(s)
+  const rows = seats.map((id, i) => {
+    const a = actors[i]
+    if (s.bots.includes(id) || (!open && !canSpeak(a))) return null
+    return seats.map((other, j) => {
+      if (i === j || s.bots.includes(other)) return 0
+      if (open || meeting) return 100
+      const p = actors[j]
+      if (!p || p.exit >= 0) return 0
+      const distance = dist(a, p)
+      if (distance >= 420 || !clear(map, a, p)) return 0
+      // Quantize attenuation so tiny movements do not churn the routing table.
+      const gain = Math.max(20, 100 - Math.floor(Math.max(0, distance - 100) / 40) * 10)
+      return roomOf(map, a) === roomOf(map, p) ? gain : Math.round(gain * 0.65)
+    })
+  })
+  return { channel, rows }
+}
 function project(s, seat) {
   const a = byId(s, seat),
     m = floor(s),
@@ -293,7 +320,7 @@ function effect(s, a, fx) {
 function command(s, a, c) {
   const now = s.elapsed,
     g = s.meeting
-  if (s.phase === 'meeting' && !a.ghost) {
+  if (s.phase === 'meeting' && canSpeak(a)) {
     if (c.type === 'say' && now - a.lastSay >= 800) {
       const text = c.text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ').trim()
       if (!text) return
@@ -578,4 +605,4 @@ function frame(s, { now, inputs }) {
 function bot(v, seat) {
   return v.phase === 'pick' && seat === v.leader ? { type: 'launch', map: randomInt(5) } : null
 }
-export default { min: 4, max: 12, action, view, setup, reduce, project, frame, bot }
+export default { min: 4, max: 12, action, view, voice, setup, reduce, project, frame, bot }

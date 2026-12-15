@@ -1,6 +1,9 @@
 import type { ZodType } from 'zod'
+/** Sorted seats on both axes. Null denies publication, 0 blocks delivery. Never project. */
+export type VoicePolicy = { channel: string; rows: (number[] | null)[] }
 /** Server side only. Runs in isolation. The platform commits accepted results separately. */
 export interface RuleDriver<State, Action, View> {
+  voice?(state: State, seats: number[]): VoicePolicy
   min: number
   max: number
   action: ZodType<Action>

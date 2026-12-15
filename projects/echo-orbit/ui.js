@@ -19,6 +19,7 @@ export function btn(text, cls, fn) {
 const icons = {
   help: '<circle cx="12" cy="12" r="9"/><path d="M9 9q0-3 3-3t3 3c0 3-3 2-3 5m0 3v.2"/>',
   leave: '<path d="M10 4H4v16h6m4-13 5 5-5 5m-6-5h11"/>',
+  radio: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0014 0v-2M12 19v3m-4 0h8"/>',
   sound: '<path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8m3-11q7 7 0 14"/>',
   mute: '<path d="M3 9h4l5-5v16l-5-5H3zM16 10l5 5m0-5-5 5"/>',
   arrow: '<path d="M3 12h17m-7-7 7 7-7 7"/>',
@@ -77,6 +78,10 @@ export function instructions(close) {
     [
       '潜伏者',
       '4–7 人有 1 名，8–12 人有 2 名。靠近目标释放脉冲使其失联，伪装检修不增加进度。引发故障后 35 秒内无人修复、人数持平或 7 分钟航行时间耗尽即获胜。',
+    ],
+    [
+      '语音与文字',
+      '点麦克风加入收听，在大厅选择试麦、按住说话或持续发言。探索时靠近才能听清，墙壁和暗道隔音。切换频道后需重新开麦。会议期间可用文字。失联或被投出后只能收听，结算后恢复。',
     ],
     [
       '现场与会议',
@@ -347,11 +352,18 @@ export function puzzle(map, job, submit, close, visual = true) {
 }
 export function soundFx() {
   let ctx,
+    bus,
+    quiet = false,
     on = true
   function arm() {
     if (!on || !window.AudioContext) return
     try {
-      ctx ??= new AudioContext()
+      if (!ctx) {
+        ctx = new AudioContext()
+        bus = ctx.createGain()
+        bus.gain.value = quiet ? 0.2 : 1
+        bus.connect(ctx.destination)
+      }
       if (ctx.state === 'suspended') ctx.resume().catch(() => {})
     } catch {}
   }
@@ -368,13 +380,18 @@ export function soundFx() {
       g.gain.setValueAtTime(0.075, a)
       g.gain.exponentialRampToValueAtTime(0.0001, a + 0.29)
       o.connect(g)
-      g.connect(ctx.destination)
+      g.connect(bus)
       o.start(a)
       o.stop(a + 0.32)
     })
   }
   return {
     play,
+    duck(active) {
+      if (quiet === active) return
+      quiet = active
+      if (bus) bus.gain.setTargetAtTime(active ? 0.2 : 1, ctx.currentTime, active ? 0.018 : 0.16)
+    },
     toggle() {
       on = !on
       arm()

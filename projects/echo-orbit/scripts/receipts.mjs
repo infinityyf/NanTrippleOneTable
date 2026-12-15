@@ -3,7 +3,7 @@ import { randomUUID, createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-const origin = 'http://127.0.0.1:35252'
+const origin = 'http://127.0.0.1:' + Number(process.env.PORT || 35252)
 const media = readFileSync('resources/boot/cover.webp')
 const sha = createHash('sha256').update(media).digest('hex')
 const asset = origin + '/assets/v1/echo-orbit/' + sha + '.webp'

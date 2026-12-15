@@ -1500,3 +1500,25 @@ input {
     text-align: center;
   }
 }
+
+#tools .radio {
+  width: auto;
+  border-radius: 28px;
+  padding: 0 13px;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--sky);
+}
+#tools .radio.hearing { box-shadow: inset 0 0 0 2px #65f2db; }
+#tools .radio.live { background: #44eed1; color: #101735; }
+@media (max-width: 760px) {
+  #tools .radio { padding: 0 9px; font-size: 12px; gap: 3px; }
+}
+@media (max-width: 420px) {
+  #tools .radio { width: 36px; padding: 0; }
+  #tools .radio span { display: none; }
+}
+@media (max-width: 355px) {
+  body[data-phase='run'] #tools { gap: 3px; right: 5px; }
+  body[data-phase='run'] #tools .icon { width: 32px; }
+}

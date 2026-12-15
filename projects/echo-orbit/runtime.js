@@ -24,5 +24,5 @@ export function run(driver, input) {
     }
   }
   const views = [null, ...seats].map((s) => driver.view.parse(driver.project(state, s)))
-  return { state, views, out }
+  return { state, views, out, voice: driver.voice(state, seats) }
 }
