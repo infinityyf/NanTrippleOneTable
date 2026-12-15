@@ -2,9 +2,9 @@ import host from '/config.js'
 import {connect} from './sdk/client.js'
 import {scene} from './scene.js'
 import {hud,chart,interaction} from './hud.js'
-import {slot,readKit,pace,settle,reserve,stash,equip,transact,rarity,items,room,fresh} from './kit.js'
+import {slot,readKit,deliveryPay,resale,pace,settle,reserve,stash,equip,transact,rarity,items,room,fresh} from './kit.js'
 import {$,esc,btn,dockUI,paintIcons,tooltip,grid,bagTitle} from './ui.js'
-import {speed,step,stations,near,zones} from './world.js'
+import {speed,region,zones} from './world.js'
 
 const canvas=$('#scene'),overlay=$('#hud'),ctx=overlay.getContext('2d'),ui=$('#ui'),dialog=$('#dialog')
 let draw,view,profile,revision=0,tab=0,sell=false,filter=0,busy=false,rotation=.24,target,online=true
@@ -37,13 +37,13 @@ function renderPopup(force=false){
   if(!pane||!view)return
   const d=view.data,k=d.me?.kit
   const b=d.crates.find(b=>b.idx===boxId)
-  const stamp=[pane,boxId,b?.rev,b?.open,d.online.length,k?.bag.join('.'),me?.mode,view.canAct].join('|')
+  const stamp=[pane,d.map,d.defeated.length,boxId,b?.rev,b?.open,d.online.length,k?.bag.join('.'),me?.mode,view.canAct].join('|')
   if(!force&&stamp===popupKey)return
   popupKey=stamp
   let content='',title=''
   if(pane==='map'){
-    title='沿岸地区　/　全域图'
-    content='<p>白点为自己　·　绿色箭头可撤离　·　黄色菱形为电台。点击地图标记目的地。</p><canvas class="map" width="1440" height="960"></canvas>'
+    title=zones[d.map][2]+'　/　行动地图'
+    content='<p>白点为自己，绿箭头为出口。红圈为首领据点，金圈为物资库。接通 ◆ 电台后可进库。点击标记目的地。</p><canvas class="map" width="1440" height="960"></canvas>'
   }
   if(pane==='guide'){
     title='行动手册'
@@ -70,7 +70,7 @@ function paint(force=false){
   if(!view)return
   const {data:d}=view,mode=me?.mode,base=d.phase==='base'
   const ended=mode==='lost'||mode==='out'||view.status!=='active'||d.phase==='return'
-  const k=[base,ended,busy,tab,filter,sell,view.canAct,view.status,revision,writeError,confirmed,d.people.map(p=>p.mode+p.saved)].join('/')
+  const k=[base,d.map,ended,busy,tab,filter,sell,view.canAct,view.status,revision,writeError,confirmed,d.people.map(p=>p.mode+p.saved)].join('/')
   if(force||k!==uiKey){
     const scroll=$('.roll')?.scrollTop||0
     uiKey=k
@@ -79,7 +79,7 @@ function paint(force=false){
       if(pane)hide()
       const won=mode==='out',pending=me&&!me.saved&&view.status==='active'
       ui.innerHTML='<div class="sheet result"><h2>'+(view.status==='aborted'?'行动已中止':!me?'小队回程':won?'安全撤离':'行动失利')+'</h2>'+
-        (me?'<p>击退敌人 '+me.kills+'　·　带回 '+(won?d.me.kit.bag.length:0)+' 件物品</p>'+(won?grid(d.me.kit.bag,0,'inspect',false):''):'')+
+        (me?'<p>击退敌人 '+me.kills+'　·　带回 '+(won?d.me.kit.bag.length:0)+' 件物品</p>'+(won?'<p>背包估值 '+resale(d.me.kit.bag)+' 元　·　回收津贴 '+deliveryPay(Math.min(d.me.found,d.me.kit.bag.length))+' 元</p>'+grid(d.me.kit.bag,0,'inspect',false):''):'')+
         '<p>'+(writeError?esc(writeError):!me?'旁观结束':confirmed===view.matchId||me.saved?'个人进度已保存':view.status==='aborted'?'撤离结算未完成':pending?'正在写入个人进度…':'写回窗口已关闭')+'</p>'+
         '<p>'+(d.phase==='raid'?'其他队员仍在行动。':view.status==='active'?'等待队员保存进度。':'本局已结束。')+'</p><div class="row">'+(writeError&&allowed()?btn('重试保存','retry'):'')+btn('返回房间','back','big',pending&&!writeError)+'</div></div>'
     }else if(base&&(!profile||!me||!view.canAct)){
@@ -113,7 +113,7 @@ async function checkReturn(){
   if(!me||!profile||busy||loading||writeError||!allowed()||me.saved||!['lost','out'].includes(me.mode))return
   busy=true
   try{
-    if(profile.settled!==view.matchId)await save(settle(profile,view.matchId,{...me,kit:view.data.me.kit},view.data.online))
+    if(profile.settled!==view.matchId)await save(settle(profile,view.matchId,{...me,found:view.data.me.found,kit:view.data.me.kit},view.data.online))
     confirmed=view.matchId
     if(!readyToSave){
       readyToSave=true
@@ -124,10 +124,10 @@ async function checkReturn(){
 }
 async function join(){
   if(!view.game.realtime)throw Error('大厅需要支持实时 v1')
-  const before=profile,windowId=view.window
+  const before=profile,windowId=view.window,map=view.data.map
   await save(reserve(profile,view.matchId))
   const id=crypto.randomUUID()
-  try{await sdk.act({type:'join',kit:before.kit},windowId,id)}
+  try{await sdk.act({type:'join',map,kit:before.kit},windowId,id)}
   catch(e){
     if(['TIMEOUT','NETWORK'].includes(e.code)){
       try{await sdk.receipt(id);return}catch{writeError='出发回执未知，请刷新确认';toast(writeError);return}
@@ -144,7 +144,7 @@ async function command(key){
   if(cmd==='close'){hide();return}
   if(['map','guide','bag'].includes(cmd)){popup(cmd);return}
   if(cmd==='retry'){writeError='';readyToSave=false;await loadProfile();return}
-  if(cmd==='tab'){tab=i;filter=0;sell=false;paint(true);$('.roll').scrollTop=0;return}
+  if(cmd==='tab'||cmd==='areas'){tab=cmd==='areas'?5:i;filter=0;sell=false;paint(true);$('.roll').scrollTop=0;return}
   if(cmd==='filter'){filter=(filter+1)%4;paint(true);return}
   if(cmd==='sellmode'){sell=!sell;paint(true);return}
   if(cmd==='inspect')return
@@ -162,6 +162,7 @@ async function command(key){
     let n=readKit(profile)
     switch(cmd){
       case 'join':await join();return
+      case 'select':await sdk.act({type:'select',map:i},view.window,crypto.randomUUID());return
       case 'skin':n.kit.skin=(n.kit.skin+i+4)%4;break
       case 'stash':stash(n,i);break
       case 'second':equip(n,i,true);break
@@ -171,7 +172,7 @@ async function command(key){
       default:n=transact(n,cmd,i)
     }
     await save(n)
-    if(['craft','buy','sell','job','expand'].includes(cmd))toast('已保存　·　余额 '+profile.coins+' 元')
+    if(['craft','buy','sell','job','expand','trade'].includes(cmd))toast('已保存　·　余额 '+profile.coins+' 元')
   }catch(e){
     toast(e.message)
     if(['SAVE_CHANGED','NETWORK','TIMEOUT','CONTROL_LOST'].includes(e.code))await loadProfile()
@@ -181,6 +182,7 @@ function snapshot(v){
   if(view&&v.matchId===view.matchId&&v.window<view.window)return
   const changed=view?.matchId!==v.matchId,control=view?.canAct!==v.canAct
   if(changed||control){stop();hide();seq=0;note=0;profile=null;writeError='';readyToSave=false;confirmed=''}
+  if(changed||view?.data.map!==v.data.map){target=null;history.length=0}
   view=v;me=v.data.people.find(p=>p.seat===v.me.seat)
   const data=v.data
   if(me){
@@ -191,7 +193,7 @@ function snapshot(v){
     while(history.length&&history[0].seq<=data.me.seq)history.shift()
     predicted={...me}
     if(v.canAct&&me.mode==='live'){
-      for(const m of history.slice(-4))step(predicted,m.x,m.z,speed(m.run,false)*pace(data.me.kit)*.05)
+      for(const m of history.slice(-4))region(data.map).step(predicted,m.x,m.z,speed(m.run,false)*pace(data.me.kit)*.05)
     }
     if(['out','lost'].includes(me.mode))void checkReturn()
   }
@@ -242,7 +244,7 @@ function loop(now){
   const local=me?.mode==='live'&&view.canAct&&online
   if(local&&predicted){
     const m=movement()
-    step(predicted,m.x,m.z,speed(m.run&&view.data.me.stamina>1&&view.data.me.food>0&&view.data.me.water>0,false)*pace(view.data.me.kit)*dt)
+    region(view.data.map).step(predicted,m.x,m.z,speed(m.run&&view.data.me.stamina>1&&view.data.me.food>0&&view.data.me.water>0,false)*pace(view.data.me.kit)*dt)
     predicted.a=aim
   }
   const data=local&&predicted?{...view.data,people:view.data.people.map(p=>p===me?predicted:p)}:view.data
@@ -264,7 +266,7 @@ window.addEventListener('click',e=>{
 function interact(){
   const a=interaction(view.data,me)
   if(!a){toast('靠近容器、电台、倒地队友或撤离点');return}
-  if(a.op==='radio'){toast('本站记录已上传');return}
+  if(a.op==='radio'){toast(a.label);return}
   op(a.op,a.target)
   if(a.op==='open')popup('loot',a.target)
 }

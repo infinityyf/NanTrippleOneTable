@@ -1,5 +1,6 @@
 import {mapUnderlay} from './atlas.js'
-import {zones,landmarks,exits,sector,near,stations,huts,bridges,walls,roads,distance} from './world.js'
+import {zones,region as getMap,near,distance} from './world.js'
+import {crews,leaders,moves} from './crews.js'
 import {items,powers,room} from './kit.js'
 const ink='#122423e6',gold='#ffd076',mint='#88f7cc',warm='#fff2cf',red='#ff8564'
 function box(c,x,y,w,h,color,r=5){
@@ -17,14 +18,22 @@ export function chart(canvas,d,seat,target){
   c.fillStyle='#24474b';c.fillRect(0,0,1440,960)
   const x=a=>(a+60)*4,y=b=>(b+180)*4
   function rect(X,Z,w,h,fill){c.fillStyle=fill;c.fillRect(x(X)-2*w,y(Z)-2*h,w*4,h*4)}
-  c.drawImage(mapUnderlay(),0,0)
-  for(const [i,[X,Z,name]] of zones.entries()){
-    const [u,v]=[[-22,-44],[-1,-51],[-19,-49],[-19,46],[23,53],[22,-49]][i]
-    text(c,x(X+u),y(Z+v),name,24,'#fff0ce','center')
+  const map=getMap(d.map),{landmarks,exits,radio,danger}=map
+  c.drawImage(mapUnderlay(d.map),0,0)
+  for(const [i,[a,b,,r]] of danger.entries()){
+    const boss=map.bosses[i],cleared=boss?d.defeated.includes(boss.id):d.online.includes(d.map)
+    const fill=cleared?mint:i===2?gold:red
+    c.strokeStyle=fill;c.lineWidth=3;c.setLineDash([8,5])
+    dot(c,x(a),y(b),r*4,fill+'38');c.stroke();c.setLineDash([])
+    const line=boss?(cleared?'已击退 ':'首领 ')+boss.name:cleared?'物资库已解锁':'物资库 · 需电台'
+    const v=Math.min(933,y(b)+46)
+    const u=Math.max(79,Math.min(1361,x(a)+(d.map===0&&boss?66:0)))
+    box(c,u-77,v-19,154,26,ink)
+    text(c,u,v,line,17,fill,'center')
   }
   c.shadowColor='#101d20';c.shadowBlur=4
   for(const [a,b,label] of landmarks)text(c,x(a),y(b),label,15,warm,'center')
-  for(const [i,[a,b]] of stations.entries())text(c,x(a),y(b)-10,'◆',26,d.online.includes(i)?mint:gold,'center')
+  text(c,x(radio[0]),y(radio[1])-10,'◆',26,d.online.includes(d.map)?mint:gold,'center')
   for(const [a,b] of exits)text(c,x(a),y(b)+10,'⇱',34,mint,'center')
   for(const p of d.people)if(!['out','lost'].includes(p.mode)){
     dot(c,x(p.x),y(p.z),10,ink);dot(c,x(p.x),y(p.z),7,p.seat===seat?'#fff':mint)
@@ -37,13 +46,15 @@ export function interaction(d,p){
   if(p?.mode!=='live')return null
   const other=d.people.find(q=>q.mode==='down'&&distance(p,q)<2.25)
   if(other)return {op:'revive',label:'救援队友',target:other.seat}
+  const {exits,radio}=getMap(d.map)
   const exit=exits.find(e=>near(p,e)<2.1)
   if(exit)return {op:'exit',label:'撤离 · '+exit[2]}
-  const i=sector(p.x,p.z)
-  if(near(p,stations[i])<2.4)return {op:d.online.includes(i)?'radio':'tune',label:(d.online.includes(i)?'已记录':'接通')+' · '+stations[i][2],target:i}
-  const b=d.crates.filter(b=>!b.empty&&distance(p,b)<2.25).sort((a,b)=>distance(p,a)-distance(p,b))[0]
-  if(b)return {op:'open',target:b.idx,label:b.open?'查看物资':'搜索补给箱'}
-  return null
+  const i=d.map
+  if(near(p,radio)<2.4)return {op:d.online.includes(i)?'radio':'tune',label:(d.online.includes(i)?'已记录':'接通')+' · '+radio[2],target:i}
+  const b=d.crates.filter(b=>!b.empty&&distance(p,b)<2.25).sort((a,b)=>(b.tier===3?1:0)-(a.tier===3?1:0)||distance(p,a)-distance(p,b))[0]
+  if(!b)return null
+  if(b.tier===2&&!d.online.includes(i))return {op:'radio',label:'请先接通'+radio[2]}
+  return {op:'open',target:b.idx,label:b.tier===3?'查看首领遗物':b.open?'查看物资':b.tier===2?'开启物资库':b.tier?'搜索高价值箱':'搜索补给箱'}
 }
 function arrow(c,W,H,cx,cy,to,label,color){
   const dx=to[0]-cx,dy=to[1]-cy,dist=Math.hypot(dx,dy)
@@ -56,7 +67,7 @@ function arrow(c,W,H,cx,cy,to,label,color){
 export function hud(c,v,projection,p,me,mouse,target,dialog){
   const d=v.data,{screen,unit}=projection,W=innerWidth,H=innerHeight
   c.clearRect(0,0,W,H)
-  const region=sector(p.x,p.z)
+  const region=d.map,map=getMap(region),{huts,exits,landmarks,radio}=map
   const seconds=Math.ceil(d.left/1000)
   const time=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')
   if(region===3||region===5){
@@ -73,7 +84,7 @@ export function hud(c,v,projection,p,me,mouse,target,dialog){
   }
   box(c,15,15,210,53,ink,7)
   text(c,29,39,zones[region][2],17);text(c,210,41,time,20,seconds<90?red:gold,'right')
-  text(c,29,57,d.online.includes(region)?'电台已接通 · 请安全撤离':'接通 '+zones[region][6]+' 或前往撤离点',11,mint)
+  text(c,29,57,d.online.includes(region)?map.danger[2][2]+'已解锁 · 可撤离':'接通 '+zones[region][6]+' 或前往撤离点',11,mint)
   let row=0
   for(const t of d.people){
     if(t.seat===me?.seat)continue
@@ -94,9 +105,9 @@ export function hud(c,v,projection,p,me,mouse,target,dialog){
     const [a,b]=radar(x,z);box(c,a-w*1.23,b-h*1.23,w*2.46,h*2.46,'#a6a38b',1)
   }
   for(const [x,z] of exits)dot(c,...radar(x,z),5,mint)
-  for(const [x,z] of stations)dot(c,...radar(x,z),5,gold)
+  dot(c,...radar(...radio),5,gold)
   for(const b of d.crates)if(!b.empty)dot(c,...radar(b.x,b.z),2,'#ffdf8b')
-  for(const e of d.enemies)dot(c,...radar(e.x,e.z),3,red)
+  for(const e of d.enemies)dot(c,...radar(e.x,e.z),e.boss>=0?5:3,e.boss>=0?gold:red)
   for(const t of d.people)if(t.mode==='live')dot(c,...radar(t.x,t.z),4,t.seat===me?.seat?'#fff':mint)
   if(target)dot(c,...radar(...target),4,gold)
   c.restore();c.strokeStyle='#e2d29e';c.lineWidth=2;c.stroke()
@@ -109,13 +120,33 @@ export function hud(c,v,projection,p,me,mouse,target,dialog){
   }
   for(const b of d.crates)if(!b.empty){
     const [x,y]=screen(b.x,b.z,1.05)
-    dot(c,x,y,6,ink);dot(c,x,y,3,b.open?mint:gold)
+    dot(c,x,y,6,ink);dot(c,x,y,3,b.open?mint:b.tier?red:gold)
+    if(b.tier>=2)text(c,x,y-14,b.tier===3?'首领遗物':'物资库',12,gold,'center')
     if(!b.open&&b.progress>0){box(c,x-24,y-13,48,5,ink);box(c,x-24,y-13,48*b.progress,5,gold)}
   }
+  let seenBoss
   for(const e of d.enemies){
-    const [x,y]=screen(e.x,e.z,e.kind===2?2.9:2.17)
-    box(c,x-22,y,44,6,ink);box(c,x-21,y+1,42*e.hp/e.max,4,red)
-    if(e.kind===2)text(c,x,y-5,'巡逻队长',12,gold,'center')
+    const b=leaders[e.boss],crew=crews[e.crew]
+    const [x,y]=screen(e.x,e.z,b?3.31:e.kind===2?2.74:2.17)
+    const len=b?86:44
+    box(c,x-len/2,y,len,6,ink);box(c,x-len/2+1,y+1,(len-2)*e.hp/e.max,4,e.guard?mint:red)
+    if(b)seenBoss=e
+    if(b||e.alert||e.kind===2){
+      const label=e.move?moves[e.move][0]:e.guard?'防守中':b?b.name:crew.name+(e.kind===2?'队长':'')
+      box(c,x-38,y-21,76,20,ink);text(c,x,y-6,label,12,e.move?red:crew.trim,'center')
+    }
+  }
+  const hot=map.risk(p.x,p.z)
+  if(W>685&&(seenBoss||hot>=0)){
+    const e=seenBoss,b=e&&leaders[e.boss],x=W/2
+    box(c,x-157,16,314,e?65:37,ink)
+    const title=e?crews[e.crew].name+'  /  '+b.name+'　'+(e.phase===2?'第二阶段':'首领'):'高危区域　/　'+map.danger[hot][2]
+    text(c,x,40,title,15,gold,'center')
+    if(e){
+      box(c,x-140,49,280,6,'#574940');box(c,x-140,49,280*e.hp/e.max,6,e.guard?mint:red)
+      text(c,x-140,71,e.rush?'冲撞':e.move?moves[e.move][0]+'  '+(e.wind/1000).toFixed(1)+' 秒':e.guard?'正在防守':'守卫 '+b.site,11,warm)
+      text(c,x+140,71,e.hp+' / '+e.max,11,warm,'right')
+    }
   }
   const a=interaction(d,me)
   if(me?.mode==='live'){

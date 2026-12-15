@@ -1,6 +1,8 @@
-import {blocked,spawn,guards,stations,boxes,exits,bridges,landmarks,visible,huts,annexes} from '../world.js'
-export function audit(){
-  const width=721,height=481,cells=new Int32Array(width*height).fill(-1),todo=[388*width+120]
+import {region,zones} from '../world.js'
+export function audit(map=0){
+  const {blocked,spawn,guards,radio,boxes,exits,bridges,landmarks,visible,huts,annexes,bosses}=region(map)
+  const width=721,height=481,cells=new Int32Array(width*height).fill(-1)
+  const todo=[(spawn[0][1]+180)*2*width+(spawn[0][0]+60)*2]
   cells[todo[0]]=0
   for(let t=0;t<todo.length;t++){
     const i=todo[t]
@@ -21,7 +23,8 @@ export function audit(){
       if(!ok)failures.push([type,a,b])
     }
   }
-  check('spawn',spawn,.5);check('guard',guards,1);check('station',stations,1.5);check('cache',boxes,1.5);check('exit',exits,1);check('bridge',bridges,1);check('annex',annexes,.5);check('interior',huts.map(([x,z])=>[x,z+1]),1)
-  return {points:todo.length,landmarks:landmarks.length,huts:huts.length,annexes:annexes.length,boxes:boxes.length,exits:exits.length,stations:stations.length,bridges:bridges.length,failures}
+  check('spawn',spawn,.5);check('guard',guards,1);check('station',[radio],1.5);check('cache',boxes,1.5);check('exit',exits,1);check('bridge',bridges,1);check('annex',annexes,.5);check('interior',huts.map(([x,z])=>[x,z+1]),1)
+  check('boss',bosses.map(b=>[b.x,b.z]),1)
+  return {map,points:todo.length,landmarks:landmarks.length,huts:huts.length,annexes:annexes.length,boxes:boxes.length,exits:exits.length,guards:guards.length,bridges:bridges.length,failures}
 }
-if(import.meta.main)console.log(audit())
+if(import.meta.main)for(const i of zones.keys())console.log(JSON.stringify(audit(i)))

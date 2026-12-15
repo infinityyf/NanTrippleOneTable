@@ -5,7 +5,8 @@ import {spawnSync} from 'node:child_process'
 import driver from './rules.js'
 import {run} from './runtime.js'
 import {items,fresh,emptyKit,equip,stash,validKit,readKit,reserve,settle,transact,room,rarity,pace} from './kit.js'
-import {boxes,spawn,exits,blocked,stations,raidTime,guards} from './world.js'
+import {region,zones,raidTime} from './world.js'
+const {boxes,spawn,exits,blocked,guards,radio}=region(0),stations=[radio]
 import {audit} from './scripts/paths.mjs'
 function raid(seats=[1],kit=fresh().kit){
   let r=run(driver,{op:'setup',seats})
@@ -26,9 +27,11 @@ function advance(s,time=50,commands=[]){
 function skip(s,ms){while(ms>0){advance(s,Math.min(ms,50));ms-=50}}
 function move(p,[x,z]){Object.assign(p,{x,z})}
 test('全图步行通路与交互点',()=>{
-  const r=audit()
-  assert.deepEqual(r.failures,[])
-  assert.equal(r.boxes,260);assert.equal(r.bridges,16);assert.equal(r.huts+r.annexes,66)
+  for(const id of zones.keys()){
+    const r=audit(id)
+    assert.deepEqual(r.failures,[])
+    assert.ok(r.boxes>=130&&r.bridges>=5&&r.huts>=23)
+  }
   for(const [x,z] of [...boxes,...spawn,...exits,...guards,...stations])assert.equal(blocked(x,z),false)
 })
 for(const seats of [[1],[1,3],[1,2,3,4]])test('起步、恢复与输出预算 '+seats.length,()=>{
@@ -131,7 +134,7 @@ test('材料合成、交易、营地升级和委托去重',()=>{
   const bought=transact(made,'buy',6);assert.ok(bought.coins<made.coins)
   const sold=transact(bought,'sell',bought.store.length-1);assert.ok(sold.coins<bought.coins+40)
   assert.equal(transact(sold,'expand').camp,1)
-  assert.throws(()=>transact(initial,'buy',15));assert.equal(items.length,130)
+  assert.throws(()=>transact(initial,'buy',15));assert.equal(items.length,148)
   assert.equal(new Set(items.map((_,i)=>rarity(i))).size,6)
 })
 test('精确构建包的 stream 与空批预检', {skip:!existsSync('dist/release.json')},()=>{
@@ -142,4 +145,118 @@ test('精确构建包的 stream 与空批预检', {skip:!existsSync('dist/releas
   const result=spawnSync(process.execPath,['--input-type=module','--max-old-space-size=64'],{input:script,encoding:'utf8',timeout:3500})
   assert.equal(result.status,0,result.stderr.slice(-300))
   assert.equal(JSON.parse(result.stdout).state.time,50)
+})
+import {leaders,enemy} from './crews.js'
+import {spoils} from './economy.js'
+import {orders,bid,market,recipes,exchangeFee,craftFee,price,resale} from './kit.js'
+import {simulate} from './scripts/balance.mjs'
+function depart(map,seats=[1]){
+  const s=driver.setup({seats})
+  driver.reduce(s,{seat:seats[0],action:{type:'select',map}})
+  for(const seat of seats)driver.reduce(s,{seat,action:{type:'join',map,kit:fresh().kit}})
+  return s
+}
+test('领队选图、旧选择拒绝、准备后锁定、重连不串图',()=>{
+  const seats=[1,2],s=driver.setup({seats})
+  const select=(seat,map)=>driver.reduce(s,{seat,action:{type:'select',map}})
+  const join=(seat,map)=>driver.reduce(s,{seat,action:{type:'join',map,kit:fresh().kit}})
+  assert.throws(()=>select(2,4));select(1,4)
+  assert.throws(()=>join(2,4));assert.throws(()=>join(1,3))
+  join(1,4);assert.throws(()=>select(1,1));assert.throws(()=>join(2,0))
+  assert.equal(join(2,4).running,true)
+  assert.equal(driver.action.safeParse({type:'select',map:6}).success,false)
+  const copy=JSON.parse(JSON.stringify(s))
+  const r=run(driver,{op:'frame',state:copy,seats,inputs:[],now:500})
+  assert.ok(r.views.every(v=>v.map===4))
+  assert.deepEqual(s.enemies.filter(e=>e.boss>=0).map(e=>e.boss),[8,9])
+  assert.equal(s.crates.length,region(4).boxes.length)
+})
+test('六图各自的出生点、四个出口、两名首领与独立电台库',()=>{
+  for(const id of zones.keys()){
+    const s=depart(id,[1,2,3,4]),m=region(id),p=s.people[0]
+    assert.equal(s.enemies.filter(e=>e.boss>=0).length,2)
+    for(const [x,z] of m.spawn)assert.ok(!m.blocked(x,z))
+    for(const a of m.exits)assert.equal(m.risk(a[0],a[1]),-1)
+    assert.equal(m.exits.length,4)
+    assert.ok(m.boxes.slice(0,3).every(([x,z])=>m.risk(x,z)<0))
+    const vault=s.crates[m.sealed]
+    assert.equal(vault.tier,2)
+    s.enemies=[]
+    move(p,m.boxes[m.sealed]);advance(s,50,[[1,'open',{target:m.sealed}]])
+    assert.equal(vault.by,0);assert.equal(vault.progress,0)
+    move(p,m.radio);advance(s,50,[[1,'tune']]);assert.deepEqual(s.online,[id])
+    move(p,m.boxes[m.sealed]);advance(s,50,[[1,'open',{target:m.sealed}]])
+    skip(s,610);assert.equal(vault.revealed,0)
+    skip(s,5200);assert.ok(vault.open)
+    assert.equal(vault.loot.length,6)
+    assert.ok(vault.loot.some(i=>rarity(i)===5))
+    assert.equal(driver.project(s,null).crates.find(b=>b.idx===vault.idx).loot,null)
+  }
+})
+test('首领半血转阶段、特有动作、信物仅掉一次、四人难度',()=>{
+  for(const b of leaders){
+    const s=depart(b.crew),p=s.people[0],e=s.enemies.find(q=>q.boss===b.id)
+    assert.ok(e.max<enemy(e.x,e.z,2,b.crew,4,0,b.id).max)
+    s.enemies=[e];p.x=e.x;p.z=e.z+.24;e.cool=0;e.hp=e.max-1
+    advance(s);assert.equal(e.move,b.first)
+    e.hp=Math.floor(e.max*.49);e.cool=e.wind=0;advance(s)
+    assert.equal(e.phase,2);assert.equal(e.move,b.second)
+    e.hp=1;s.shots=[0,1].map(()=>({x:e.x,z:e.z,dx:0,dz:1,ttl:300,seat:1,kind:0}))
+    advance(s)
+    assert.deepEqual(s.defeated,[b.id]);assert.equal(p.kills,1)
+    assert.equal(s.crates.filter(c=>c.tier===3).length,1)
+    const last=s.crates.at(-1)
+    assert.equal(last.loot[0],130+b.id);assert.equal(last.loot[1],142+b.crew)
+    assert.equal(spoils(e,()=>.9)[0],last.loot[0])
+    assert.ok(driver.view.safeParse(driver.project(s,1)).success)
+  }
+})
+test('敌对势力相遇会交战，普通成员不会攻击同队',()=>{
+  const s=depart(0),p=s.people[0];move(p,[1,14])
+  const a=enemy(0,14,1,0,1,0),b=enemy(.7,14,1,1,1,1)
+  s.enemies=[a,b];p.mode='down'
+  s.people.push({...p,mode:'live',seat:2,x:12,z:14})
+  a.cool=b.cool=0;skip(s,800)
+  assert.ok(a.hp<a.max||b.hp<b.max)
+  assert.equal(s.people[1].kills,0)
+  b.crew=a.crew;skip(s,2000)
+  assert.ok(!a.alert&&!b.alert)
+})
+test('丢弃物可捡回，但反复捡回不刷发现次数或津贴',()=>{
+  const s=raid(),p=s.people[0],n=s.crates.length
+  advance(s,50,[[1,'drop',{index:0,target:6}]])
+  assert.equal(s.crates.length,n+1)
+  advance(s,50,[[1,'take',{index:0,target:n,rev:0}]])
+  assert.equal(p.found,0);assert.equal(p.kit.bag.length,4)
+})
+test('十二份信物永久换购、旧存档兼容、收购轮换、全等级不能买卖套利',()=>{
+  for(const b of leaders){
+    let v=fresh()
+    v.coins=2000;v.store=[130+b.id,142+b.crew]
+    assert.throws(()=>transact(v,'trade',b.id))
+    v=transact(v,'job',48+b.id)
+    const restored=readKit(JSON.parse(JSON.stringify(v)))
+    const goods=transact(restored,'trade',b.id)
+    assert.deepEqual(goods.store,[b.trade]);assert.throws(()=>transact(goods,'trade',b.id))
+    assert.ok(exchangeFee(b)+items[142+b.crew][2]>=items[b.trade][2])
+  }
+  const v=fresh(),before=orders(v)
+  v.wins=2;assert.notDeepEqual(orders(v),before)
+  for(let i=0;i<48;i++){
+    v.wins=i
+    for(let j=0;j<4;j++){
+      v.camp=j
+      for(const id of market)assert.ok(price(v,id)>bid(v,id))
+      for(const [k,[out,a,b]] of recipes.entries())assert.ok(resale([a,b])+craftFee(k)>=bid(v,out))
+    }
+  }
+})
+test('种子模拟验证高危收益、保底恢复与普通路线的相对成本',()=>{
+  for(const map of zones.keys()){
+    const [low,regular,boss,vault]=[0,1,2,3].map(i=>simulate(map,i,450))
+    assert.equal(low.risk,0)
+    assert.ok(low.mean<regular.mean&&regular.mean<boss.mean&&boss.mean<vault.mean)
+    assert.ok(regular.breakEven<=55&&boss.breakEven>=25&&vault.breakEven>=25)
+    assert.ok(vault.mean<2400&&low.mean>=150)
+  }
 })

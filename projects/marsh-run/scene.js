@@ -1,8 +1,7 @@
 import {terrain} from './atlas.js'
-import {onLand,onPath} from './terrain.js'
 import {decoration} from './sites.js'
 import {batch,renderer} from './gl.js'
-import {zones,sector,randomize,near,huts,annexes,walls,roads,bridges,stations,exits,distance} from './world.js'
+import {zones,region,randomize,distance} from './world.js'
 import {courier,chest,sentry} from './models.js'
 import {powers} from './kit.js'
 
@@ -83,7 +82,8 @@ function pier(g){
   tube(0,.111,0,2.27,.077,2.27,'#5a5547')
   ring(0,.158,0,2.158,.12,2.158,'#b58f53')
 }
-function field(g,x,z){
+function field(g,x,z,map){
+  const {id,bridges,huts,walls,onLand,onPath,annexes,radio,exits}=map
   const {box,local,gem,cone,tube,ring,plume,jar,pouch}=g
   const close=(X,Z,pad=0)=>Math.abs(X-x)<24+pad&&Math.abs(Z-z)<23+pad
   const rnd=randomize(334)
@@ -103,7 +103,7 @@ function field(g,x,z){
   for(let i=x-23;i<x+24;i++)for(let j=z-23;j<z+23;j++){
     const rand=randomize((Math.imul(i,87477931)^Math.imul(j,5678472))>>>0)
     if(rand()>.54||i< -60||j< -180||i>299||j>59)continue
-    const X=i+rand(),Z=j+rand(),k=sector(X,Z),[cx,cz]=zones[k]
+    const X=i+rand(),Z=j+rand(),k=id,[cx,cz]=zones[k]
     if(!onLand(X,Z)||onPath(X,Z))continue
     if(Math.abs(cx-X)<2||Math.abs(cz-Z)<2){if(rand()<.24)gem(X,.008,Z,.24,.021,.18,'#938365');continue}
     if(huts.some(([a,b,w,d])=>Math.abs(X-a)<w/2&&Math.abs(Z-b)<d/2))continue
@@ -123,7 +123,7 @@ function field(g,x,z){
   g.layer=3
   for(const [room,[X,Z,w,d]] of huts.entries())if(close(X,Z,15)){
     g.layer=3
-    const i=sector(X,Z)
+    const i=id
     box(X,.008,Z,w,.026,d,i===4?'#7e9288':'#9a744e')
     for(let k=-d/2+.5;k<d/2;k+=1)box(X,.024,Z+k,w,.016,.034,'#655646')
     for(const s of [-1,1]){
@@ -169,7 +169,7 @@ function field(g,x,z){
   for(const b of walls){
     const {x:X,z:Z,w,d,h,type}=b
     if(!close(X,Z,4))continue
-    const i=sector(X,Z)
+    const i=id
     if(decoration(g,b,i))continue
     if(type==='tree'){
       tree(g,X,Z,i,randomize(Math.floor((X+83)*4831+Z*357)))
@@ -217,11 +217,26 @@ function field(g,x,z){
     }
   }
   g.layer=0
-  for(const [i,[X,Z]] of stations.entries())if(close(X,Z)){
+  if(close(...radio)){
+    const i=id,[X,Z]=radio
     tube(X,.152,Z,1.26,.305,1.26,metal);box(X,.87,Z,.94,1.448,.594,zones[i][5])
     box(X,1.179,Z+.31,.684,.47,.036,'#72f2ca',1)
     tube(X-.204,2.123,Z,.047,1.743,.049,metal);gem(X-.204,3,Z,.22,.2,.22,'#ffcc55',1)
     ring(X,.055,Z,3.86,.33,3.86,'#eda640',1)
+  }
+  // Mark the radio depot with lamps and a striped threshold.
+  for(const [i,[X,Z]] of map.danger.entries())if(close(X,Z,12)){
+    if(i===2){
+      const site=huts.find(([x,z])=>x===X&&z===Z)
+      const front=Z+(site?.[3]||10)*.5+.3
+      for(const s of [-1,1]){
+        const x=X+s*1.52
+        box(x,1.37,front,.138,2.75,.235,metal,3)
+        jar(x,2.84,front,.186,.249,.184,'#ff793e',1)
+        for(let n=0;n<5;n++)box(x,.32+n*.414,front,.152,.136,.264,'#e6b54b',3)
+      }
+      for(let k=-3;k<=3;k++)local(X+k*.37,.051,front+.717,.36,1,()=>box(0,0,0,.212,.024,.71,'#edbe5e'))
+    }
   }
   for(const [X,Z] of exits)if(close(X,Z)){
     ring(X,.057,Z,4.32,.33,4.32,'#73ffcc',1)
@@ -229,9 +244,9 @@ function field(g,x,z){
   }
 }
 export function scene(canvas){
-  const {upload,paint}=renderer(canvas,terrain)
+  const {upload,paint,useTerrain}=renderer(canvas,terrain)
   const dock=upload(batch(pier)),floor=[],rooms=new Float32Array(48)
-  if(huts.length>rooms.length)throw Error('建筑数量超过渲染容量')
+  let current=-1
   let prev='',world=[],last=0
   const smoothing=new Map(),effects=new Map()
   function follow(key,p,dt,local){
@@ -252,6 +267,12 @@ export function scene(canvas){
     const cam={rooms,feet,doorway:[0,0,0],x:base?(width/2-anchor.x)/unit:q.x,y:base?1.15+(anchor.y-height/2)/(unit*c):.53,z:base?0:q.z,base,unit,width,height,s,c}
     const screen=(x,z,y=.3)=>[width*.5+(x-cam.x)*unit,height*.5+((z-cam.z)*s-(y-cam.y)*c)*unit]
     if(!base){
+      const map=region(data.map),{huts}=map
+      if(current!==map.id){
+        current=map.id;prev='';rooms.fill(0);effects.clear();smoothing.clear()
+        useTerrain(current)
+      }
+      if(huts.length>rooms.length)throw Error('建筑数量超过渲染容量')
       const x=Math.round(q.x/8)*8,z=Math.round(q.z/8)*8
       const rate=prev?1-Math.exp(-Math.max(0,dt)*15):1
       for(const [i,[X,Z,w,d]] of huts.entries()){
@@ -261,7 +282,7 @@ export function scene(canvas){
         if(rooms[i]>cam.doorway[2])cam.doorway=[X,Z+d*.5-1,rooms[i]]
       }
       const key=x+','+z
-      if(prev!==key){prev=key;world=upload(batch(g=>field(g,x,z)),floor)}
+      if(prev!==key){prev=key;world=upload(batch(g=>field(g,x,z,map)),floor)}
     }
     const actors=batch(g=>{
       const {local,box,tube,gem,ball,ring}=g
@@ -279,15 +300,15 @@ export function scene(canvas){
       }
       for(const e of data.enemies){
         const r=follow('e'+e.idx,e,dt,false)
-        groundShadow(r,e.kind===2?.98:1.32)
-        local(r.x,.05,r.z,e.a,e.kind===2?1.3:1,()=>sentry(g,e,time))
+        groundShadow(r,e.boss>=0?.77:e.kind===2?.98:1.32)
+        local(r.x,.05,r.z,e.a,e.boss>=0?1.54:e.kind===2?1.21:1,()=>sentry(g,e,time))
       }
       for(const b of data.crates){
         groundShadow(b,1.13)
-        local(b.x,.038,b.z,0,.87,()=>chest(g,b.open,b.idx%5===0))
+        local(b.x,.038,b.z,0,b.tier===2?1.22:.87,()=>chest(g,b.open,b.tier>0,b.tier))
       }
       for(const shot of data.shots)ball(shot.x,.672,shot.z,.157,.157,.157,shot.seat?'#ffde88':'#ef6648',1)
-      if(distance(q,{x:12,z:1})<19)for(let i=0;i<4;i++)local(12,3.57,2.15,0,1,()=>{
+      if(!data.map&&distance(q,{x:12,z:1})<19)for(let i=0;i<4;i++)local(12,3.57,2.15,0,1,()=>{
         box(0,1.37,0,.135,3.014,.134,wood);box(.163,1.758,.015,.533,2.148,.076,cream)
       },0,time*.723+i*Math.PI/2)
       for(const f of data.fx)if(!effects.has(f.id))effects.set(f.id,{...f,born:time})

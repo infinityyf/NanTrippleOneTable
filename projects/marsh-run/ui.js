@@ -1,5 +1,7 @@
 import {items,rarity,ranks,hues,powers,skins,room,limit,weight,price,capacity,market,contracts,recipes} from './kit.js'
-import {zones} from './world.js'
+import {zones,region} from './world.js'
+import {leaders,crews,moves} from './crews.js'
+import {orders,bid,upgrades,exchangeFee,craftFee,canCraft,atRisk} from './kit.js'
 export const $=s=>document.querySelector(s)
 export const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 export const gold=n=>n.toLocaleString('zh-CN')+' 元'
@@ -44,6 +46,26 @@ function icon(canvas,id){
     rect(-32,-33,64,71,12,id===4?'#678769':'#c88642')
     rect(-26,1,52,27,6,'#d39b56');rect(-29,-26,58,26,5,id===4?'#466860':brown)
     for(const x of [-21,10]){rect(x,-29,11,52,3,brown);rect(x-1,-4,13,10,2,gold,ink,2)}
+  }else if(id>=130){
+    const b=leaders[id-130],crew=crews[b?b.crew:id-142]
+    if(b){
+      poly([[-27,-39],[-8,-39],[18,12],[-8,12]],crew.trim)
+      poly([[8,-39],[27,-39],[8,11],[-12,11]],crew.coat)
+      oval(0,11,29,29,gold);oval(0,11,22,22,crew.coat)
+      c.translate(0,11);c.rotate(.24)
+      const accent=b.id%2?gold:sand
+      if(b.id===0||b.id===10){c.rotate(.56);poly([[-5,0],[0,-19],[5,0],[0,19]],accent);oval(0,0,4,4,white)}
+      else if(b.id===1||b.id===6){oval(-6,3,10,10,accent);rect(-4,-6,20,8,1,accent);oval(-6,3,3,3,ink)}
+      else if(b.id===2){oval(0,0,17,17,sand);rect(-2,-12,4,14,1,ink,null);rect(-2,-1,12,4,1,ink,null)}
+      else if(b.id===3){oval(0,-9,7,7,accent);rect(-2,-3,4,19,1,accent,null);rect(1,10,7,5,1,accent,null)}
+      else if(b.id===5||b.id===8){oval(0,0,13,13,null,gold,7);poly([[-8,-10],[0,-20],[8,-10],[0,-3]],white)}
+      else if(b.id===7){oval(-2,-1,12,12,blue,accent);oval(-6,-6,5,4,white,null)}
+      else{for(let j=-1;j<=1;j++)rect(-12,7*j-2,j?18:26,4,1,accent,null)}
+    }else{
+      rect(-29,-36,58,72,12,crew.coat);rect(-12,-30,24,7,3,ink)
+      for(let i=0;i<=crew.id%3;i++)poly([[-18,i*10-15],[0,i*10-4],[18,i*10-15],[18,i*10-8],[0,i*10+3],[-18,i*10-8]],crew.trim,null)
+      rect(-18,24,36,4,1,sand,null)
+    }
   }else if(id>=126){
     if(id===127){for(const x of [-36,1]){rect(x,-15,36,30,11,'#587778');rect(x+6,-10,14,6,3,'#bedbd7',null)}}
     else if(id===128){oval(0,-3,32,34,null,ink,10);for(const x of [-39,16])rect(x,0,23,36,7,'#5d6551')}
@@ -83,7 +105,27 @@ function icon(canvas,id){
   }
   icons.set(id,canvas)
 }
+function mapPreview(canvas){
+  const id=+canvas.dataset.region
+  const m=region(id),c=canvas.getContext('2d')
+  c.translate(60,180);c.fillStyle=zones[id][3];c.fillRect(-60,-180,360,240)
+  for(const [w,color,ps] of [...m.roads.map(([w,,p])=>[w,'#dfcc9b',p]),...m.water.map(([w,p])=>[w,'#245965',p])]){
+    c.strokeStyle=color;c.lineWidth=w;c.beginPath()
+    for(const xy of ps)c.lineTo(...xy)
+    c.stroke()
+  }
+  c.fillStyle='#163e30a8'
+  for(const w of m.walls)if(w.type==='tree'){c.beginPath();c.arc(w.x,w.z,1.18,0,7);c.fill()}
+  c.fillStyle='#edd9a1'
+  for(const [x,z,w,d] of m.bridges)c.fillRect(x-w/2,z-d/2,w,d)
+  c.fillStyle='#162d32'
+  for(const [x,z,w,d] of m.huts)c.fillRect(x-w/2,z-d/2,w,d)
+  for(const [i,[x,z,,radius]] of m.danger.entries()){
+    c.beginPath();c.arc(x,z,radius+2,0,7);c.strokeStyle=i===2?'#ffe06c':'#ff7142';c.lineWidth=6;c.stroke()
+  }
+}
 export function paintIcons(node){
+  node.querySelectorAll('[data-region]').forEach(mapPreview)
   node.querySelectorAll('[data-item] canvas').forEach(c=>icon(c,+c.parentElement.dataset.item))
 }
 export function tooltip(){
@@ -98,9 +140,18 @@ export function tooltip(){
 }
 export function dockUI(v,profile,tab,mode,sell,filter,busy){
   const k=profile.kit,ready=mode==='ready',allow=v.canAct&&!ready&&!busy
-  const tabs=['配装','仓库','商店','工坊','委托']
+  const tabs=['配装','仓库','商店','工坊','委托','选图']
+  const map=v.data.map,area=region(map),leader=v.data.people[0],captain=leader.seat===v.me.seat,locked=leader.mode==='ready'
   const gear=[k.tool,k.second,k.helmet||null,k.vest?4:null,k.visor||null,k.headset||null,k.pack?5:null,k.badge||null]
   const sections=[]
+  const list=(id,info,command,label,disabled=false)=>'<div class="listrow">'+cell(id,'inspect:'+id,'',true)+'<div class="grow"><b class="tint rank'+rarity(id)+'">'+items[id][0]+'</b><p>'+info+'</p></div>'+btn(label,command,'',disabled||!allow)+'</div>'
+  if(tab===5){
+    const crew=crews[map]
+    sections.push('<div class="line"><h3>行动目的地</h3><small>'+(locked?'本局地图已锁定':captain?'准备后锁定全队地图':'由领队选择目的地')+'</small></div>'+
+      '<div class="areas">'+zones.map((z,i)=>btn('<canvas data-region="'+i+'" width="360" height="240"></canvas><span>'+z[2]+'</span><small>'+['入门','常规','进阶','进阶','困难','困难'][i]+'</small>','select:'+i,'area '+(i===map?'chosen':''),!allow||locked||!captain||map===i)).join('')+'</div>'+
+      '<div class="line"><h3>'+area.title+'　/　'+crew.name+'</h3>'+btn('查看路线','map','slim')+'</div><p class="note">'+crew.habit+'　·　'+area.boxes.length+' 处补给　·　4 个出口。接通'+area.radio[2]+'后可开启'+area.danger[2][2]+'，翻找时会引来守卫。</p>'+
+      area.bosses.map(b=>list(130+b.id,b.name+' · '+b.site+'<br>'+moves[b.first][0]+' / 半血后增加'+moves[b.second][0],'map','路线')).join(''))
+  }
   if(tab===0){
     sections.push('<div class="line label"><b>出发装备</b><small>点选卸下 · 仓库右键装副武器</small></div><div class="grid gear">'+
       gear.map((id,j)=>cell(id,'unequip:'+['tool','second','helmet','vest','visor','headset','pack','badge'][j],id==null?['主武器','副武器','头部','身体','眼部','耳机','背包','配饰'][j]:items[id][0],allow)).join('')+'</div>')
@@ -109,21 +160,24 @@ export function dockUI(v,profile,tab,mode,sell,filter,busy){
     sections.push(bagTitle(k)+grid(k.bag,room(k),'stash',allow))
     sections.push('<div class="line label"><b>个人仓库　<small>'+profile.store.length+' / '+capacity(profile)+'</small></b><div class="row">'+
       btn(['全部','装备','补给','其他'][filter],'filter','slim')+btn('整理','sort','slim',!allow)+btn(sell?'停止出售':'出售','sellmode','slim '+(sell?'on':''),!allow)+'</div></div>'+
-      '<div class="grid">'+profile.store.map((id,i)=>!filter||filter===1&&['武器','防护','背具','配饰'].includes(items[id][1])||filter===2&&items[id][1]==='补给'||filter===3&&id>=8&&(id<42||id>53)?cell(id,(sell?'sell:':'equip:')+i,sell?gold(items[id][2]):'',allow):'').join('')+
+      '<div class="grid">'+profile.store.map((id,i)=>!filter||filter===1&&['武器','防护','背具','配饰'].includes(items[id][1])||filter===2&&items[id][1]==='补给'||filter===3&&id>=8&&(id<42||id>53)?cell(id,(sell?'sell:':'equip:')+i,sell?gold(bid(profile,id)):'',allow):'').join('')+
       Array.from({length:filter?0:Math.max(0,(tab===1?capacity(profile):16)-profile.store.length)},()=>cell(null)).join('')+'</div>')
   }
-  const list=(id,info,command,label,disabled=false)=>'<div class="listrow">'+cell(id,'inspect:'+id,'',true)+'<div class="grow"><b class="tint rank'+rarity(id)+'">'+items[id][0]+'</b><p>'+info+'</p></div>'+btn(label,command,'',disabled||!allow)+'</div>'
-  if(tab===2)sections.push('<h3>物资商人</h3><p class="note">工坊每升一级，商人折扣增加。出售物品请前往仓库。</p>'+market.map(id=>list(id,items[id][4],'buy:'+id,gold(price(profile,id)),price(profile,id)>profile.coins)).join(''))
-  if(tab===3)sections.push('<div class="line"><h3>地堡工作台　Lv. '+(profile.camp+1)+'</h3>'+btn(profile.camp===3?'已满级':'升级 · '+gold(150*(1+profile.camp)),'expand','',profile.camp===3||!allow)+'</div><p class="note">升级增加 16 格仓库，解锁新配方。制作会消耗仓库材料。</p>'+
-    recipes.map(([id,a,b],j)=>list(id,items[a][0]+' ＋ '+items[b][0],'craft:'+j,j>5+profile.camp*2?'未解锁':'制作',j>5+profile.camp*2||!profile.store.includes(a)||!profile.store.includes(b))).join(''))
-  if(tab===4)sections.push('<h3>沿岸委托　'+profile.jobs.length+' / '+contracts.length+'</h3><p class="note">接通电台后安全撤离，或将物资存入仓库后交付。</p>'+
-    contracts.filter(c=>!profile.jobs.includes(c.key)).sort((a,b)=>+(b.item?profile.store.includes(b.item):profile.survey.includes(b.zone))-+(a.item?profile.store.includes(a.item):profile.survey.includes(a.zone))).map(c=>
-      '<div class="listrow"><div class="grow"><b>'+zones[c.zone][2]+'　/　'+(c.item?'交付 '+items[c.item][0]:'接通 '+zones[c.zone][6])+'</b><p>'+gold(c.reward)+' · 15 经验</p></div>'+btn('提交','job:'+c.key,'',!allow||!(c.item?profile.store.includes(c.item):profile.survey.includes(c.zone)))+'</div>').join(''))
+  if(tab===2)sections.push('<h3>加价收购　·　再撤离 '+(2-profile.wins%2)+' 次轮换</h3>'+
+    orders(profile).map(id=>list(id,zones[Math.floor((id-54)/12)][2]+'　·　按回收价的 185% 收购','sell:'+profile.store.indexOf(id),'卖出 '+gold(bid(profile,id)),!profile.store.includes(id))).join('')+
+    '<h3>物资商人</h3><p class="note">升级工坊可降低进价。出售请前往仓库，首领换购在下方。</p>'+market.map(id=>list(id,items[id][4],'buy:'+id,gold(price(profile,id)),price(profile,id)>profile.coins)).join('')+
+    '<h3>首领换购</h3><p class="note">上交信物永久解锁。每次换购从仓库扣除一枚对应凭证。</p>'+
+    leaders.map(b=>list(b.trade,b.name+' · '+(profile.jobs.includes(48+b.id)?crews[b.crew].token:'交付'+b.trophy+'解锁'),'trade:'+b.id,gold(exchangeFee(b)),!profile.jobs.includes(48+b.id)||!profile.store.includes(142+b.crew)||profile.coins<exchangeFee(b))).join(''))
+  if(tab===3)sections.push('<div class="line"><h3>地堡工作台　Lv. '+(profile.camp+1)+'</h3>'+btn(profile.camp===3?'已满级':'升级 · '+gold(upgrades[profile.camp]),'expand','',profile.camp===3||!allow)+'</div><p class="note">升级增加 16 格仓库，解锁新配方。制作消耗仓库材料及标注的加工费。</p>'+
+    recipes.map(([id,a,b],j)=>list(id,items[a][0]+' ＋ '+items[b][0],'craft:'+j,!canCraft(profile,j)?'未解锁':craftFee(j)?gold(craftFee(j)):'制作',!canCraft(profile,j)||profile.coins<craftFee(j)||!profile.store.includes(a)||!profile.store.includes(b))).join(''))
+  if(tab===4)sections.push('<h3>沿岸委托　'+profile.jobs.length+' / '+contracts.length+'</h3><p class="note">接通电台后撤离，或将物资存入仓库后交付。首领信物委托可解锁换购。</p>'+
+    [...contracts.slice(48),...contracts.slice(0,48)].filter(c=>!profile.jobs.includes(c.key)).sort((a,b)=>+(b.item?profile.store.includes(b.item):profile.survey.includes(b.zone))-+(a.item?profile.store.includes(a.item):profile.survey.includes(a.zone))).map(c=>
+      '<div class="listrow"><div class="grow"><b>'+zones[c.zone][2]+'　/　'+(c.item?'交付 '+items[c.item][0]:'接通 '+zones[c.zone][6])+'</b><p>'+gold(c.reward)+(c.key>=48?' · 解锁 '+items[leaders[c.key-48].trade][0]:'')+' · 15 经验</p></div>'+btn('提交','job:'+c.key,'',!allow||!(c.item?profile.store.includes(c.item):profile.survey.includes(c.zone)))+'</div>').join(''))
   const team=v.data.people.filter(p=>p.mode==='ready').length
   const name=esc(v.me.name)
   return '<div class="brand"><h1>雾汀行动</h1><small>MARSH RUN  /  01</small></div>'+
-    '<div id="dock"><div class="skinline">'+btn('‹','skin:-1','',!allow)+'<div class="skintext"><b>'+skins[k.skin]+'</b><br><small>拖动旋转　·　'+(k.skin+1)+' / 4</small></div>'+btn('›','skin:1','',!allow)+'</div><div class="row">'+btn('返回房间','back')+btn('地图','map')+btn('操作','guide')+'</div></div>'+
+    '<div id="dock"><div class="skinline">'+btn('‹','skin:-1','',!allow)+'<div class="skintext"><b>'+skins[k.skin]+'</b><br><small>拖动旋转　·　'+(k.skin+1)+' / 4</small></div>'+btn('›','skin:1','',!allow)+'</div><div class="row">'+btn('返回房间','back')+btn(area.title+' ▾','areas')+btn('操作','guide')+'</div></div>'+
     '<div class="panel"><header><div><h2>'+name+'　<em>Lv. '+(1+Math.floor(profile.xp/120))+'</em></h2><small>'+profile.xp+' 经验　·　撤离 '+profile.wins+' / '+profile.runs+'　·　'+(busy?'同步中':ready?'配装锁定':'个人地堡')+'</small></div><span class="coin">◉　'+gold(profile.coins)+'</span></header>'+
     '<nav>'+tabs.map((t,i)=>btn(t,'tab:'+i,tab===i?'on':'')).join('')+'</nav><div class="roll">'+sections.map(s=>'<section>'+s+'</section>').join('')+'</div>'+
-    '<footer class="line"><div><b>'+(ready?'等待队友　'+team+' / '+v.players.length:sell?'出售中 · 点选仓库物品':'青芦港出发　·　'+v.players.length+' 人')+'</b><p>'+(sell?'交易立即生效':ready?'全员准备后出发':'随身物品在撤离失败时丢失')+'</p></div>'+btn(ready?'已准备':busy?'同步中…':v.players.length>1?'准备出发':'进入行动　↗','join','big',!allow)+'</footer></div>'
+    '<footer class="line"><div><b>'+(ready?'等待队友　'+team+' / '+v.players.length:sell?'出售中 · 点选仓库物品':area.title+'　·　'+v.players.length+' 人')+'</b><p>'+(sell?'交易立即生效':ready?'全员准备后出发':'携带价值 '+gold(atRisk(k))+' · 失败会丢失')+'</p></div>'+btn(ready?'已准备':busy?'同步中…':!captain&&!locked?'等领队选图':v.players.length>1?'准备出发':'进入行动　↗','join','big',!allow||!captain&&!locked)+'</footer></div>'
 }

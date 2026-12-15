@@ -340,8 +340,14 @@ export function renderer(canvas,terrain){
   }
   const floor=gl.createTexture()
   gl.activeTexture(gl.TEXTURE1);gl.bindTexture(T,floor)
-  gl.texImage2D(T,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,terrain())
-  gl.generateMipmap(T)
+  let activeMap=-1
+  gl.texImage2D(T,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([0,0,0,255]))
+  function useTerrain(id){
+    if(activeMap===id)return
+    gl.activeTexture(gl.TEXTURE1)
+    gl.texImage2D(T,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,terrain(id))
+    gl.generateMipmap(T);gl.activeTexture(gl.TEXTURE0);activeMap=id
+  }
   for(const param of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(T,param,gl.CLAMP_TO_EDGE)
   gl.activeTexture(gl.TEXTURE0)
   const dynamic=[]
@@ -401,5 +407,5 @@ export function renderer(canvas,terrain){
       }
     }
   }
-  return {upload,paint}
+  return {upload,paint,useTerrain}
 }

@@ -80,3 +80,10 @@ footer p{font-size:12px;max-width:24vw;white-space:nowrap;overflow:hidden;text-o
 @media(max-width:900px){.grid.gear{grid-template-columns:repeat(4,minmax(0,1fr))}.gear .cell{aspect-ratio:1.45}}
 
 #loading{align-content:center;gap:18px}#loading img{max-width:75vw;height:auto;border-radius:12px}
+.areas{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0 19px}
+.area{position:relative;text-align:left;overflow:hidden;padding:0;border:2px solid #ffffff18;background:#152421}
+.area canvas{width:100%;height:clamp(67px,12vh,143px);display:block;object-fit:fill;filter:saturate(.8)}
+.area span{font-weight:700;display:inline-block;font-size:14px;padding:8px}
+.area small{float:right;font-size:11px;padding:10px 7px;color:#d9cfb6}
+.area.chosen,.area.chosen:disabled{border-color:#f7c566;opacity:1;color:#ffdc8f;background:#443923}
+@media(max-width:950px){.areas{grid-template-columns:repeat(2,minmax(0,1fr))}.area span{font-size:12px}}

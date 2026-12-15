@@ -140,9 +140,13 @@ export function courier(g,kit,time,stride=0,pitch=0){
     },-.06)
   })
 }
+import {crews} from './crews.js'
 export function sentry(g,e,t){
   const {local,tube,plume,ball,box,hat,ring,head,bill,bib,pouch}=g
-  const color=['#9a6842','#72664c','#494d4a'][e.kind],w=Math.sin(t*12+e.idx)*.12
+  const {coat,trim}=crews[e.crew],boss=e.boss>=0,chief=boss&&e.boss%2===1
+  const color=boss?['#213e51','#97522d','#414c52','#536880','#34605f','#41384a'][e.crew]:coat
+  const fur=['#967e63','#986736','#84624d','#c4bbb1','#828d76','#745b5e'][e.crew]
+  const w=Math.sin(t*(e.rush?21:12)+e.idx)*(e.wind?.008:.12)
   for(const s of [-1,1]){
     bill(.144*s,.109,.067+w*s,.235,.159,.351,'#ba6922')
     tube(s*.153,.198,0,.11,.196,.109,brown)
@@ -151,21 +155,64 @@ export function sentry(g,e,t){
   pouch(0,.49,.031,.747,.362,.772,'#343d38')
   for(let i=-1;i<=1;i++)pouch(i*.157,.537,.406,.135,.24,.111,color)
   for(const s of [-1,1])plume(.345*s,.579,.084,.239,.469,.337,'#624939')
-  head(0,1.134,.006,1.028,.891,.932,'#8f7656')
+  head(0,1.134,.006,1.028,.891,.932,fur)
   head(0,1.012,.067,.996,.593,.903,'#ceb487')
   bill(0,.962,.513,.411,.161,.304,'#db862b')
   for(const s of [-1,1]){
     ball(s*.245,1.188,.421,.106,.155,.069,midnight)
     local(.246*s,1.267,.439,0,1,()=>box(0,0,0,.194,.049,.06,midnight),0,s*.41)
   }
-  hat(0,1.478,-.037,1.063,.46,1.024,color)
-  tube(0,1.395,-.035,1.096,.106,1.029,e.kind===2?'#862e25':midnight)
+  const cap=e.crew===2?'#d48622':e.crew===1?'#b98f4b':e.crew===4?'#dbdace':color
+  hat(0,1.478,-.037,1.063,.46,1.024,cap)
+  tube(0,1.395,-.035,1.096,.106,1.029,trim)
+  for(const s of [-1,1])pouch(.406*s,.651,.104,.198,.113,.309,trim)
+  if(e.kind===2||boss){
+    tube(0,.823,0,.819,.12,.762,trim)
+    for(const s of [-1,1])pouch(.405*s,.74,.047,.234,.14,.324,boss?gold:color)
+  }
+  if(e.crew===0){
+    bill(0,1.395,.407,.761,.106,.61,midnight)
+    if(boss){hat(0,1.637,-.025,1.198,.36,1.083,chief?'#f1e9d3':color);tube(0,1.526,0,1.134,.038,1.048,gold)}
+  }else if(e.crew===1){
+    tube(0,1.351,-.04,boss?1.625:1.297,.064,boss?1.54:1.22,cap)
+    if(boss)for(let i=-2;i<3;i++)plume(.385+i*.047,1.518+.067*Math.abs(i),.293,.087,.28,.11,chief?'#d5b344':'#efe2bc')
+  }else if(e.crew===2){
+    for(const x of [-.18,0,.18])pouch(x,1.696,-.042,.079,.12,.665,trim)
+    bill(0,1.39,.403,.918,.104,.62,cap)
+    if(boss)pouch(0,1.635,.461,.47,.206,.122,chief?'#417078':'#ffdda0')
+  }else if(e.crew===3){
+    for(const s of [-1,1])pouch(.46*s,1.278,-.014,.221,.484,.407,'#c3b297')
+    tube(0,1.371,-.043,1.176,.186,1.13,'#e1d5ba')
+    if(boss)ball(0,1.716,-.1,.32,.31,.32,chief?gold:'#b34b36')
+  }else if(e.crew===4){
+    pouch(0,.731,-.372,.57,.645,.29,'#eee9cf')
+    box(0,1.54,.463,.246,.072,.045,color);box(0,1.54,.464,.078,.237,.044,color)
+    if(boss)for(const s of [-1,1])plume(.292*s,.72,.278,.196,.368,.194,'#edebdb')
+  }else{
+    for(const s of [-1,1])pouch(s*.49,1.229,0,.17,.311,.34,midnight)
+    tube(-.47,1.602,0,.034,.739,.034,midnight)
+    if(boss)for(let i=-1;i<=1;i++)box(i*.151,1.686,-.01,.055,.072,.471,gold)
+  }
+  if(boss){
+    for(let i=0;i<(chief?3:2);i++)box(-.203+i*.072,.668,.369,.054,.094,.045,i===0?'#b84c38':gold)
+    local(0,1.505,.51,0,1,()=>{tube(0,0,0,.159,.035,.159,gold);tube(0,.027,0,.087,.035,.087,color)},Math.PI/2)
+    if(chief||e.crew===3||e.crew===4){
+      for(const s of [-1,1]){
+        ball(s*.234,1.185,.447,.354,.261,.119,midnight)
+        ball(s*.234,1.191,.491,.274,.19,.086,e.crew===3?'#c77833':'#427074')
+        ball(s*.234-.052,1.235,.531,.072,.034,.02,'#fff6ce')
+      }
+      box(0,1.215,.472,.188,.039,.042,midnight)
+    }
+    if(e.phase===2)for(const s of [-1,1])plume(s*.33,.668,-.415,.174,.548,.097,'#ae4530')
+  }
   pouch(.321,.666,.44,.155,.142,.564,midnight)
   if(e.wind)ring(0,.049,0,1.512,.5,1.512,'#ff8054',1)
 }
-export function chest(g,open,rich){
+export function chest(g,open,rich,tier=0){
   const {local,box,pouch,tube}=g
-  const c=rich?'#bf7236':'#607559'
+  const c=tier===3?'#6c3545':tier===2?'#374c59':rich?'#bf7236':'#607559'
+  if(tier>=2)for(const s of [-1,1])pouch(.47*s,.343,.396,.115,.51,.077,gold)
   pouch(0,.335,0,1.18,.665,.815,'#363d30');pouch(0,.349,0,1.154,.584,.84,c)
   for(const s of [-1,1])box(s*.395,.36,0,.116,.65,.865,'#494431')
   local(0,.676,-.389,0,1,()=>{

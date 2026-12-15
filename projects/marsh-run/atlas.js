@@ -1,8 +1,10 @@
-import {randomize,huts,annexes,bridges,walls,features,sector,zones} from './world.js'
-import {water,rails,roads,spline} from './terrain.js'
-let sheet,poster
-export function terrain(){
-  if(sheet)return sheet
+import {randomize,zones,region} from './world.js'
+import {spline} from './terrain.js'
+let sheet,poster,current=-1
+export function terrain(id=0){
+  if(current===id&&sheet)return sheet
+  current=id;poster=null
+  const {huts,walls,water,roads,rails}=region(id)
   const cv=document.createElement('canvas'),rnd=randomize(26122)
   cv.width=2880;cv.height=1920
   const c=cv.getContext('2d')
@@ -18,19 +20,19 @@ export function terrain(){
     g.addColorStop(0,col);g.addColorStop(1,col+'00')
     rect(x,z,2*size,2*size,g)
   }
-  rect(120,-60,360,240,'#96985c')
-  for(const [x,z,,col] of zones)wash(x,z,115,col)
-  for(const field of [[36,-180,124,'#d4ded6'],[-32,-89,82,'#d5d8bd'],[93,-135,54,'#467367'],[176,-117,61,'#7e8373'],[280,-146,90,'#857968'],[263,-80,59,'#947859'],[63,31,43,'#638255'],[286,55,80,'#ac9e86'],[121,5,77,'#b4a656'],[4,8,32,'#92975c'],[-43,58,57,'#b6aa72']])wash(...field)
+  rect(120,-60,360,240,zones[id][3])
+  const patches=[['#6e8756','#bba86f'],['#a69043','#d3c765'],['#85765c','#c49466'],['#8fa9ac','#eef2e8'],['#477e6d','#93ac8c'],['#624e54','#ad9172']]
+  for(let i=0;i<63;i++)wash(rnd()*360-60,rnd()*240-180,12+rnd()*33,patches[id][i%2])
   c.globalAlpha=.24
   for(let i=0;i<800;i++)wash(rnd()*360-60,rnd()*240-180,3+rnd()*22,rnd()>.5?'#f8e6c1':'#464c31')
   c.globalAlpha=1
-  for(const [x,z,w,d,a] of [[65,-12,21,22,.24],[115,-23,17,10,-.25],[145,22,20,17,.27],[99,28,11,26,-.13],[136,-28,20,13,.19]]){
+  if(id===1)for(const [x,z,w,d,a] of [[65,-12,21,22,.24],[115,-23,17,10,-.25],[145,22,20,17,.27],[99,28,11,26,-.13],[136,-28,20,13,.19]]){
     c.save();c.translate(x,z);c.rotate(a);rect(0,0,w,d,'#9c794c')
     for(let j=-w/2+1;j<w/2;j+=1.4)path([[j,-d*.46],[j,d*.46]],.724,j>4?'#908b3e':'#676e32')
     c.restore()
   }
   for(const [X,Z,w,d] of huts){
-    rect(X,Z,w+4,d+5,['#92714a8c','#94764fbb','#786f62da','#abb39fcc','#6a807ce6','#625f57db'][sector(X,Z)])
+    rect(X,Z,w+4,d+5,['#92714a8c','#94764fbb','#786f62da','#abb39fcc','#6a807ce6','#625f57db'][id])
     const start=[X,Z+d/2];let nearest,min=1e6
     for(const [,,ps] of roads)for(const p of ps)if(p[1]>start[1]+2){
       const dist=Math.hypot(p[0]-start[0],p[1]-start[1])
@@ -61,12 +63,13 @@ export function terrain(){
   for(let j=0;j<37000;j++)rect(rnd()*360-60,rnd()*240-180,.045+rnd()*.296,.138,rnd()<.64?'#27282624':'#ffebc448')
   sheet=cv;return cv
 }
-export function mapUnderlay(){
+export function mapUnderlay(id){
+  const ground=terrain(id),{walls,features,huts,annexes,bridges}=region(id)
   if(poster)return poster
   const cv=document.createElement('canvas')
   cv.width=1440;cv.height=960
   const c=cv.getContext('2d')
-  c.drawImage(terrain(),0,0,1440,960)
+  c.drawImage(ground,0,0,1440,960)
   c.fillStyle='#091a2277';c.fillRect(0,0,1440,960)
   c.scale(4,4);c.translate(60,180)
   for(const [x,z,w,d] of bridges){c.fillStyle='#c1ae81';c.fillRect(x-w/2,z-d/2,w,d)}
