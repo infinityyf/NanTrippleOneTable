@@ -209,23 +209,36 @@ export function paintEffects(c,data,P,fx,W,H){
   }
   c.restore()
 }
-export function reticle(c,mouse,me,m,fx){
-  const kick=fx.kicks.get(me.seat)||0,mark=fx.marker
-  const gap=6+Math.max(0,kick)*9+(powers[me.tool].spread.length>2?4:0)
-  const tint=m.refill?amber:m.charge?ivory:'#ff8461'
-  c.save();c.translate(mouse.x,mouse.y);c.lineCap='round'
+// Stable center and arms. All temporary states are drawn outside them.
+export function reticle(c,mouse,me,m,fx,large=false){
+  const kick=clamp(fx.kicks.get(me.seat)||0),mark=fx.marker
+  const size=large?1.34:1,ink='#0a181e',core='#84fff0'
+  c.save()
+  c.translate(mouse.x,mouse.y);c.scale(size,size);c.lineCap='round'
   if(m.refill){
-    const scale=m.charge?950:1100
-    ring(c,0,0,14,14,dark,4);ring(c,0,0,14,14,amber,2.6,tau*clamp(1-m.refill/scale))
-  }else{
-    if(mark)c.rotate(Math.PI/4)
-    const k=mark?.kind==='finish',r=mark?(k?6:4)+mark.t*.022:gap
-    for(let i=0;i<4;i++){
-      c.rotate(Math.PI/2)
-      line(c,r,0,r+(mark?8:4),0,mark?5:4,'#1e231ed9')
-      line(c,r,0,r+(mark?8:4),0,mark?3:2,k?'#ff9252':mark?.kind==='guard'?'#8beeff':tint)
+    const progress=clamp(1-m.refill/(m.charge?950:1100))
+    ring(c,0,0,26,26,ink,6)
+    ring(c,0,0,26,26,'#616c67',3)
+    if(progress>0)ring(c,0,0,26,26,'#ffe17a',3.4,tau*progress)
+  }
+  for(let i=0;i<4;i++){
+    c.rotate(Math.PI/2)
+    line(c,8,0,18,0,7,ink)
+    line(c,8,0,18,0,3.4,'#ffffff')
+    line(c,8,0,12,0,3.4,core)
+    if(mark){
+      const k=mark.kind==='finish',d=12+Math.min(2,mark.t*.014)
+      const tint=k?'#ff9252':mark.kind==='guard'?'#8beeff':'#fff19b'
+      line(c,d,d,d+5,d+5,6.5,ink)
+      line(c,d,d,d+5,d+5,3,tint)
+    }
+    if(!m.refill&&(kick>.04||powers[me.tool].spread.length>2||!m.charge)){
+      const x=23+kick*6
+      line(c,x,-2,x,2,5,ink)
+      line(c,x,-2,x,2,2.5,m.charge?core:'#ff7058')
     }
   }
-  ellipse(c,0,0,2.65,2.65,dark);ellipse(c,0,0,1.6,1.6,tint)
+  ellipse(c,0,0,4.4,4.4,ink)
+  ellipse(c,0,0,2.5,2.5,core)
   c.restore()
 }

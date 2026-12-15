@@ -1,4 +1,4 @@
-# 《雾汀行动》1.0.2 交战视听设计
+# 《雾汀行动》1.0.3 交战视听设计
 
 [进入本机试玩](http://127.0.0.1:37467/?lobby)　·　[交战预览](http://127.0.0.1:37467/gallery?fx=1)　·　[立体声试听](http://127.0.0.1:37467/gallery?fx=1&mix=1)
 
@@ -17,6 +17,7 @@
 查阅公开的 [fps-shooter](https://github.com/gamedev-skills/awesome-gamedev-agent-skills/blob/main/skills/genres/fps-shooter/SKILL.md) 及其[游戏反馈章节](https://github.com/gamedev-skills/awesome-gamedev-agent-skills/blob/main/skills/genres/fps-shooter/references/shooting-and-feel.md)，把输入响应、持续触发和结果确认拆开。参考 [game-feel](https://github.com/minhhoit/gamedev-agent-skills/blob/main/skills/disciplines/game-feel/SKILL.md) 的分层反馈与缓动建议，以及 [Riot 的特效教学](https://www.riotgames.com/it/artedu/visual-effects) 对画面可读性的要求。仅参考公开设计方法，未安装外部脚本或导入第三方美术与音效。
 
 - 旧输入在两次发送之间可能丢掉按下动作。同一个宿主帧里的松开也会覆盖按下。现用点击标记保存角度，服务端只接受一个短暂待发动作，仍检查弹量、冷却、装填、闪避和序号。移动样本继续限频。一次有效短按只扣一发。
+- 独立准星画布放在提示条和战斗特效上层。中心青点和黑边白色四臂的位置始终固定，后坐扩散、装填进度、命中斜线各自在外围绘制。按 C 将尺寸放大到 134%。打开面板、失去操作权、离开游戏画面或进入观战时隐藏。
 - 鼠标按下时预测第一发的动作、光和声。服务端返回本席序号后去重。持续射击由实际事件驱动。只有已确认的伤害、格挡、击倒会点亮命中准星。225 毫秒左右的连续伤害按目标合并，显示扣除防御和过量部分之后的实际值。
 - 鼠标坐标反算和三维投影共用缩放及俯角。视觉位移不影响输入或碰撞。弹丸位置按当前速度补间，最多前推 48 毫秒，遇到障碍即停。离开视图时停止绘制。白芯压在带色短尾上，近距离命中补一个接触亮点。
 - 开火时用至多四个局部光源照亮模型和地面，辅以短焰、烟、落壳和动作回弹。木面有飞屑，石面有碎尘，金属有亮火星。敌人受击短亮并后仰，格挡用青色脉冲，击倒用暖色碎羽。角色受到伤害时显示来向，不暂停联机世界。V 切换镜头震动，默认尊重系统减少动态效果设置。

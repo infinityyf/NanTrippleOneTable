@@ -64,8 +64,8 @@ function arrow(c,W,H,cx,cy,to,label,color){
   box(c,x-57,y-13,114,26,ink)
   text(c,x,y+4,label,12,color,'center')
 }
-import {paintEffects,reticle} from './effects.js'
-export function hud(c,v,projection,p,me,mouse,target,dialog,fx){
+import {paintEffects} from './effects.js'
+export function hud(c,v,projection,p,me,target,dialog,fx){
   const d=v.data,{screen,unit}=projection,W=innerWidth,H=innerHeight
   c.clearRect(0,0,W,H)
   const region=d.map,map=getMap(region),{huts,exits,landmarks,radio}=map
@@ -169,7 +169,6 @@ export function hud(c,v,projection,p,me,mouse,target,dialog,fx){
       box(c,W/2-100,y,200,36,ink)
       text(c,W/2,y+24,me.escape?'撤离中　'+(me.escape/1000).toFixed(1):'F　'+a.label,15,gold,'center')
     }
-    if(!dialog&&mouse.x>=0&&v.canAct)reticle(c,mouse,me,d.me,fx)
   }else{
     box(c,W/2-150,H-96,300,44,ink)
     text(c,W/2,H-68,me?.mode==='down'?'等待救援 · '+Math.ceil(me.bleed/1000)+' 秒　'+Math.round(me.rescue/21)+'%':'小队视角 · 只读',16,me?.mode==='down'?red:mint,'center')

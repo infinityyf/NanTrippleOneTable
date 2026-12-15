@@ -378,3 +378,32 @@ test('独立新档往返，废弃物品不能购买、携带、产出或进入�
   }
   assert.ok(pool.every(validId))
 })
+import {reticle} from './effects.js'
+test('准星固定中心与四臂，连发、空仓、装填和命中只改变外围',()=>{
+  for(const large of [false,true])for(const [refill,charge] of [[0,9],[0,0],[710,0],[935,3]]){
+    for(const kind of [null,'hit','finish','guard']){
+      const lines=[],dots=[]
+      let path,rot=0
+      const pen={save(){},restore(){},scale(x){assert.equal(x,large?1.34:1)},translate(x,y){assert.deepEqual([x,y],[56,56])},
+        rotate(r){rot+=r},beginPath(){path=null},moveTo(x,y){path=[x,y]},lineTo(x,y){path.push(x,y)},
+        stroke(){if(path)lines.push([rot,...path,this.lineWidth,this.strokeStyle])},
+        ellipse(x,y,r){if(r<5)dots.push([x,y,r])},fill(){}}
+      reticle(pen,{x:56,y:56},{tool:2,seat:1},{refill,charge},
+        {kicks:new Map([[1,1.3]]),marker:kind?{kind,t:82}:null},large)
+      assert.deepEqual(dots,[[0,0,4.4],[0,0,2.5]])
+      for(const [width,color] of [[7,'#0a181e'],[3.4,'#ffffff']]){
+        assert.deepEqual(lines.filter(l=>l[6]===color&&l[5]===width),
+          [1,2,3,4].map(i=>[i*Math.PI/2,8,0,18,0,width,color]))
+      }
+    }
+  }
+})
+test('正式客户端仅经宿主 SDK 读写个人进度，本机模拟和调试入口不入包',{skip:!existsSync('dist/release.json')},()=>{
+  const pkg=JSON.parse(readFileSync('dist/release.json'))
+  const client=pkg.files['client.js']
+  assert.equal(pkg.compatibility.saveSchema,2)
+  assert.ok(client.includes('marsh-kit')&&client.includes('nan.connect'))
+  assert.doesNotMatch(client,/localStorage|sessionStorage|indexedDB|127\.0\.0\.1|marsh-run\.v[12]\./)
+  assert.ok(pkg.files['index.html'].includes('id="sight"'))
+  assert.deepEqual(Object.keys(pkg.files).sort(),['client.js','game.css','index.html'])
+})

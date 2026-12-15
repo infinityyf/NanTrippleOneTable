@@ -1,5 +1,6 @@
 import host from '/config.js'
 import {connect} from './sdk/client.js'
+import {reticle} from './effects.js'
 import {feedback,aimAt} from './feedback.js'
 import {soundscape} from './sound.js'
 import {scene} from './scene.js'
@@ -9,6 +10,21 @@ import {$,esc,btn,dockUI,paintIcons,tooltip,grid,bagTitle} from './ui.js'
 import {speed,region,zones} from './world.js'
 
 const canvas=$('#scene'),overlay=$('#hud'),ctx=overlay.getContext('2d'),ui=$('#ui'),dialog=$('#dialog')
+const sight=$('#sight'),pen=sight.getContext('2d'),center={x:56,y:56}
+let overField=false,largeSight=false,session=0
+function point(e){
+  mouse={x:e.clientX,y:e.clientY}
+  overField=e.target===canvas
+  sight.style.transform='translate3d('+(mouse.x-56)+'px,'+(mouse.y-56)+'px,0)'
+  if(!overField)sight.hidden=true
+}
+function drawSight(fx){
+  const visible=!!(fx&&overField&&!pane&&me?.mode==='live'&&allowed())
+  sight.hidden=!visible
+  if(!visible)return
+  pen.clearRect(0,0,112,112)
+  reticle(pen,center,me,view.data.me,fx,largeSight)
+}
 let draw,view,profile,revision=0,tab=0,sell=false,filter=0,busy=false,rotation=.24,target,online=true
 let pane='',boxId=-1,toastTimer,uiKey='',popupKey='',note=0,loading=false,writeError='',confirmed='',seq=0,readyToSave=false
 let me,drag=null,mouse={x:-1,y:-1},fire=false,zoom=1,aim=Math.PI,next=0,held=false,predicted,renderData,previous=0,tap=null,wake=0
@@ -27,7 +43,7 @@ function hide(){
 }
 function popup(name,id=-1){
   if(pane===name){hide();return}
-  hide();pane=name;boxId=id;keys.clear();renderPopup(true)
+  hide();sight.hidden=true;pane=name;boxId=id;keys.clear();renderPopup(true)
 }
 function renderPopup(force=false){
   if(!pane||!view)return
@@ -44,7 +60,7 @@ function renderPopup(force=false){
   if(pane==='guide'){
     title='行动手册'
     content='<p>青芦港出发，25 分钟内从任何绿圈撤离。向西南走约 11 米可抵达最近的撤离点。队伍共享电台，物品只有一份。倒地后队友可以靠近施救。</p>'+
-    '<h3>行动</h3><p>W A S D 移动　·　Shift 跑　·　空格闪避　·　鼠标控制方向　·　点按或按住左键射击　·　滚轮缩放　·　V 镜头震动　·　N 静音</p>'+
+    '<h3>行动</h3><p>W A S D 移动　·　Shift 跑　·　空格闪避　·　鼠标控制方向　·　点按或按住左键射击　·　滚轮缩放　·　C 放大准星　·　V 镜头震动　·　N 静音</p>'+
     '<h3>探索</h3><p>F 搜索、救援、接通电台或撤离。搜索时留在附近，点击物品拾取。Tab 打开背包，点物品放下。M 地图，Esc 关闭。</p>'+
     '<h3>装备</h3><p>1 / 2 切换主副武器　·　R 装填　·　Q 急救恢复　·　E 备用弹药盒　·　3 运动凝胶。开背包时世界仍在运行。</p>'+
     '<h3>风险</h3><p>出发后随身物从营地预留，成功撤离才能带回。全队倒地、超时、强制中止或离线错过结算窗口可能失去随身物。撤离时请等到进度已保存。仓库物品不参加冒险。</p>'
@@ -90,20 +106,24 @@ function paint(force=false){
   renderPopup()
 }
 async function loadProfile(){
-  if(loading||!me)return
+  if(loading||!me||!view.canAct)return
+  const token=++session
   loading=true
   try{
     const save=await sdk.read(slot)
+    if(token!==session)return
     revision=save.revision;profile=readKit(save.data)
     if(profile.settled===view.matchId)confirmed=view.matchId
     writeError=''
-  }catch(e){writeError=e.message;toast(writeError)}
-  finally{loading=false;paint(true);if(!writeError)void checkReturn()}
+  }catch(e){if(token===session){writeError=e.message;toast(writeError)}}
+  finally{if(token===session){loading=false;paint(true);if(!writeError)void checkReturn()}}
 }
 async function save(n){
   if(!allowed())throw Error('当前页面没有控制权')
+  const token=session
   const result=await sdk.write(slot,revision,readKit(n))
-  profile=n;revision=result.revision
+  if(token!==session||!allowed())throw Error('当前页面没有控制权')
+  profile=readKit(result.data);revision=result.revision
 }
 async function checkReturn(){
   if(!me||!profile||busy||loading||writeError||!allowed()||me.saved||!['lost','out'].includes(me.mode))return
@@ -175,9 +195,9 @@ async function command(key){
 }
 function snapshot(v){
   if(view&&v.matchId===view.matchId&&v.window<view.window)return
-  const changed=view?.matchId!==v.matchId,control=view?.canAct!==v.canAct
-  if(changed||control){stop();hide();seq=0;note=0;profile=null;writeError='';readyToSave=false;confirmed=''}
-  if(changed||view?.data.map!==v.data.map){target=null;history.length=0;feedbackBus.clear()}
+  const changed=view?.matchId!==v.matchId||view?.me.id!==v.me.id,control=view?.canAct!==v.canAct
+  if(changed||control){session++;loading=false;revision=0;stop();hide();seq=0;note=0;profile=null;writeError='';readyToSave=false;confirmed=''}
+  if(changed||control||view?.data.map!==v.data.map){target=null;history.length=0;feedbackBus.clear()}
   view=v;me=v.data.people.find(p=>p.seat===v.me.seat)
   const data=v.data
   if(me){
@@ -192,13 +212,14 @@ function snapshot(v){
     if(['out','lost'].includes(me.mode))void checkReturn()
   }
   feedbackBus.receive(data,v.me.seat,performance.now())
-  canvas.style.cursor=me?.mode==='live'&&v.canAct?'none':''
+  canvas.style.cursor=me?.mode==='live'&&v.canAct&&online?'none':''
+  if(!v.canAct||me?.mode!=='live')sight.hidden=true
   $('#loading').hidden=true
   paint()
 }
 function status(value){
   online=value;$('#network').textContent=value?'':'已断线 · 等待宿主恢复'
-  if(!value)stop()
+  if(!value){stop();sight.hidden=true;canvas.style.cursor=''}
 }
 const sdk=connect({host,onView:snapshot,onStatus:status})
 sdk.connected.catch(e=>fatal(e.message))
@@ -227,6 +248,9 @@ function resize(){
   const r=Math.min(devicePixelRatio,1.5,1900/innerWidth)
   for(const c of [canvas,overlay]){c.width=Math.round(innerWidth*r);c.height=Math.round(innerHeight*r)}
   ctx.setTransform(r,0,0,r,0,0)
+  const ratio=Math.min(3,Math.max(1,devicePixelRatio))
+  sight.width=sight.height=Math.round(112*ratio)
+  pen.setTransform(sight.width/112,0,0,sight.width/112,0,0)
 }
 function loop(now){
   requestAnimationFrame(loop)
@@ -250,7 +274,8 @@ function loop(now){
   const projection=draw({base,fx,kit:k,data,focus:local&&predicted?predicted:focus,localSeat:local?me.seat:0,time:now/1000,width:W,height:H,rotation,zoom,
     anchor:W<=750?{x:W*.66,y:H*.19}:{x:W*.226,y:H*.495}})
   if(base)ctx.clearRect(0,0,W,H)
-  else hud(ctx,view,projection,focus,me,mouse,target,pane,fx)
+  else hud(ctx,view,projection,focus,me,target,pane,fx)
+  drawSight(fx)
 }
 window.addEventListener('click',e=>{
   const b=e.target.closest('[data-cmd]')
@@ -274,6 +299,7 @@ window.addEventListener('keydown',e=>{
   if(e.code==='Tab'||e.code==='Space')e.preventDefault()
   if(e.repeat)return
   if(e.code==='KeyN'){toast(sound.mute()?'已静音':'已开启声音');return}
+  if(e.code==='KeyC'){largeSight=!largeSight;toast(largeSight?'准星已放大':'标准准星');return}
   if(e.code==='KeyV'){toast(feedbackBus.toggle()?'关闭镜头震动':'开启镜头震动');return}
   if(e.code==='Escape'){hide();return}
   if(e.code==='KeyM'){popup('map');return}
@@ -288,8 +314,10 @@ window.addEventListener('keyup',e=>keys.delete(e.code))
 window.addEventListener('blur',stop)
 window.addEventListener('resize',resize)
 window.addEventListener('wheel',e=>{if(view?.data.phase==='raid'&&!pane)zoom=Math.min(1.34,Math.max(.84,zoom-e.deltaY*.0008))})
+canvas.addEventListener('pointerleave',()=>{overField=false;sight.hidden=true})
+canvas.addEventListener('pointerenter',point)
 window.addEventListener('pointermove',e=>{
-  mouse={x:e.clientX,y:e.clientY}
+  point(e)
   if(!pane)send.turn=true
   if(drag!==null){rotation+=(e.clientX-drag)*.012;drag=e.clientX}
 })
@@ -298,7 +326,7 @@ window.addEventListener('pointerdown',e=>{
   if(e.button!==0||e.target!==canvas||pane)return
   if(view?.data.phase==='base')drag=e.clientX
   else if(me?.mode==='live'&&allowed()){
-    fire=true;mouse={x:e.clientX,y:e.clientY};aim=aimAt(mouse,innerWidth,innerHeight,zoom)
+    fire=true;point(e);aim=aimAt(mouse,innerWidth,innerHeight,zoom)
     if(tap===null){
       tap=aim
       if(!events.length)feedbackBus.predict(seq+1,performance.now(),predicted||me,view.data.me,aim)

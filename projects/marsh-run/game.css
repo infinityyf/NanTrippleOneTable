@@ -1,6 +1,7 @@
 *{box-sizing:border-box}body{margin:0;color:#f5eedb;background:#192826;user-select:none;font:14px/1.4 "Microsoft YaHei UI",system-ui,sans-serif;--gold:#ffbf52;--mint:#85debf;--fog:#b3c2b8;--line:#ffffff1c;--night:#142324;--r:9px}
 html,body,#scene,#hud,#ui{width:100%;height:100%;overflow:hidden}
 #scene,#hud,#ui,#dialog,#loading{position:absolute;inset:0}
+#sight{position:fixed;z-index:20;top:0;left:0;width:112px;height:112px;pointer-events:none;will-change:transform}
 #scene{touch-action:none}#hud,#ui,#dialog{pointer-events:none}
 button,.panel,.sheet,.roll,nav,.log,.skinline{pointer-events:auto}
 button{font:inherit;color:inherit;border:none;background:#ffffff0d;border-radius:6px;padding:9px 13px;cursor:pointer;transition:background .14s,transform .14s;white-space:nowrap}
