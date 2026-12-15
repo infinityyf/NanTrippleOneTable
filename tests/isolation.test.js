@@ -110,3 +110,65 @@ test('本地规则进程无平台环境、文件读写和派生进程权限', as
    console.log(JSON.stringify({state:Object.keys(globalThis.nanInput),views:[{},{}],out:{}}))`
   assert.deepEqual((await execute(worker, input)).state, ['op', 'seats'])
 })
+
+// Large, changing frames use the same stream, but the DB wins after an aborted
+// transaction. Neither a second match nor a recycled child can inherit a state.
+scenario('实时进程按对局复用，状态不一致、暂停和重启均以数据库为准', async ({ db, a }) => {
+  const src = `
+    globalThis.nanFrame = ({state}) => {
+      state.tick++
+      return {state,views:[{}, {tick:state.tick,value:state.payload[0]}],out:{}}
+    }
+  `
+  const pkg = make(a.id, '1.0.0', src)
+  pkg.contract.realtime = 1
+  a.deploy(pkg)
+  const query = db.one
+  let reads = 0
+  db.one = (sql, ...args) => {
+    if (sql.includes('SELECT worker FROM engines')) reads++
+    return query(sql, ...args)
+  }
+  const tx = createRuntime(db, { timeout: 2500 })
+  const step = (match, state) =>
+    tx((compute) =>
+      compute(
+        pkg.manifest,
+        {
+          op: 'frame',
+          seats: [1],
+          now: 1000,
+          inputs: [],
+          state: null,
+        },
+        match,
+        JSON.stringify(state),
+      ),
+    )
+  try {
+    const base = { tick: 0, payload: 'a'.repeat(48000) }
+    const first = await step('one', base)
+    const second = await step('one', structuredClone(first.state))
+    assert.equal(second.state.tick, 2)
+    assert.equal(reads, 1)
+    const other = await step('two', { ...base, payload: 'b'.repeat(48000) })
+    assert.deepEqual(other.views[1], { tick: 1, value: 'b' })
+    assert.equal(reads, 2)
+    const retry = await step('one', base)
+    assert.deepEqual(retry.state, first.state)
+    retry.state.payload = 'z'.repeat(48000)
+    assert.equal((await step('one', retry.state)).views[1].value, 'z')
+    db.run('UPDATE engines SET paused=1 WHERE game=?', a.id)
+    await assert.rejects(step('one', base), { code: 'RULE_UNAVAILABLE' })
+    db.run('UPDATE engines SET paused=0 WHERE game=?', a.id)
+    tx.release('one')
+    assert.deepEqual((await step('one', second.state)).views[1], {
+      tick: 3,
+      value: 'a',
+    })
+    assert.equal(reads, 3)
+  } finally {
+    tx.close()
+    db.one = query
+  }
+})

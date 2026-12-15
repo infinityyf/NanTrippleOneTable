@@ -114,7 +114,7 @@ function applyAction({ db, compute, notify, now }, game, m, { seats, hostSeat },
 export function applyFrame(c, match, commands) {
   const { db, compute, now } = c
   const m = db.one(
-    'SELECT m.*,r.last_activity,r.host FROM matches m JOIN match_clocks f ON m.id=f.match JOIN rooms r ON r.id=m.room WHERE m.id=? AND m.ended IS NULL AND r.closed IS NULL',
+    'SELECT m.id,m.room,m.game,m.version,m.window,m.state,r.last_activity,r.host FROM matches m JOIN match_clocks f ON m.id=f.match JOIN rooms r ON r.id=m.room WHERE m.id=? AND m.ended IS NULL AND r.closed IS NULL',
     match,
   )
   ensure(m, 'ENDED', '对局已经结束')
@@ -126,7 +126,9 @@ export function applyFrame(c, match, commands) {
   ensure(game.realtime === 1, 'INVALID', '当前版本未启用实时模式')
   const { seats, hostSeat } = seating(db, m.id, m.host)
   const inputs = commands.map(({ seat, action, received }) => ({ seat, action, received }))
-  const step = compute(game, { op: 'frame', seats, hostSeat, state: JSON.parse(m.state), inputs, now }, m.id)
+  // Keep SQLite's validated JSON intact across transaction retries. Only the
+  // isolated worker needs the decoded world, never the admission / fanout path.
+  const step = compute(game, { op: 'frame', seats, hostSeat, state: null, inputs, now }, m.id, m.state)
   const { ack } = commit(c, game, m, seats, step)
   if (commands.length) recordActivity(db, m.room, checkedAt)
   for (const cmd of commands) {
@@ -242,7 +244,15 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute, pr
     op === 'matches/view' && (!projection?.match || projection.match.id === b.matchId)
       ? (projection ?? {})
       : {}
-  const m = (cache.match ??= db.one('SELECT * FROM matches WHERE id=?', b.matchId))
+  // Do not load private world state for movement admission or fanout. An
+  // uncached legacy view still needs state to rebuild its projections.
+  const query =
+    op === 'matches/input'
+      ? 'SELECT id,room,game,version,ended,termination FROM matches WHERE id=?'
+      : op === 'matches/view'
+        ? 'SELECT id,room,game,version,window,ended,reason,termination,views,CASE WHEN views IS NULL THEN state END AS state FROM matches WHERE id=?'
+        : 'SELECT * FROM matches WHERE id=?'
+  const m = (cache.match ??= db.one(query, b.matchId))
   if (!room && m) checkPreviousRoom(db, user, m.room)
   ensure(m && room?.id === m.room, 'NO_MATCH', '当前房间没有该对局', 404)
   const game = (cache.game ??= release(db, m.game, m.version))

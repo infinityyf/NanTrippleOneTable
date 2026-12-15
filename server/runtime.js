@@ -137,15 +137,20 @@ export function execute(worker, req, { timeout = 3500, mode = 'local' } = {}) {
 // or identities cross the process boundary. A stalled child cannot block the DB.
 const bootstrap = `
 import {createInterface} from 'node:readline'
-let ready=false
+let ready=false,previous
 for await (const line of createInterface({input:process.stdin})) {
  if(!ready){
    globalThis.nanInput={op:'stream'}
    await import('data:text/javascript;base64,'+line)
    ready=true
  } else {
-   const reply=globalThis.nanFrame(JSON.parse(line))
-   process.stdout.write(JSON.stringify(reply)+'\\n')
+   // A reference is valid only within this stream and only for the immediately
+   // preceding, fully serialized reply. Parse fresh objects for every call.
+   const request=JSON.parse(line)
+   if(request.reuse===true)request.input.state=JSON.parse(previous).state
+   else if(request.serialized!==undefined)request.input.state=JSON.parse(request.serialized)
+   previous=JSON.stringify(globalThis.nanFrame(request.input))
+   process.stdout.write(previous+'\\n')
  }
 }`
 export function stream(worker, { mode = 'local', timeout = 3500 } = {}, onExit = () => {}) {
@@ -153,11 +158,13 @@ export function stream(worker, { mode = 'local', timeout = 3500 } = {}, onExit =
   args.splice(-1, 1, '-e', bootstrap)
   const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'ignore'], env, windowsHide: true })
   let pending,
+    lastState,
     dead = false,
     timer
   function close() {
     if (dead) return
     dead = true
+    lastState = null
     clearTimeout(timer)
     onExit()
     child.kill('SIGKILL')
@@ -170,12 +177,26 @@ export function stream(worker, { mode = 'local', timeout = 3500 } = {}, onExit =
     if (!pending || (pending.size += part.length) > 2 * 1024 * 1024) return close()
     pending.chunks.push(part)
     if (!part.includes(10)) return
-    const { resolve, reject, req, chunks } = pending
+    const { resolve, reject, req, chunks, size: pendingBytes } = pending
     pending = null
     clearTimeout(timer)
     timer = setTimeout(close, 4000).unref()
     try {
-      resolve(decode(Buffer.concat(chunks).toString('utf8'), req))
+      const data = Buffer.concat(chunks).toString('utf8')
+      const result = decode(data, req)
+      // The database is authoritative on retries and after a worker restart.
+      // Only reuse a bounded, unchanged state at the start of the wire reply.
+      // A different key order or any normalization simply forces a full transfer.
+      const serialized = req.op === 'frame' && pendingBytes >= 4096 ? JSON.stringify(result.state) : null
+      lastState =
+        serialized &&
+        serialized.length >= 4096 &&
+        serialized.length <= 524288 &&
+        pendingBytes <= serialized.length * 4 &&
+        data.startsWith('{"state":' + serialized + ',')
+          ? serialized
+          : null
+      resolve(result)
     } catch (e) {
       reject(e)
       close()
@@ -184,16 +205,28 @@ export function stream(worker, { mode = 'local', timeout = 3500 } = {}, onExit =
   child.stdin.write(Buffer.from(worker).toString('base64') + '\n')
   return {
     close,
+    get inputBytes() {
+      return child.stdin.bytesWritten
+    },
     get busy() {
       return !!pending
     },
-    run(req) {
+    run(req, serialized) {
       return new Promise((resolve, reject) => {
         if (dead || pending) return reject(failure())
         pending = { resolve, reject, req, chunks: [], size: 0 }
         clearTimeout(timer)
         timer = setTimeout(close, timeout)
-        child.stdin.write(JSON.stringify(req) + '\n')
+        const reuse =
+          !!lastState && req.op === 'frame' && (serialized ?? JSON.stringify(req.state)) === lastState
+        const input = reuse ? { ...req, state: null } : req
+        child.stdin.write(
+          JSON.stringify({
+            reuse,
+            input,
+            serialized: reuse ? undefined : serialized,
+          }) + '\n',
+        )
       })
     },
   }
@@ -202,8 +235,8 @@ export function stream(worker, { mode = 'local', timeout = 3500 } = {}, onExit =
 // A rules request aborts the initial transaction. After the worker returns we re-run all
 // guards and compare the entire input, including hidden moves which don't advance window.
 class Pending {
-  constructor(id, key, worker, input, scope) {
-    Object.assign(this, { id, key, worker, input, scope })
+  constructor(id, key, worker, input, scope, serialized) {
+    Object.assign(this, { id, key, worker, input, scope, serialized })
   }
 }
 export function createRuntime(db, { mode = process.env.NAN_RUNNER || 'local', timeout, run = execute } = {}) {
@@ -221,7 +254,7 @@ export function createRuntime(db, { mode = process.env.NAN_RUNNER || 'local', ti
         stream(job.worker, { mode, timeout }, () => pool.delete(job.scope)),
       )
     }
-    return pool.get(job.scope).run(job.input)
+    return pool.get(job.scope).run(job.input, job.serialized)
   }
   transact.close = () => {
     for (const p of pool.values()) p.close()
@@ -236,7 +269,7 @@ export function createRuntime(db, { mode = process.env.NAN_RUNNER || 'local', ti
     for (let attempt = 0; attempt <= 12; attempt++) {
       try {
         return db.transaction(() =>
-          fn((g, input, match) => {
+          fn((g, input, match, serialized) => {
             const row = db.one(
               'SELECT e.paused,r.digest,o.revision FROM engines e JOIN releases r USING(game,version) JOIN game_ops o ON o.game=e.game WHERE e.game=? AND e.version=?',
               g.id,
@@ -245,15 +278,22 @@ export function createRuntime(db, { mode = process.env.NAN_RUNNER || 'local', ti
             ensure(row && !row.paused, 'RULE_UNAVAILABLE', '该版本规则服务已暂停或未安装', 503)
             generation ??= row.revision
             ensure(generation === row.revision, 'RELEASE_CHANGED', '维护状态已变化，请刷新')
-            const key = hash(JSON.stringify([g.id, g.version, row.digest, match, input]))
+            const key = hash(JSON.stringify([g.id, g.version, row.digest, match, input, serialized]))
             if (cached.has(key)) return cached.get(key)
             ensure((running.get(g.id) ?? 0) < 4, 'RULE_BUSY', '这款游戏正在处理其他请求，请稍后重试', 429)
-            const { worker } = db.one(
-              'SELECT worker FROM engines WHERE game=? AND version=?',
-              g.id,
-              g.version,
-            )
-            throw new Pending(g.id, key, worker, input, match && match + row.digest)
+            const scope = match && match + row.digest
+            // The stream already holds the immutable worker for this exact match
+            // and release. Still recheck revision, paused state and input on every try.
+            const worker =
+              scope && run === execute && pool.has(scope)
+                ? null
+                : db.one('SELECT worker FROM engines WHERE game=? AND version=?', g.id, g.version).worker
+            // Keep alternate runners on the same decoded contract.
+            if (serialized !== undefined && (!scope || run !== execute)) {
+              input = { ...input, state: JSON.parse(serialized) }
+              serialized = undefined
+            }
+            throw new Pending(g.id, key, worker, input, scope, serialized)
           }),
         )
       } catch (job) {
