@@ -277,6 +277,8 @@ export function dispatch(c) {
     return { id: inviteId, token, expires }
   }
   if (op === 'rooms/chat') {
+    ensure(!db.one('SELECT 1 FROM room_voice v JOIN matches m ON m.id=v.match WHERE v.room=? AND m.ended IS NULL', id),
+      'GAME_CHAT_ONLY','本局请使用游戏内发言',403)
     recordActivity(db, id, now)
     db.run('INSERT INTO chat(room,uid,text,created) VALUES(?,?,?,?)', id, user, b.text, now)
     db.run(

@@ -657,25 +657,67 @@ progress::-webkit-progress-value {
 }
 .actions {
   bottom: 6vh;
-  right: 4vw;
-  max-width: 300px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  justify-content: flex-end;
+  right: 3vw;
+  width: min(314px, 36vw);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+/* Keep report and local interaction under the same thumb positions. */
+.actions > :first-child:nth-last-child(odd) {
+  grid-column: 2;
 }
 .op {
-  padding: 13px 20px;
-  font-size: 16px;
+  min-width: 0;
+  min-height: 60px;
+  gap: 7px;
+  padding: 7px 5px;
+  font-size: 15px;
+  line-height: 1.3;
   color: #deedff;
   border: 1px solid #86b3f9;
-  background: #13294cec;
-  box-shadow: 0 4px #06142d;
+  background: #13294cf5;
+  box-shadow: 0 3px #06142d;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.op span {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+}
+.op small {
+  font-size: 12px;
+  font-weight: 500;
+}
+.op kbd {
+  font: 700 11px system-ui;
+  border: 1px solid currentColor;
+  padding: 1px 4px;
+  border-radius: 5px;
 }
 .op.warn {
   background: #b8324a;
   color: white;
   border-color: #ff8696;
+}
+.op:disabled,
+.op.primary:disabled,
+.op.secret:disabled {
+  color: #ceddf1;
+  background: #111f39ed;
+  border: 1px solid #486381;
+  box-shadow: 0 2px #06142d;
+  opacity: 1;
+}
+.op:disabled small {
+  color: #9cb5d1;
+}
+.op.warn:disabled svg {
+  color: #ff93a7;
+}
+.op.primary:disabled svg {
+  color: #ffd669;
 }
 .mapPanel {
   width: min(94vw, 104vh);
@@ -683,7 +725,6 @@ progress::-webkit-progress-value {
 .largeMap {
   width: 100%;
   display: block;
-  cursor: pointer;
 }
 .watching .largeMap {
   max-width: min(100%, 90vh);
@@ -905,14 +946,9 @@ input {
     left: 6vw;
     bottom: 52px;
   }
-  .op {
-    padding: 9px 11px;
-    font-size: 13px;
-  }
   .actions {
-    max-width: 54vw;
+    width: min(292px, calc(91vw - 120px));
     bottom: 50px;
-    gap: 7px;
   }
   .council {
     padding: 14px;
@@ -1061,13 +1097,9 @@ input {
     height: 92px;
     bottom: 15px;
   }
-  .op {
-    font-size: 12px;
-    padding: 7px 10px;
-  }
   .actions {
     bottom: 17px;
-    max-width: 220px;
+    width: min(300px, 42vw);
   }
   .info {
     font-size: 11px;
@@ -1346,9 +1378,6 @@ input {
   .alert button {
     font-size: 12px;
   }
-  .op.primary {
-    font-size: 12px;
-  }
 }
 @media (max-height: 530px) and (orientation: landscape) {
   .pickLabel .detail {
@@ -1415,16 +1444,81 @@ input {
     gap: 7px;
     margin-top: 12px;
   }
-  .destinations button {
+  .destinations span {
     font-size: 13px;
-    min-height: 40px;
-    border: 1px solid #467196;
-    border-radius: 10px;
+    padding: 5px 0;
+    text-align: center;
     color: #a7e9ff;
-    background: #132c4a;
   }
-  .destinations button[data-job='true'] {
+  .destinations span[data-job='true'] {
     color: #ffcf52;
-    border-color: #d7a539;
   }
+}
+
+.destinations .selected {
+  outline: 2px solid white;
+  border-radius: 6px;
+}
+@media (max-width: 900px), (max-height: 530px) {
+  .op,
+  .op.primary {
+    font-size: 13px;
+    min-height: 48px;
+    padding: 5px 2px;
+    gap: 5px;
+    border-radius: 11px;
+  }
+  .op small {
+    font-size: 11px;
+  }
+  .op svg {
+    width: 18px;
+    height: 18px;
+  }
+  .op kbd {
+    display: none;
+  }
+}
+@media (max-width: 430px), (max-height: 440px) {
+  .actions {
+    gap: 6px;
+  }
+  .op,
+  .op.primary {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .op small {
+    font-size: 10px;
+  }
+}
+@media (max-width: 350px) {
+  .op svg {
+    display: none;
+  }
+  .op span {
+    text-align: center;
+  }
+}
+
+#tools .radio {
+  width: auto;
+  border-radius: 28px;
+  padding: 0 13px;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--sky);
+}
+#tools .radio.hearing { box-shadow: inset 0 0 0 2px #65f2db; }
+#tools .radio.live { background: #44eed1; color: #101735; }
+@media (max-width: 760px) {
+  #tools .radio { padding: 0 9px; font-size: 12px; gap: 3px; }
+}
+@media (max-width: 420px) {
+  #tools .radio { width: 36px; padding: 0; }
+  #tools .radio span { display: none; }
+}
+@media (max-width: 355px) {
+  body[data-phase='run'] #tools { gap: 3px; right: 5px; }
+  body[data-phase='run'] #tools .icon { width: 32px; }
 }

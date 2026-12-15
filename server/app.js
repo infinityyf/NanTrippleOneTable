@@ -15,6 +15,7 @@ import { SWEEP_MS } from './rooms.js'
 import { templates } from './catalog.js'
 import { createRuntime } from './runtime.js'
 import { realtime } from './realtime.js'
+import { voiceRelay } from './voice.js'
 import { scheduleBots } from './matches.js'
 
 const mime = {
@@ -78,6 +79,13 @@ export function platform({
   path,
   delivery = process.env.NAN_DELIVERY === '1',
   runtime,
+  voice = {
+    daily: Number(process.env.NAN_VOICE_DAY_MIB ?? 100),
+    monthly: Number(process.env.NAN_VOICE_MONTH_MIB ?? 1024),
+    kbps: Number(process.env.NAN_VOICE_KBPS || 0),
+    talkers: Number(process.env.NAN_VOICE_TALKERS || 3),
+    rooms: Number(process.env.NAN_VOICE_ROOMS || 4),
+  },
   port = 4310,
   gamePort = 4311,
   origin = 'http://127.0.0.1:' + port,
@@ -109,12 +117,15 @@ export function platform({
     ttl +
     (url.protocol === 'https:' ? '; Secure' : '')
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 2048, perMessageDeflate: false })
+  const audio = voiceRelay(db, voice, limit)
   const clients = new Map()
   const online = (u) => !!clients.get(u)?.size
   const batch = () => {
     const users = new Set()
+    const changed = new Set()
     const released = new Set()
     return {
+      voice: (id) => changed.add(id),
       release: (id) => released.add(id),
       user: (id) => users.add(id),
       room: (id) => db.all('SELECT uid FROM members WHERE room=?', id).forEach((p) => users.add(p.uid)),
@@ -126,7 +137,11 @@ export function platform({
           users.add(f.sender === u ? f.recipient : f.sender)
       },
       flush() {
-        for (const match of released) live.release(match)
+        for (const match of released) {
+          live.release(match)
+          changed.add(match)
+        }
+        for (const match of changed) audio.sync(match)
         for (const id of users)
           for (const s of clients.get(id) ?? []) {
             if (!principal(db, s.key)) s.close(4001, 'signed out')
@@ -154,6 +169,21 @@ export function platform({
       'Content-Security-Policy',
       `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self' ${origin.replace(/^http/, 'ws')}; frame-src ${isPlay ? gameOrigin + ' ' + front.protocol + '//*.' + front.host + ' https:' : "'none'"}`,
     )
+    if (isPlay && audio.enabled) {
+      const key = sessionKey(req.headers.cookie)
+      const user = principal(db, key)
+      if (
+        user &&
+        db.one(
+          'SELECT 1 FROM room_voice v JOIN participants p ON p.match=v.match JOIN members b ON b.room=v.room AND b.uid=p.uid AND b.seat=p.seat WHERE v.match=? AND p.uid=?',
+          pathname.slice(6),
+          user,
+        )
+      )
+        res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()')
+    }
+    if (pathname === '/mic.js') return asset(res, 'web/mic.js')
+    if (pathname === '/voice.md') return asset(res, 'docs/voice.md')
     if (pathname === '/' || isPlay) return asset(res, 'web/index.html')
     if (['/app.js', '/app.css', '/icons.svg'].includes(pathname)) return asset(res, 'dist' + pathname)
     const custom = /^\/game-covers\/([a-z][a-z0-9-]{1,39})\/([a-f0-9]{64})\.webp$/.exec(pathname)
@@ -207,6 +237,7 @@ export function platform({
     if (pathname === '/.well-known/nan-platform.json')
       return json(res, 200, {
         ...discovery,
+        voice: { ...discovery.voice, enabled: audio.enabled },
         updates: { ...discovery.updates, enabled: delivery },
         drivers: templates(db).map(({ id, min, max }) => ({
           id,
@@ -217,7 +248,7 @@ export function platform({
         })),
       })
     if (pathname === '/health') return json(res, 200, { ok: db.one('SELECT 1 n').n === 1, api: 'v1' })
-    if (pathname === '/config.json') return json(res, 200, { gameOrigin })
+    if (pathname === '/config.json') return json(res, 200, { gameOrigin, voice: audio.enabled })
     const op = pathname.startsWith('/api/v1/') ? pathname.slice(8) : ''
     const spec = Object.hasOwn(api, op) ? api[op] : null
     ensure(spec, 'NOT_FOUND', '接口不存在', 404)
@@ -271,6 +302,9 @@ export function platform({
   site.on('upgrade', (req, socket, head) => {
     const key = sessionKey(req.headers.cookie)
     const user = principal(db, key)
+    const voiceMatch = /^\/api\/v1\/voice\?match=([0-9a-f-]{36})$/.exec(req.url)
+    if (voiceMatch && user && req.headers.origin === origin && req.headers.host === url.host)
+      return audio.upgrade(req, socket, head, user, key, voiceMatch[1])
     const watch = /^\/api\/v1\/live\?match=([0-9a-f-]{36})$/.exec(req.url)
     if (
       (!watch && req.url !== '/api/v1/live') ||
@@ -318,6 +352,7 @@ export function platform({
     )
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
     const host = req.headers.host ?? ''
     const sub = host.endsWith('.' + front.host) ? host.slice(0, -front.host.length - 1) : ''
     const site =
@@ -450,6 +485,7 @@ export function platform({
     },
     async close() {
       closing = true
+      audio.close()
       clearImmediate(continuation)
       clearInterval(changes)
       clearInterval(timer)

@@ -1,0 +1,53 @@
+async (page) => {
+  const origin = 'http://127.0.0.1:35252/?humans=4&size=4&room=repair' + Date.now()
+  const contexts = [],
+    errors = []
+  async function join(seat) {
+    const ctx = await page
+      .context()
+      .browser()
+      .newContext({ viewport: { width: 1190, height: 760 } })
+    contexts.push(ctx)
+    const p = await ctx.newPage()
+    p.setDefaultTimeout(24000)
+    p.on('pageerror', (e) => errors.push(e.message))
+    const input = await joystick(p, decks[0])
+    await p.goto(origin + '&seat=' + seat)
+    const f = p.frameLocator('iframe')
+    return { p, f, input, button: (name) => f.getByRole('button', { name }) }
+  }
+  try {
+    const crew = await Promise.all([1, 2, 3, 4].map(join))
+    await crew[0].button('开始航行').click()
+    for (const c of crew) c.role = await c.f.locator('.role').innerText()
+    const villain = crew.find((c) => c.role === '潜伏者')
+    const workers = crew.filter((c) => c !== villain).slice(0, 2)
+    await workers[0].p.setViewportSize({ width: 390, height: 844 })
+    await workers[1].p.setViewportSize({ width: 844, height: 390 })
+    await villain.button('制造故障').click()
+    await Promise.all(
+      workers.map(async ({ p, f, input, button }, i) => {
+        const target = input.rooms[i ? 4 : 2]
+        const alarm = f.locator('.alert button').getByText(target.label)
+        const start = await input.pos()
+        await alarm.click()
+        await f.locator('.largeMap').waitFor()
+        await button('关闭').click()
+        await input.still(start)
+        await input.walk([input.rooms[0], target])
+        const repair = f.locator('[data-action="repair"]:enabled')
+        await repair.waitFor()
+        if ((await repair.getAttribute('data-key')) !== 'E') throw Error('wrong shortcut')
+        await p.screenshot({ path: 'output/playwright/repair' + i + '.png' })
+        if (i) await p.keyboard.press('e')
+        else await repair.click()
+        await repair.waitFor({ state: 'hidden' })
+      }),
+    )
+    await villain.f.locator('.alert').waitFor({ state: 'hidden' })
+    if (errors.length) throw Error(errors.join())
+    return { success: true, repairs: 2, errors }
+  } finally {
+    await Promise.all(contexts.map((ctx) => ctx.close()))
+  }
+}

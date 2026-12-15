@@ -9,6 +9,7 @@ const reply = z.union([
     error: z.strictObject({ code: z.string().regex(/^[A-Z_]{2,40}$/), message: z.string().min(1).max(160) }),
   }),
   z.strictObject({
+    voice: z.json().optional(),
     state: z.json(),
     views: z.array(z.json()).min(2).max(13),
     out: z.strictObject({

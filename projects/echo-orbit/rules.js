@@ -2,11 +2,12 @@ import { randomInt } from 'node:crypto'
 import { equipment, allocate, inReach } from './missions.js'
 import {
   floor,
+  reach,
   pointOf,
   maps,
   dist,
   roomOf,
-  route,
+  botPath,
   clear,
   walkable,
   jobCode,
@@ -87,6 +88,7 @@ function spawn(s) {
       x,
       y,
       face: x > 0 ? -1 : 1,
+      cdStart: 0,
       motion: null,
       path: [],
       walking: false,
@@ -167,6 +169,33 @@ function victory(s) {
   else if (bad * 2 >= alive.length) finish(s, '潜伏者', '潜伏者已占据半数席位')
   else if (s.done >= s.total) finish(s, '巡航组', '全队检修完成，通讯已恢复')
 }
+// The relay consumes this separate result. No route or microphone metadata in projections.
+function canSpeak(actor) {
+  return !!actor && !actor.ghost && actor.exit < 0
+}
+function voice(s, seats) {
+  const meeting = s.phase === 'meeting' || s.phase === 'result'
+  const open = s.phase === 'pick' || s.phase === 'end'
+  const channel = open ? s.phase : meeting ? 'meeting' : 'field'
+  const actors = seats.map((id) => byId(s, id))
+  const map = floor(s)
+  const rows = seats.map((id, i) => {
+    const a = actors[i]
+    if (s.bots.includes(id) || (!open && !canSpeak(a))) return null
+    return seats.map((other, j) => {
+      if (i === j || s.bots.includes(other)) return 0
+      if (open || meeting) return 100
+      const p = actors[j]
+      if (!p || p.exit >= 0) return 0
+      const distance = dist(a, p)
+      if (distance >= 420 || !clear(map, a, p)) return 0
+      // Quantize attenuation so tiny movements do not churn the routing table.
+      const gain = Math.max(20, 100 - Math.floor(Math.max(0, distance - 100) / 40) * 10)
+      return roomOf(map, a) === roomOf(map, p) ? gain : Math.round(gain * 0.65)
+    })
+  })
+  return { channel, rows }
+}
 function project(s, seat) {
   const a = byId(s, seat),
     m = floor(s),
@@ -207,7 +236,8 @@ function project(s, seat) {
           ghost: a.ghost,
           jobs: a.jobs.map((j) => ({ ...j })),
           allies: drift(a) ? s.actors.filter((p) => p !== a && drift(p)).map((p) => p.id) : [],
-          call: a.call && s.elapsed >= a.cdStart,
+          call: a.call,
+          callCD: timer(s, a.cdStart),
           cd: timer(s, a.cd),
           jump: timer(s, a.jump),
           transit: timer(s, a.transit),
@@ -224,8 +254,6 @@ function project(s, seat) {
               : [],
           voted: a.vote,
           vision: sight(s, a),
-          to: a.path.length ? a.path.at(-1) % 100 : -1,
-          goal: a.path.at(-1) >= 200 ? 'hatch' : a.path.at(-1) >= 100 ? 'station' : 'center',
           clue: a.clue,
           ready: timer(s, a.ready),
         }
@@ -292,7 +320,7 @@ function effect(s, a, fx) {
 function command(s, a, c) {
   const now = s.elapsed,
     g = s.meeting
-  if (s.phase === 'meeting' && !a.ghost) {
+  if (s.phase === 'meeting' && canSpeak(a)) {
     if (c.type === 'say' && now - a.lastSay >= 800) {
       const text = c.text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ').trim()
       if (!text) return
@@ -312,18 +340,11 @@ function command(s, a, c) {
   if (s.phase !== 'run' || a.exit >= 0) return
   const m = floor(s),
     here = roomOf(m, a),
-    atCenter = here >= 0 && dist(a, m.rooms[here]) <= 105
+    atCenter = here >= 0 && dist(a, m.rooms[here]) <= reach.center
   if (c.type === 'move') {
     a.path = []
-    const length = Math.max(1, Math.hypot(c.x, c.y))
-    a.motion = { x: c.x / length, y: c.y / length, until: now + 340 }
-    return
-  }
-  if (c.type === 'route' && m.rooms[c.to]) {
-    if (c.goal === 'hatch' && (!m.rooms[here]?.hatch || here !== c.to || a.ghost)) return
-    const offset = c.goal === 'station' && c.to ? 100 : c.goal === 'hatch' ? 200 : 0
-    a.path = route(m, a, c.to + offset)
-    a.motion = null
+    const length = Math.hypot(c.x, c.y)
+    a.motion = length < 1e-6 ? null : { x: c.x / length, y: c.y / length, until: now + 340 }
     return
   }
   if (c.type === 'task') {
@@ -360,8 +381,8 @@ function command(s, a, c) {
   if (a.ghost) return
   switch (c.type) {
     case 'report': {
-      const beacon = s.lost.find((p) => dist(a, p) < 118 && canSee(s, a, p))
-      if (beacon) council(s, a, beacon)
+      const body = s.lost.find((p) => dist(a, p) < reach.report && canSee(s, a, p))
+      if (body) council(s, a, body)
       break
     }
     case 'call':
@@ -372,7 +393,16 @@ function command(s, a, c) {
       break
     case 'disable': {
       const p = byId(s, c.target)
-      if (!drift(a) || !p || p.ghost || drift(p) || a.cd > now || dist(a, p) > 98 || !canSee(s, a, p)) return
+      if (
+        !drift(a) ||
+        !p ||
+        p.ghost ||
+        drift(p) ||
+        a.cd > now ||
+        dist(a, p) > reach.pulse ||
+        !canSee(s, a, p)
+      )
+        return
       for (const w of s.actors) {
         if (w !== a && w !== p && !w.ghost && canSee(s, w, a) && canSee(s, w, p)) w.clue = a.id
       }
@@ -405,7 +435,7 @@ function command(s, a, c) {
     case 'bridge':
       if (!s.bridge && atCenter && m.bridge.includes(here)) {
         s.bridge = now + 22000
-        for (const p of s.actors) if (p.path.length) p.path = route(m.open, p, p.path.at(-1))
+        for (const p of s.actors) if (p.path.length) p.path = botPath(m.open, p, p.path.at(-1))
       }
       break
     case 'device':
@@ -428,7 +458,7 @@ function command(s, a, c) {
       break
     case 'tunnel': {
       const h = m.rooms[here]?.hatch
-      if (h && a.hatchCD <= now && dist(a, h) <= 84)
+      if (h && a.hatchCD <= now && dist(a, h) <= reach.hatch)
         Object.assign(a, {
           exit: h.to,
           transit: now + 2000,
@@ -453,6 +483,18 @@ function command(s, a, c) {
     }
   }
 }
+const walkingSpeed = 225 // world units per second for every role, surface and control method
+function walk(m, a, dx, dy) {
+  const { x, y } = a
+  if (walkable(m, { x: x + dx, y: y + dy })) {
+    a.x += dx
+    a.y += dy
+  } else {
+    if (dx && walkable(m, { x: x + dx, y })) a.x += dx
+    if (dy && walkable(m, { x: a.x, y: y + dy })) a.y += dy
+  }
+  return x !== a.x || y !== a.y
+}
 function move(s, a, dt) {
   const m = floor(s)
   if (a.exit >= 0) {
@@ -463,31 +505,29 @@ function move(s, a, dt) {
     }
     return
   }
-  const step = dt * (a.ghost ? 0.325 : s.map === 0 && roomOf(m, a) < 0 ? 0.28125 : 0.225)
-  let dx = 0,
-    dy = 0
-  if (a.motion?.until > s.elapsed) {
-    dx = a.motion.x * step
-    dy = a.motion.y * step
+  const { x: startX, y: startY } = a
+  if (a.motion) {
+    const active = Math.max(0, Math.min(dt, a.motion.until - (s.elapsed - dt)))
+    const step = (walkingSpeed * active) / 1000
+    walk(m, a, a.motion.x * step, a.motion.y * step)
+    if (s.elapsed >= a.motion.until) a.motion = null
   } else if (a.path.length) {
-    const target = pointOf(m, a.path[0]),
-      d = dist(target, a)
-    const f = Math.min(1, step / (d || 1))
-    dx = (target.x - a.x) * f
-    dy = (target.y - a.y) * f
-    if (d <= step) a.path.shift()
+    // Bot corners share one distance budget, even if a tick spans multiple waypoints.
+    let budget = (walkingSpeed * dt) / 1000
+    while (budget > 0 && a.path.length) {
+      const target = pointOf(m, a.path[0]),
+        d = dist(target, a)
+      const f = d > budget ? budget / d : 1
+      if (d && !walk(m, a, (target.x - a.x) * f, (target.y - a.y) * f)) {
+        a.path = botPath(m, a, a.path.at(-1))
+        break
+      }
+      if (d <= budget) a.path.shift()
+      budget -= d
+    }
   }
-  const { x, y } = a
-  if (dx && dy && walkable(m, { x: x + dx, y: y + dy })) {
-    a.x += dx
-    a.y += dy
-  } else {
-    if (dx && walkable(m, { x: x + dx, y })) a.x += dx
-    if (dy && walkable(m, { x: a.x, y: y + dy })) a.y += dy
-  }
-  a.walking = x !== a.x || y !== a.y
-  if (Math.abs(dx) > 0.1) a.face = Math.sign(dx)
-  if (!a.walking && a.path.length && dx * dx + dy * dy > 0) a.path = route(m, a, a.path.at(-1))
+  a.walking = startX !== a.x || startY !== a.y
+  if (Math.abs(a.x - startX) > 0.1) a.face = Math.sign(a.x - startX)
   const r = roomOf(m, a)
   if (r !== a.lastRoom) {
     if (r > 0 && !a.ghost && s.map === 0) {
@@ -510,11 +550,11 @@ function timeStep(s, dt) {
     for (const a of s.actors) move(s, a, dt)
     if (s.bridge && s.bridge <= s.elapsed) {
       const base = maps[s.map]
-      // Never strand a player or a reportable beacon on a retracting span.
+      // Never strand a player or a reportable body on a retracting span.
       if ([...s.actors, ...s.lost].some((p) => !walkable(base, p))) s.bridge = s.elapsed + 1000
       else {
         s.bridge = 0
-        for (const p of s.actors) if (p.path.length) p.path = route(base, p, p.path.at(-1))
+        for (const p of s.actors) if (p.path.length) p.path = botPath(base, p, p.path.at(-1))
       }
     }
   } else if (
@@ -552,14 +592,17 @@ function frame(s, { now, inputs }) {
     for (const id of s.bots) {
       const a = byId(s, id)
       if (a.think > s.elapsed || s.winner) continue
-      const choice = decide(project(s, id), id, s.seats, a.work)
+      const choice = decide(project(s, id), id, s.seats, a.work, a.path.at(-1))
       a.think = s.elapsed + choice.wait
       a.work = choice.work || 0
-      if (choice.action) command(s, a, choice.action)
+      if (choice.destination !== undefined) {
+        a.path = botPath(floor(s), a, choice.destination)
+        a.motion = null
+      } else if (choice.action) command(s, a, choice.action)
     }
   return s.winner ? { scores: s.actors.map((a) => (roleTeam(a.role) === s.winner ? 1 : 0)) } : {}
 }
 function bot(v, seat) {
   return v.phase === 'pick' && seat === v.leader ? { type: 'launch', map: randomInt(5) } : null
 }
-export default { min: 4, max: 12, action, view, setup, reduce, project, frame, bot }
+export default { min: 4, max: 12, action, view, voice, setup, reduce, project, frame, bot }

@@ -52,6 +52,7 @@ const packet = {
   contract: {
     min: driver.min,
     realtime: 1,
+    voice: 1,
     ...(driver.bot ? { bot: 1 } : {}),
     max: driver.max,
     action: z.toJSONSchema(driver.action),

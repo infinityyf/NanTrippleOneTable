@@ -116,6 +116,12 @@ export function cat(c, t, id, walking = false, face = 1, fx = '') {
   for (const d of [-1, 1]) {
     const y = -14 + (walking ? -d * wave * 5 : fx === 'work' ? -9 : 0)
     orb(c, d * 17, y, 6, ice, ink, 2)
+  }
+  catHead(c, color, t, id, fx)
+  c.restore()
+}
+function catHead(c, color, t, id, fx) {
+  for (const d of [-1, 1]) {
     c.save()
     c.scale(d, 1)
     c.beginPath()
@@ -151,26 +157,125 @@ export function cat(c, t, id, walking = false, face = 1, fx = '') {
     2,
   )
   box(c, -18, -53, 39, 24, 10, ink, '#392e43', 1)
-  const blink = (Math.floor(t / 85) + id * 11) % 41 === 0
-  for (const x of [-8, 10]) {
-    const eyes = fx === 'pulse' ? red : cyan
-    glow(c, x, -42, 10, eyes)
-    box(c, x - 2.4, blink ? -43 : -49, 4.8, blink ? 2 : 12, 2.4, eyes)
+  if (fx === 'fallen') {
+    for (const x of [-8, 10]) {
+      for (const d of [-1, 1])
+        line(
+          c,
+          [
+            [x - 4.5, -41 - 5 * d],
+            [x + 4.5, -41 + 5 * d],
+          ],
+          '#affaff',
+          3.5,
+        )
+    }
+  } else {
+    const blink = (Math.floor(t / 85) + id * 11) % 41 === 0
+    for (const x of [-8, 10]) {
+      const eyes = fx === 'pulse' ? red : cyan
+      glow(c, x, -42, 10, eyes)
+      box(c, x - 2.4, blink ? -43 : -49, 4.8, blink ? 2 : 12, 2.4, eyes)
+    }
+    line(
+      c,
+      [
+        [-3, -38],
+        [-1, -36],
+        [1, -38],
+        [3, -36],
+        [5, -38],
+      ],
+      cyan,
+      1.6,
+    )
   }
+  orb(c, -22, -40, 5, color, ink, 2, 8)
+  orb(c, -22, -40, 2, ink)
+}
+// A floor decal shares the body's visibility and lifetime. Draw below all feet.
+let poolShape
+function bloodPool(c, body) {
+  poolShape ??= new Path2D(
+    'M-44 10 C-50 4 -37 -1 -27 0 Q-22 -9 0 -7 C14 -12 40 -8 42 0 ' +
+      'C57 0 62 10 53 14 C49 16 54 21 43 23 Q36 24 34 28 ' +
+      'C29 34 16 29 9 32 C-5 37 -13 28 -23 28 C-37 29 -34 22 -42 21 ' +
+      'C-53 20 -55 14 -44 10Z',
+  )
+  c.save()
+  c.translate(body.x, body.y)
+  const blood = c.createLinearGradient(0, -8, 0, 34)
+  blood.addColorStop(0, '#750d26')
+  blood.addColorStop(0.55, '#9e0d20')
+  blood.addColorStop(1, '#dd1c32')
+  c.fillStyle = blood
+  c.fill(poolShape)
+  c.strokeStyle = '#510c23'
+  c.lineWidth = 1.7
+  c.stroke(poolShape)
+  orb(c, 44, 30, 4, '#bc1028', '#570b20', 1, 2.3)
+  orb(c, 53, 27, 2, '#a60d24', null, 0, 1.4)
+  orb(c, -39, 27, 3, '#b71725', '#570b20', 1, 1.8)
+  c.lineCap = 'round'
   line(
     c,
     [
-      [-3, -38],
-      [-1, -36],
-      [1, -38],
-      [3, -36],
-      [5, -38],
+      [16, 27],
+      [23, 27],
+      [27, 25],
     ],
-    cyan,
-    1.6,
+    '#ff6870',
+    1.8,
   )
-  orb(c, -22, -40, 5, color, ink, 2, 8)
-  orb(c, -22, -40, 2, ink)
+  orb(c, 9, 28, 2, '#ff7378', null, 0, 1)
+  c.restore()
+}
+// The suit stays at the fall position even when its owner moves as a ghost.
+function fallenCat(c, p) {
+  const color = colors[p.id - 1]
+  c.save()
+  c.translate(p.x, p.y)
+  c.lineCap = 'round'
+  c.lineJoin = 'round'
+  orb(c, 0, 9, 43, '#050e2b99', null, 0, 11)
+  const tail = [
+    [-18, -6],
+    [-31, -14],
+    [-45, -12],
+    [-51, -4],
+  ]
+  line(c, tail, ink, 9)
+  line(c, tail, color, 5)
+  line(
+    c,
+    [
+      [-38, -14],
+      [-39, -11],
+    ],
+    ink,
+    3,
+  )
+  orb(c, -9, -16, 6, ice, ink, 2)
+  for (const [x, y] of [
+    [-35, -13],
+    [-39, 0],
+  ])
+    box(c, x, y, 17, 13, 5, color, ink, 3)
+  box(c, -27, -14, 30, 27, 9, color, ink, 3)
+  box(c, -21, -6, 8, 11, 2, '#536b8d', ink, 2)
+  box(c, -7, -17, 10, 32, 4, red, ink, 2)
+  const scarf = [
+    [-4, 9],
+    [-16, 15],
+    [-27, 14],
+  ]
+  line(c, scarf, ink, 9)
+  line(c, scarf, red, 5)
+  orb(c, -10, 12, 6, ice, ink, 2)
+  c.translate(20, -3)
+  c.rotate(0.34)
+  c.translate(0, 42)
+  catHead(c, color, 0, p.id, 'fallen')
   c.restore()
 }
 export function portrait(canvas, id) {
@@ -189,7 +294,7 @@ function fit(m, w, h, pad) {
   const k = Math.min((w - 2 * pad) / (right - left), (h - 2 * pad) / (bottom - top))
   return { k, x: w / 2 - ((left + right) * k) / 2, y: h / 2 - ((top + bottom) * k) / 2 }
 }
-export function chart(canvas, map, v, self, mode = 'mini') {
+export function chart(canvas, map, v, self, mode = 'mini', focus = -1) {
   const m = maps[map],
     big = mode === 'full',
     thumb = mode === 'card'
@@ -243,6 +348,7 @@ export function chart(canvas, map, v, self, mode = 'mini') {
       color,
       big ? 3 : 2,
     )
+    if (big && focus === r.id) box(c, a - rw / 2 - 8, b - rh / 2 - 8, rw + 16, rh + 16, 18, null, ice, 5)
     if (!big && job) orb(c, a, b, 7, gold, ink, 2)
     if (big) {
       words(c, r.label, a, b - 8, color, 26)
@@ -277,7 +383,6 @@ export function chart(canvas, map, v, self, mode = 'mini') {
     orb(c, px, py, big ? 13 : 10, ice, ink, 3)
     orb(c, px, py, big ? 7 : 5, '#0087df')
   }
-  return (u, v) => m.rooms.find((r) => Math.abs(u - point(r)[0]) <= 78 && Math.abs(v - point(r)[1]) <= 46)
 }
 function prop(c, x, y, kind, hue) {
   c.save()
@@ -885,12 +990,15 @@ export function draw(canvas, v, id, names, t, actors) {
   shade.addColorStop(1, '#020617c4')
   c.fillStyle = shade
   c.fillRect(self.x - w / k, self.y - h / k, (w * 2) / k, (h * 2) / k)
-  for (const p of v.lost) {
-    glow(c, p.x, p.y, 52 + pulse * 8, red)
-    orb(c, p.x, p.y, 20, ink, red, 3, 12)
-    words(c, '⚠ ' + p.id, p.x, p.y - 18 + pulse * 4, red, 20)
-  }
-  for (const p of actors.slice().sort((a, b) => a.y - b.y)) {
+  for (const body of v.lost) bloodPool(c, body)
+  // A prone suit extends below the standing actor's feet at the same position.
+  const figures = [...actors, ...v.lost.map((body) => ({ ...body, fallen: true }))]
+  const depth = (p) => p.y + (p.fallen ? 16 : 0)
+  for (const p of figures.sort((a, b) => depth(a) - depth(b))) {
+    if (p.fallen) {
+      fallenCat(c, p)
+      continue
+    }
     c.save()
     c.translate(p.x, p.y)
     const mine = p.id === id
@@ -953,6 +1061,7 @@ export function draw(canvas, v, id, names, t, actors) {
         y = p.y + dy
       if (tags.some((l) => Math.abs(l.y - y) < 18 && Math.abs(l.x - x) < l.half + half)) continue
       if (actors.some((q) => Math.abs(q.x - x) < 23 + half && y > q.y - 73 && y < q.y + 7)) continue
+      if (v.lost.some((q) => Math.abs(q.x - x) < 44 + half && Math.abs(q.y - y) < 29)) continue
       if (Math.abs(x - self.x) < 55 && y < self.y - (h / 2 - 58) / k) continue
       label = { x, y, half }
       break

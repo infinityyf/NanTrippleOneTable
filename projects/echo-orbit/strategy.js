@@ -1,8 +1,8 @@
 import { inReach } from './missions.js'
-import { maps, roomOf, dist, jobCode } from './maps.js'
+import { maps, reach, roomOf, dist, jobCode } from './maps.js'
 
-// A bot uses only its personal projection, the roster and a local work timer.
-export function decide(v, id, seats, work) {
+// A bot uses only its personal projection, the roster and its own work timer and destination.
+export function decide(v, id, seats, work, destination) {
   const { me, meeting: g, elapsed: t } = v
   const result = (action, wait = 360, work = 0) => ({ action, wait, work })
   const bad = me.role === 'rift'
@@ -16,7 +16,9 @@ export function decide(v, id, seats, work) {
         : suspect
           ? '我怀疑 ' + suspect + ' 号，报告得太快了。'
           : g.caller === id
-            ? '我发现了信标，附近还有谁？'
+            ? g.found
+              ? '我发现了 ' + g.found + ' 号的尸体，附近还有谁？'
+              : '大家说说刚才在哪个舱室吧。'
             : id % 2
               ? '我没看清，先听大家说。'
               : '刚才有人经过' + m.rooms[me.jobs[0].id].label + '吗？'
@@ -34,11 +36,12 @@ export function decide(v, id, seats, work) {
   const go = (to, goal = 'center') => {
     const h = m.rooms[here]?.hatch
     if (h && !me.ghost && !me.hatchCD && dist(m.rooms[h.to], m.rooms[to]) + 750 < dist(self, m.rooms[to])) {
-      if (near(h) <= 84) return result({ type: 'tunnel' })
+      if (near(h) <= reach.hatch) return result({ type: 'tunnel' })
       to = here
       goal = 'hatch'
     }
-    return result(me.to === to && me.goal === goal ? null : { type: 'route', to, goal })
+    const next = to + (goal === 'station' ? 100 : goal === 'hatch' ? 200 : 0)
+    return next === destination ? result(null) : { ...result(null), destination: next }
   }
   const near = (p) => dist(p, self)
   const here = roomOf(m, self)
@@ -46,7 +49,7 @@ export function decide(v, id, seats, work) {
     result({ type: 'move', x: (p.x - self.x) / near(p), y: (p.y - self.y) / near(p) }, 210)
   if (!me.ghost && !bad && v.lost.length) {
     const p = v.lost[0]
-    if (near(p) < 118) return result({ type: 'report' })
+    if (near(p) < reach.report) return result({ type: 'report' })
     return follow(p)
   }
   if (!me.ghost && bad) {
@@ -56,7 +59,7 @@ export function decide(v, id, seats, work) {
     if (!v.jam && !v.jamCD && t > 24000) return result({ type: 'jam' })
     if (!me.cd && possible.length && (possible.length === 1 || t > 52000)) {
       const victim = possible[0]
-      if (near(victim) <= 98) return result({ type: 'disable', target: victim.id }, 700)
+      if (near(victim) <= reach.pulse) return result({ type: 'disable', target: victim.id }, 700)
       return follow(victim)
     }
   }
@@ -74,6 +77,6 @@ export function decide(v, id, seats, work) {
     return result({ type: 'task', id: job.id, answer: jobCode(job) }, 640)
   }
   if (me.ghost) return result(null, 2000)
-  if (me.to !== -1) return result(null)
+  if (destination !== undefined) return result(null)
   return go((id * 3 + Math.floor(t / 4600)) % m.rooms.length)
 }

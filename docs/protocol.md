@@ -110,3 +110,7 @@ SDK 额外可能报告 NETWORK 或 TIMEOUT。收到超时无法推断服务端�
 仅在 game.realtime 为 1 时，宿主用带 match 的连接发送 `{type:"watch",controller}`。服务端重新核验会话、房间及访问权限，仅返回当前用户的 `{type:"snapshot",view}`。旁观者使用 null。重新接管或连接恢复后重新订阅，按 window 忽略过期快照。宿主页代填控制凭据，游戏页面只使用 SDK。
 
 规则通过公开动作返回 `out.running=true` 启动持久化时钟。随后宿主将 SDK 输入转发为 `{type:"input",commandId,controller,action}`，每条 JSON 最多 2048 字节，每账号每分钟最多 1800 条实时消息，每人每批最多 12 条。服务端约每 50 ms 批量执行，按同一事务提交局面、投影和回执，回复 `{type:"inputAck",commandId,result}` 或相应的 error。回执只保证批次提交，动作是否生效由个人视图确认。重复命令查询 matches/receipt，编号相同内容不同会被拒绝。时钟激活后拒绝新的 matches/act，房主仍可中止。每站同时最多 12 局实时对局，慢连接断线后重新订阅。
+
+## 独立语音通道
+
+详见[语音协议](voice.md)。语音不进 live 和动作回执。声明语音的活动局拒绝 rooms/chat，返回 403 GAME_CHAT_ONLY，结束后恢复。SDK v1 保持兼容。

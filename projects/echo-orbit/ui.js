@@ -19,6 +19,7 @@ export function btn(text, cls, fn) {
 const icons = {
   help: '<circle cx="12" cy="12" r="9"/><path d="M9 9q0-3 3-3t3 3c0 3-3 2-3 5m0 3v.2"/>',
   leave: '<path d="M10 4H4v16h6m4-13 5 5-5 5m-6-5h11"/>',
+  radio: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0014 0v-2M12 19v3m-4 0h8"/>',
   sound: '<path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8m3-11q7 7 0 14"/>',
   mute: '<path d="M3 9h4l5-5v16l-5-5H3zM16 10l5 5m0-5-5 5"/>',
   arrow: '<path d="M3 12h17m-7-7 7 7-7 7"/>',
@@ -27,6 +28,19 @@ const icons = {
   planet: '<circle cx="12" cy="12" r="8"/><path d="M4 12c-10 12 24-4 16-6M7 17c6-1 12-5 15-8"/>',
   close: '<path d="M5 5l14 14M19 5 5 19"/>',
   check: '<path d="M4 12l5 5L20 6"/>',
+  interact: '<circle cx="12" cy="12" r="6"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/>',
+  task: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M9 21h6m-3-4v4M7 9l2 2-2 2m5 0h4"/>',
+  report: '<path d="M5 19h14M3 22h18M6 19v-6a6 6 0 0112 0v6M12 1v2M3 5l2 2m16-2-2 2M12 11v3m0 2v.2"/>',
+  repair: '<path d="M14 3a6 6 0 00-4 8L3 18a2 2 0 003 3l7-7a6 6 0 008-7l-4 4-4-4 4-4z"/>',
+  call: '<path d="M2 10h5l13-6v16L7 14H2zM7 10v4l2 6H5l-1-6"/>',
+  bridge: '<path d="M2 14h20M5 5v15M19 5v15M5 6q7 12 14 0m-7 6v2"/>',
+  device: '<circle cx="12" cy="12" r="8"/><path d="M12 2v9m-6-6a9 9 0 1012 0" />',
+  tunnel: '<path d="M3 20v-9a9 9 0 0118 0v9zM7 20v-9a5 5 0 0110 0v9M10 11l2-2 2 2m-2-2v7"/>',
+  scan: '<circle cx="12" cy="12" r="9"/><path d="M12 12l7-7m-2 7a5 5 0 11-5-5"/>',
+  jump: '<path d="M3 12h16m-5-5 5 5-5 5M6 7a8 8 0 100 10"/>',
+  ride: '<rect x="5" y="3" width="14" height="15" rx="3"/><path d="M5 11h14m-10 3h.1m6 0h.1M8 18l-3 4m11-4 3 4"/>',
+  jam: '<path d="M3 4l18 16M2 8q3-3 6-3m5-1q5 0 9 4M5 12q4-4 8-3M9 16q3-3 6 0m-3 3h.1"/>',
+  disable: '<path d="M2 12h5l3-9 4 18 3-9h5"/>',
   locate: '<path d="M4 11l16-7-7 16-2-7z"/>',
 }
 export function icon(key) {
@@ -59,15 +73,19 @@ export function instructions(close) {
   const rows = [
     [
       '巡航组',
-      '点击任务直达设备，点地图到舱室中央。靠近终端完成 4 项检修。全队完成任务或投出所有潜伏者即胜利。',
+      '点任务查看位置，手动前往标记舱室。靠近终端完成 4 项检修。全队完成任务或投出所有潜伏者即胜利。',
     ],
     [
       '潜伏者',
       '4–7 人有 1 名，8–12 人有 2 名。靠近目标释放脉冲使其失联，伪装检修不增加进度。引发故障后 35 秒内无人修复、人数持平或 7 分钟航行时间耗尽即获胜。',
     ],
     [
+      '语音与文字',
+      '点麦克风加入收听，在大厅选择试麦、按住说话或持续发言。探索时靠近才能听清，墙壁和暗道隔音。切换频道后需重新开麦。会议期间可用文字。失联或被投出后只能收听，结算后恢复。',
+    ],
+    [
       '现场与会议',
-      '靠近红色信标即可报告。每人还可在中央台召集一次会议。先讨论 12 秒，再匿名投票 35 秒。平票、跳过票最多时无人出局，超时算跳过。报告会中断故障。',
+      '看到倒地、面罩上显示双叉的角色，靠近后点「报告尸体」。每人还可在中央台召集一次会议。先讨论 12 秒，再匿名投票 35 秒。平票、跳过票最多时无人出局，超时算跳过。报告会中断故障。',
     ],
     [
       '设备和证据',
@@ -83,7 +101,7 @@ export function instructions(close) {
     ],
     [
       '操作',
-      'WASD、方向键或左下摇杆移动。M 打开地图，E 触发右侧首个可用操作，Esc 关闭弹窗。点击右上角可调声音或返回房间。',
+      'WASD、方向键或左下摇杆移动。M 打开地图，E 执行标有 E 的现场操作，R 报告尸体，技能和召集会议请单独点击，Esc 关闭弹窗。点击右上角可调声音或返回房间。',
     ],
   ]
   for (const [title, body] of rows) add(box, el('h3', '', title), el('p', '', body))
@@ -334,11 +352,18 @@ export function puzzle(map, job, submit, close, visual = true) {
 }
 export function soundFx() {
   let ctx,
+    bus,
+    quiet = false,
     on = true
   function arm() {
     if (!on || !window.AudioContext) return
     try {
-      ctx ??= new AudioContext()
+      if (!ctx) {
+        ctx = new AudioContext()
+        bus = ctx.createGain()
+        bus.gain.value = quiet ? 0.2 : 1
+        bus.connect(ctx.destination)
+      }
       if (ctx.state === 'suspended') ctx.resume().catch(() => {})
     } catch {}
   }
@@ -355,13 +380,18 @@ export function soundFx() {
       g.gain.setValueAtTime(0.075, a)
       g.gain.exponentialRampToValueAtTime(0.0001, a + 0.29)
       o.connect(g)
-      g.connect(ctx.destination)
+      g.connect(bus)
       o.start(a)
       o.stop(a + 0.32)
     })
   }
   return {
     play,
+    duck(active) {
+      if (quiet === active) return
+      quiet = active
+      if (bus) bus.gain.setTargetAtTime(active ? 0.2 : 1, ctx.currentTime, active ? 0.018 : 0.16)
+    },
     toggle() {
       on = !on
       arm()

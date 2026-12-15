@@ -19,6 +19,7 @@ function read(file) {
 }
 const files = [
   'web/index.html',
+  'web/mic.js',
   'dist/app.js',
   'dist/app.css',
   'dist/icons.svg',
@@ -28,10 +29,10 @@ const files = [
   'sdk/resources.js',
   'sdk/resources.d.ts',
   'sdk/resource-pack.mjs',
-  ...'app catalog db lobby matches operations packages preflight realtime rooms runtime schema security start sync'
+  ...'app catalog db lobby matches operations packages preflight realtime rooms runtime schema security start sync voice'
     .split(' ')
     .map((x) => 'server/' + x + '.js'),
-  ...'discovery.json openapi.json game.schema.json resources.schema.json release.schema.json resources.md integration.md boundaries.md game-updates.md'
+  ...'discovery.json openapi.json game.schema.json resources.schema.json release.schema.json resources.md integration.md voice.md boundaries.md game-updates.md'
     .split(' ')
     .map((x) => 'docs/' + x),
   'tools/admin.js',

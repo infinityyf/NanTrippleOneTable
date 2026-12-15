@@ -131,3 +131,7 @@ view.me.id 是游戏内稳定代号。me.seat 从 1 开始，旁观者为 null�
 发现文档声明 realtime.format=1 后，候选包可选 contract.realtime=1。开局仍走 act，返回 `{running:true}` 激活服务端时钟并接管机器人推进。帧入口收到 globalThis.nanInput.op 为 stream 时只注册同步函数 globalThis.nanFrame。函数输入 `{op:"frame",seats,state,now,inputs:[{seat,action,received}]}` 中的时间均为服务端毫秒，返回 `{state,views,out}`。out 只能为空或包含最终 scores。预检会对初始态发送空批，运行时空批也必须推进时钟。逐条校验输入并丢弃异常和过期样本，一个无效动作不能拖住全局。限制失联输入的有效期，禁止用客户端时间、坐标或包数决定速度。
 
 客户端检查 game.realtime 后使用 sdk.input(action,commandId)，订阅 onView，控制权丢失后清空预测。重复使用同一编号只允许重试完全相同的动作。服务器直接推个人投影，输入和显示避免依赖每次回执后再轮询。降级依赖旧版 act 的游戏不受影响。验收包括同时输入、私密视图、断线、接管、重启、超时、重复回执及结算，见 tests/realtime.test.js。
+
+## 可选对局语音 v1
+
+检查 discovery.voice 的 format 和 enabled。签名规则可声明 contract.voice=1，模板实现 driver.voice。细节与示例见[语音协议](voice.md)。只通过 SDK onVoice 和 openVoice 接入可信宿主，保留文字回退及服务端禁言。

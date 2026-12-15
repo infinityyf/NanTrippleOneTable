@@ -31,6 +31,16 @@
       "offline"
     ]
   },
+  "voice": {
+    "format": 1,
+    "enabled": false,
+    "guide": "/voice.md",
+    "transport": "wss",
+    "endpoint": "/api/v1/voice",
+    "codec": "opus",
+    "frameMs": 20,
+    "bitrate": 24000
+  },
   "realtime": {
     "format": 1,
     "operation": "frame",

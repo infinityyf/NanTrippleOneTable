@@ -3,7 +3,7 @@ import { randomUUID, createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-const origin = 'http://127.0.0.1:35252'
+const origin = 'http://127.0.0.1:' + Number(process.env.PORT || 35252)
 const media = readFileSync('resources/boot/cover.webp')
 const sha = createHash('sha256').update(media).digest('hex')
 const asset = origin + '/assets/v1/echo-orbit/' + sha + '.webp'
@@ -40,6 +40,11 @@ try {
     (await a.send('act', { ...request, action: { type: 'launch', map: 0 } })).error.code,
     'ID_REUSED',
   )
+  const legacy = await a.send('input', {
+    commandId: randomUUID(),
+    action: { type: 'route', to: 1, goal: 'station' },
+  })
+  assert.ok(legacy.error)
   const move = { commandId: randomUUID(), action: { type: 'move', x: 0, y: 1 } }
   const [m1, m2] = await Promise.all([a.send('input', move), a.send('input', move)])
   assert.ok(m1.result)
@@ -54,7 +59,7 @@ try {
   assert.deepEqual(await b.send('receipt', { commandId }), first)
   assert.deepEqual(await b.send('receipt', { commandId: move.commandId }), m1)
   console.log(
-    'OK · asset bytes, ETag 304, command replay, ID reuse, competing inputs, disconnect and receipt recovery',
+    'OK · asset bytes, ETag 304, command replay, ID reuse, competing inputs, rejected legacy route, disconnect and receipt recovery',
   )
 } finally {
   a.abort.abort()
