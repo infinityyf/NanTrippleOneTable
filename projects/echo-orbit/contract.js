@@ -27,16 +27,13 @@ export const action = z.discriminatedUnion('type', [
   tag('disable', { target: seat }),
   tag('jam'),
   tag('repair'),
-  tag('jump'),
   tag('tunnel'),
-  tag('bridge'),
   tag('device'),
   tag('scan'),
-  tag('ride'),
   tag('say', { text: s.min(1).max(96) }),
   tag('vote', { target: i.min(0).max(12) }),
 ])
-const role = z.enum(['pilot', 'scan', 'tech', 'rift'])
+const role = z.enum(['pilot', 'scan', 'rift'])
 const actor = z.strictObject({ ...at, id: seat, walking: b, face: i, ghost: b, fx: s })
 export const view = z.strictObject({
   phase: z.enum(['pick', 'intro', 'run', 'meeting', 'result', 'end']),
@@ -51,7 +48,6 @@ export const view = z.strictObject({
   jam: n,
   jamCD: n,
   repairs: z.array(room),
-  bridge: n,
   clearAir: n,
   deviceCD: n,
   visual: b,
@@ -66,7 +62,6 @@ export const view = z.strictObject({
       call: b,
       callCD: n,
       cd: n,
-      jump: n,
       transit: n,
       hatchCD: n,
       exit: i,

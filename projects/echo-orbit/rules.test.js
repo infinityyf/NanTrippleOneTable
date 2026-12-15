@@ -7,7 +7,7 @@ import { controls } from './actions.js'
 import { decide } from './strategy.js'
 import { run } from './runtime.js'
 import { equipment, inReach, station, allocate } from './missions.js'
-import { maps, botPath, floor, clear, walkable, roomOf, jobCode, dist, weather } from './maps.js'
+import { maps, botPath, clear, walkable, roomOf, jobCode, dist, weather } from './maps.js'
 const range = (n) => Array.from({ length: n }, (_, i) => i + 1)
 function create(map = 0, seats = range(6), bots = []) {
   const s = driver.setup({ seats, bots })
@@ -31,7 +31,7 @@ function wait(s, ms) {
   return out
 }
 function planBot(s, p, node) {
-  p.path = botPath(floor(s), p, node)
+  p.path = botPath(maps[s.map], p, node)
   p.motion = null
 }
 const go = (s, p, r) => Object.assign(p, { x: maps[s.map].rooms[r].x, y: maps[s.map].rooms[r].y })
@@ -71,6 +71,8 @@ test('gapped rosters, role counts, reconnect and spectator privacy', () => {
     assert.deepEqual(observers.visible, [])
     assert.equal(observers.me, null)
     assert.equal(s.actors.filter((p) => p.role === 'rift').length, seats.length < 8 ? 1 : 2)
+    assert.equal(s.actors.filter((p) => p.role === 'scan').length, seats.length >= 5 ? 1 : 0)
+    assert.ok(s.actors.every((p) => ['pilot', 'scan', 'rift'].includes(p.role)))
     for (const id of seats) {
       const v = view(s, id)
       assert.equal(v.me.allies.length, v.me.role === 'rift' && seats.length >= 8 ? 1 : 0)
@@ -181,26 +183,19 @@ test('all roles, ghosts, corridors and analog inputs share one walking speed', (
       }
   }
 })
-test('manual walking speed stays constant across every deployed bridge', () => {
-  for (const [map, m] of maps.entries()) {
-    const s = create(map),
-      p = s.actors[0]
-    const [a, b] = m.bridge.map((i) => m.rooms[i])
-    go(s, p, a.id)
-    step(s, 0, cmd(p.id, 'bridge'))
-    const length = dist(a, b)
-    const v = { x: (b.x - a.x) / length, y: (b.y - a.y) / length }
-    for (let i = 0; i < Math.floor(length / 22.5); i++) {
-      const start = { ...p }
-      step(s, 0, cmd(p.id, 'move', v))
-      step(s, 100)
-      assert.ok(Math.abs(dist(p, start) - 22.5) < 1e-6, m.name)
-    }
-    const end = { ...p }
-    step(s, 0, cmd(p.id, 'move', { x: 0, y: 0 }))
-    step(s, 100)
-    assert.equal(dist(p, end), 0)
+test('the movement contract allows walking and hatches only', () => {
+  const s = create(3)
+  const p = bad(s)
+  go(s, p, 1)
+  const before = restore(s)
+  for (const type of ['jump', 'bridge', 'ride']) {
+    assert.equal(driver.action.safeParse({ type }).success, false)
+    step(s, 0, cmd(p.id, type))
   }
+  assert.deepEqual(s, before)
+  const v = view(s, p.id)
+  assert.ok(!('bridge' in v) && !('jump' in v.me))
+  assert.ok(!('bridge' in s) && !('jump' in p))
 })
 test('direction expires after exactly 340 ms and bot waypoints share the same distance budget', () => {
   const s = create(),
@@ -375,26 +370,16 @@ test('parity and exact score order for non-contiguous seats', () => {
   }
   assert.equal(s.winner, '潜伏者')
 })
-test('gates, public scan zone, private scan expiry, transit and weather', () => {
+test('public scan zone, private scan expiry and weather', () => {
   const s = create(1),
-    tech = s.actors.find((a) => a.role === 'tech'),
     pilot = s.actors.find((a) => a.role === 'pilot')
   const m = maps[1]
-  go(s, tech, m.gates[0])
-  go(s, pilot, m.gates[0])
-  for (const p of [tech, pilot]) step(s, 0, cmd(p.id, 'jump'), cmd(p.id, 'jump'))
-  assert.equal(roomOf(m, tech), m.gates[1])
-  assert.equal(roomOf(m, pilot), m.gates[0])
   go(s, pilot, 0)
   step(s, 0, cmd(pilot.id, 'scan'))
   assert.equal(view(s, pilot.id).me.counts.length, m.rooms.length)
-  assert.deepEqual(view(s, tech.id).me.counts, [])
+  assert.deepEqual(view(s, bad(s).id).me.counts, [])
   wait(s, 6000)
   assert.deepEqual(view(s, pilot.id).me.counts, [])
-  const train = create(3)
-  go(train, train.actors[0], 1)
-  step(train, 0, cmd(1, 'ride'))
-  assert.equal(roomOf(maps[3], train.actors[0]), 7)
   assert.equal(weather(2, 24000), -2)
   assert.equal(weather(2, 30000), -1)
   assert.notEqual(weather(4, 100), weather(4, 13000))
@@ -467,25 +452,28 @@ for (const [map, m] of maps.entries()) {
       assert.ok(j.done, r.label)
     }
   })
-  test(m.name + ' · physical span can open, reroute and retract safely', () => {
-    const s = create(map),
-      p = s.actors[0]
-    const [start, end] = m.bridge
-    go(s, p, start)
-    assert.ok(m.open.cost[start][end] < m.cost[start][end])
-    step(s, 0, cmd(p.id, 'bridge'))
-    planBot(s, p, end)
-    assert.equal(s.bridge - s.elapsed, 22000)
-    wait(s, Math.round(dist(m.rooms[start], m.rooms[end]) / 0.45))
-    assert.ok(walkable(m.open, p))
-    assert.ok(!walkable(m, p))
-    step(s, 0, cmd(p.id, 'move', { x: 0, y: 0 }))
-    wait(s, 22000)
-    assert.ok(s.bridge > s.elapsed)
-    planBot(s, p, end)
-    wait(s, 6000)
-    assert.equal(roomOf(m, p), end)
-    assert.equal(s.bridge, 0)
+  test(m.name + ' · every room, station and hatch is reachable on foot along permanent corridors', () => {
+    const s = create(map)
+    const p = s.actors[0]
+    for (const room of m.rooms) {
+      assert.ok(Number.isFinite(m.cost[0][room.id]))
+      assert.ok(clear(m, room, room.console))
+      if (room.hatch) assert.ok(clear(m, room, room.hatch))
+    }
+    for (const [from, to] of m.edges) {
+      const a = m.rooms[from], b = m.rooms[to]
+      const length = dist(a, b)
+      const direction = { x: (b.x - a.x) / length, y: (b.y - a.y) / length }
+      go(s, p, from)
+      for (let i = 0; i < Math.floor(length / 22.5); i++) {
+        const start = { ...p }
+        step(s, 0, cmd(p.id, 'move', direction))
+        step(s, 100)
+        assert.ok(Math.abs(dist(p, start) - 22.5) < 1e-6, a.label + ' → ' + b.label)
+      }
+      step(s, 0, cmd(p.id, 'move', { x: 0, y: 0 }))
+      assert.ok(dist(p, b) < 22.51)
+    }
   })
 }
 test('all ten procedures have valid answer domains for every seed', () => {
@@ -647,24 +635,22 @@ test('a meeting interrupts a passage and a new round cannot inherit its exit', (
   step(s, 0, cmd(p.id, 'tunnel'))
   assert.equal(p.exit, -1)
 })
-test('bots can travel from every terminal to every other on its map, including with the bridge deployed', () => {
+test('bots can walk from every terminal to every other on its map', () => {
   for (const [map, m] of maps.entries()) {
     const s = create(map),
       a = s.actors[0]
-    for (const active of [false, true])
-      for (const start of m.rooms.slice(1)) {
-        for (const end of m.rooms.slice(1)) {
-          s.left = 420000
-          s.bridge = active ? s.elapsed + 30000 : 0
-          Object.assign(a, start.stand)
-          planBot(s, a, 100 + end.id)
-          for (let i = 0; i < 55 && a.path.length; i++) step(s, 500)
-          assert.ok(
-            dist(a, end.stand) < 0.01 && inReach(m, a, end.id),
-            [m.name, start.label, end.label, active].join('/'),
-          )
-        }
+    for (const start of m.rooms.slice(1)) {
+      for (const end of m.rooms.slice(1)) {
+        s.left = 420000
+        Object.assign(a, start.stand)
+        planBot(s, a, 100 + end.id)
+        for (let i = 0; i < 55 && a.path.length; i++) step(s, 500)
+        assert.ok(
+          dist(a, end.stand) < 0.01 && inReach(m, a, end.id),
+          [m.name, start.label, end.label].join('/'),
+        )
       }
+    }
   }
 })
 test('a stalled rescue times out and yields the correct team score', () => {
@@ -687,8 +673,8 @@ test('all five maps use one dedicated HUD cell per action across rooms, roles an
   const layout = css.match(/\.actions\s*\{[^}]*grid-template-areas:\s*([^;]+);/)[1]
   const rows = Array.from(layout.matchAll(/['"]([^'"]+)['"]/g), (m) => m[1].trim().split(/\s+/))
   assert.deepEqual(rows.map((row) => row.length), [4, 4, 4])
-  const cells = new Set(rows.flat())
-  assert.equal(cells.size, 12)
+  const cells = new Set(rows.flat().filter((cell) => cell !== '.'))
+  assert.equal(cells.size, 9)
   const seen = new Set()
   for (const [map, m] of maps.entries()) {
     const s = create(map, range(8))
@@ -759,13 +745,10 @@ test('interaction controls explain range and wait time and stay usable by ghosts
 test('all five maps expose usable local facilities without leaking a hatch destination at range', () => {
   for (const [map, m] of maps.entries()) {
     const s = create(map),
-      p = s.actors.find((a) => a.role === 'tech')
-    for (const [room, type] of [
-      [m.bridge[0], 'bridge'],
-      [m.gates[0], 'jump'],
-      [m.device[0], ['device', 'scan', 'device', 'ride', 'device'][map]],
-    ]) {
-      go(s, p, room)
+      p = s.actors.find((a) => a.role === 'pilot')
+    if (m.device) {
+      const type = map === 1 ? 'scan' : 'device'
+      go(s, p, m.device[0])
       assert.ok(button(s, p, type).enabled, m.name + type)
     }
     for (const r of m.rooms.filter((r) => r.hatch)) {
@@ -800,7 +783,7 @@ test('Q selects only the closest visible opponent and stays separate from local 
   assert.equal(knife().target, near.id)
   assert.equal(knife().hint, near.id + ' 号')
   assert.equal(button(s, enemy, 'report').key, 'R')
-  assert.equal(button(s, enemy, 'bridge').key, 'E')
+  assert.equal(button(s, enemy, 'call').key, undefined)
   assert.deepEqual(buttons(s, enemy).filter((b) => b.key === 'Q').map((b) => b.type), ['disable'])
   near.ghost = true
   assert.equal(knife().target, far.id)

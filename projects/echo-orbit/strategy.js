@@ -68,7 +68,6 @@ export function decide(v, id, seats, work, destination) {
     if (v.repairs.includes(here) && ready) return result({ type: 'repair' }, 1000)
     return go(v.repairs[id % v.repairs.length])
   }
-  if (!me.ghost && ready && !v.bridge && m.bridge.includes(here)) return result({ type: 'bridge' })
   const order = me.jobs.slice(id % 4).concat(me.jobs.slice(0, id % 4))
   const job = order.find((j) => !j.done && j.until <= t)
   if (job && (!bad || me.cd)) {

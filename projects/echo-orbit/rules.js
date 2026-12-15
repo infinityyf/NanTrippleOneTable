@@ -1,7 +1,6 @@
 import { randomInt } from 'node:crypto'
 import { equipment, allocate, inReach } from './missions.js'
 import {
-  floor,
   reach,
   pointOf,
   maps,
@@ -30,10 +29,10 @@ const byId = (s, id) => s.actors.find((a) => a.id === id)
 const drift = (a) => a.role === 'rift'
 const timer = (s, until) => Math.max(0, until - s.elapsed)
 const canSee = (s, a, p) =>
-  a.exit < 0 && (p.exit ?? -1) < 0 && dist(a, p) <= sight(s, a) && clear(floor(s), a, p)
+  a.exit < 0 && (p.exit ?? -1) < 0 && dist(a, p) <= sight(s, a) && clear(maps[s.map], a, p)
 function sight(s, a) {
   const fog = s.clearAir > s.elapsed ? -1 : weather(s.map, s.elapsed)
-  if (fog === -2 || (fog > 0 && roomOf(floor(s), a) === fog)) return 145
+  if (fog === -2 || (fog > 0 && roomOf(maps[s.map], a) === fog)) return 145
   return drift(a) ? 490 : 425
 }
 function setup({ seats, bots = [] }) {
@@ -55,7 +54,6 @@ function setup({ seats, bots = [] }) {
     jam: 0,
     jamCD: 0,
     repairs: [],
-    bridge: 0,
     clearAir: 0,
     deviceCD: 0,
     records: [],
@@ -111,7 +109,6 @@ function spawn(s) {
   s.lost = []
   s.repairs = []
   s.records = []
-  s.bridge = 0
   s.clearAir = 0
   s.deviceCD = 0
   s.jam = 0
@@ -126,21 +123,14 @@ function reduce(s, { seat, action: cmd }) {
     '等待领航员选定航线',
   )
   s.map = cmd.map
-  const m = floor(s)
+  const m = maps[s.map]
   const common = 1 + randomInt(2)
   s.visual = cmd.visual !== false
   const roster = shuffle(s.seats),
     enemies = s.seats.length >= 8 ? 2 : 1
   s.actors = s.seats.map((id) => {
     const order = roster.indexOf(id)
-    const role =
-      order < enemies
-        ? 'rift'
-        : order === enemies
-          ? 'tech'
-          : order === enemies + 1 && s.seats.length >= 5
-            ? 'scan'
-            : 'pilot'
+    const role = order < enemies ? 'rift' : order === enemies && s.seats.length >= 5 ? 'scan' : 'pilot'
     const jobs = allocate(
       s.map,
       common,
@@ -149,7 +139,7 @@ function reduce(s, { seat, action: cmd }) {
       randomInt,
     )
     if (role !== 'rift') s.total += jobs.length
-    return { id, role, jobs, ghost: false, call: true, jump: 0, scan: 0, lastSay: -2000 }
+    return { id, role, jobs, ghost: false, call: true, scan: 0, lastSay: -2000 }
   })
   spawn(s)
   s.phase = 'intro'
@@ -178,7 +168,7 @@ function voice(s, seats) {
   const open = s.phase === 'pick' || s.phase === 'end'
   const channel = open ? s.phase : meeting ? 'meeting' : 'field'
   const actors = seats.map((id) => byId(s, id))
-  const map = floor(s)
+  const map = maps[s.map]
   const rows = seats.map((id, i) => {
     const a = actors[i]
     if (s.bots.includes(id) || (!open && !canSpeak(a))) return null
@@ -198,7 +188,7 @@ function voice(s, seats) {
 }
 function project(s, seat) {
   const a = byId(s, seat),
-    m = floor(s),
+    m = maps[s.map],
     end = s.phase === 'end'
   const meeting = s.meeting
   const visible = [],
@@ -224,7 +214,6 @@ function project(s, seat) {
     jam: timer(s, s.jam),
     jamCD: timer(s, s.jamCD),
     repairs: s.repairs.slice(),
-    bridge: timer(s, s.bridge),
     visual: s.visual,
     clearAir: timer(s, s.clearAir),
     deviceCD: timer(s, s.deviceCD),
@@ -239,7 +228,6 @@ function project(s, seat) {
           call: a.call,
           callCD: timer(s, a.cdStart),
           cd: timer(s, a.cd),
-          jump: timer(s, a.jump),
           transit: timer(s, a.transit),
           exit: a.exit,
           hatchCD: timer(s, a.hatchCD),
@@ -283,7 +271,7 @@ function council(s, a, found) {
   s.meeting = {
     caller: a.id,
     found: found?.id ?? 0,
-    room: roomOf(floor(s), found || a),
+    room: roomOf(maps[s.map], found || a),
     dead: s.actors.filter((p) => p.ghost).map((p) => p.id),
     talk: s.elapsed + 12000,
     chat: [],
@@ -338,7 +326,7 @@ function command(s, a, c) {
     return
   }
   if (s.phase !== 'run' || a.exit >= 0) return
-  const m = floor(s),
+  const m = maps[s.map],
     here = roomOf(m, a),
     atCenter = here >= 0 && dist(a, m.rooms[here]) <= reach.center
   if (c.type === 'move') {
@@ -432,14 +420,8 @@ function command(s, a, c) {
         effect(s, a, 'work')
       }
       break
-    case 'bridge':
-      if (!s.bridge && atCenter && m.bridge.includes(here)) {
-        s.bridge = now + 22000
-        for (const p of s.actors) if (p.path.length) p.path = botPath(m.open, p, p.path.at(-1))
-      }
-      break
     case 'device':
-      if (!atCenter || here !== m.device[0]) return
+      if (!atCenter || here !== m.device?.[0]) return
       if (s.map === 0) {
         a.recordUntil = now + 9000
         effect(s, a, 'sonar')
@@ -471,16 +453,6 @@ function command(s, a, c) {
         })
       break
     }
-    case 'jump':
-    case 'ride': {
-      const gates =
-        c.type === 'ride' ? (s.map === 3 ? [1, 7] : []) : drift(a) || a.role === 'tech' ? m.gates : []
-      if (!atCenter || !gates.includes(here) || a.jump > now) return
-      const { x, y } = m.rooms[gates[(gates.indexOf(here) + 1) % gates.length]]
-      Object.assign(a, { x, y, motion: null, path: [], jump: now + 12500, walking: false })
-      effect(s, a, 'warp')
-      break
-    }
   }
 }
 const walkingSpeed = 225 // world units per second for every role, surface and control method
@@ -496,12 +468,12 @@ function walk(m, a, dx, dy) {
   return x !== a.x || y !== a.y
 }
 function move(s, a, dt) {
-  const m = floor(s)
+  const m = maps[s.map]
   if (a.exit >= 0) {
     if (a.transit <= s.elapsed) {
       const { x, y } = m.rooms[a.exit].hatch
       Object.assign(a, { x, y, lastRoom: a.exit, exit: -1, ready: s.elapsed + 1050 })
-      effect(s, a, 'warp')
+      effect(s, a, 'emerge')
     }
     return
   }
@@ -548,15 +520,6 @@ function timeStep(s, dt) {
     if (!s.left) return finish(s, '潜伏者', '救援窗口关闭')
     if (s.jam && s.elapsed >= s.jam) return finish(s, '潜伏者', '故障超时，轨道失联')
     for (const a of s.actors) move(s, a, dt)
-    if (s.bridge && s.bridge <= s.elapsed) {
-      const base = maps[s.map]
-      // Never strand a player or a reportable body on a retracting span.
-      if ([...s.actors, ...s.lost].some((p) => !walkable(base, p))) s.bridge = s.elapsed + 1000
-      else {
-        s.bridge = 0
-        for (const p of s.actors) if (p.path.length) p.path = botPath(base, p, p.path.at(-1))
-      }
-    }
   } else if (
     s.phase === 'meeting' &&
     (s.elapsed >= s.until || s.actors.every((a) => a.ghost || a.vote !== -1))
@@ -596,7 +559,7 @@ function frame(s, { now, inputs }) {
       a.think = s.elapsed + choice.wait
       a.work = choice.work || 0
       if (choice.destination !== undefined) {
-        a.path = botPath(floor(s), a, choice.destination)
+        a.path = botPath(maps[s.map], a, choice.destination)
         a.motion = null
       } else if (choice.action) command(s, a, choice.action)
     }

@@ -1,4 +1,4 @@
-// Same bridge as a hosted game. Query parameters select seats for local testing only.
+// Same SDK connection as a hosted game. Query parameters select seats for local testing only.
 const frame = document.querySelector('iframe')
 const params = new URLSearchParams(location.search)
 if (!params.has('room')) {

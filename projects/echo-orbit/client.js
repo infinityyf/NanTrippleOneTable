@@ -245,7 +245,7 @@ function mapPanel(focus = -1) {
   const note =
     mapFocus >= 0
       ? '已标出' + m.rooms[mapFocus].label + '，关闭地图后手动前往。'
-      : '蓝点是你，黄框为任务，虚线两端可开桥。'
+      : '蓝点是你，黄框为任务。靠近紫色格栅可查看暗道出口。'
   add(box, plan, el('p', '', note + m.rule))
   const list = el('div', 'destinations')
   for (const room of m.rooms) {
@@ -352,7 +352,7 @@ function perform(option) {
   if (option.type === 'scan') mapPanel()
 }
 const captions = {
-  repair: '抢修', report: '报告', call: '会议', jam: '故障', bridge: '浮桥', scan: '扫描',
+  repair: '抢修', report: '报告', call: '会议', jam: '故障', scan: '扫描',
 }
 function actionRow() {
   const transit = $('.inTunnel')
@@ -397,7 +397,7 @@ function actionRow() {
     }
   }
   for (const b of previous.values()) b.remove()
-  const route = options.find((o) => o.enabled && (o.type === 'ride' || o.type === 'tunnel'))
+  const route = options.find((o) => o.enabled && o.type === 'tunnel')
   if (route) $('.info').textContent = route.label + ' ' + route.hint
 }
 function updateHud() {
@@ -446,9 +446,7 @@ function updateHud() {
       ? '✦ ' + ids.join('、') + ' 号 · ' + effects[v.map] + '认证'
       : v.clearAir
         ? '空气净化 ' + seconds(v.clearAir) + 's'
-        : v.bridge
-          ? '浮桥展开 ' + seconds(v.bridge) + 's'
-          : ''
+        : ''
   feed.hidden = !feed.textContent
   $('.info').textContent = me.ghost
     ? '回声状态 · 仍可检修'

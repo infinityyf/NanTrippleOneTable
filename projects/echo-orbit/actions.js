@@ -52,11 +52,6 @@ export function controls(v, id) {
   )
   if ([0, 2, 4].includes(v.map))
     central('device', m.device[1], room?.label, r === m.device[0] ? cooldown(v.deviceCD) : '前往' + m.rooms[m.device[0]].label)
-  if (v.map === 3)
-    central('ride', '乘车', '→ ' + m.rooms[r === 1 ? 7 : 1].label, [1, 7].includes(r) ? cooldown(me.jump) : '前往车头或尾舱')
-  if (rift || me.role === 'tech')
-    central('jump', '跃迁', '进入跃迁井', m.gates.includes(r) ? cooldown(me.jump) : '靠近跃迁井', 'secret')
-  central('bridge', '展开浮桥', '连接 22s', v.bridge ? '已展开' : m.bridge.includes(r) ? '' : '靠近桥头')
   const call = !me.call ? '本局已使用' : v.jam ? '先排除故障' : r === 0 ? cooldown(me.callCD) : '前往中央台'
   add(separate, 'call', '召集会议', '本局一次', call || (center ? '' : '靠近中央台'))
   if (me.role === 'scan') add(separate, 'scan', '扫描', '全舱人数', cooldown(me.scan))

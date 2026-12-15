@@ -14,12 +14,18 @@ async (page) => {
     const input = await joystick(p, decks[0])
     await p.goto('http://127.0.0.1:35252/?size=4&humans=4&room=hatch' + Date.now())
     await button('开始航行').click()
-    await button('展开浮桥').click()
+    await f.locator('.actions').waitFor()
     await button('地图 M').click()
     await f.locator('.destinations').getByText('货运栈').click()
     await button('关闭').click()
     const { rooms } = input
-    await input.walk([rooms[0], rooms[1], rooms[1].hatch])
+    const path = [rooms[0]]
+    while (path.at(-1) !== rooms[1]) {
+      const next = decks[0].next[rooms.indexOf(path.at(-1))][1]
+      if (next < 0 || path.length > rooms.length) throw Error('no path to cargo hatch')
+      path.push(rooms[next])
+    }
+    await input.walk([...path, rooms[1].hatch])
     await shot('phone-hatch')
     const enter = f.locator('[data-action="tunnel"]:enabled')
     await enter.waitFor()

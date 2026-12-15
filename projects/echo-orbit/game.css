@@ -668,8 +668,8 @@ progress::-webkit-progress-value {
   grid-template-rows: var(--action-size) var(--power-size) var(--action-size);
   /* The same action always has the same cell. Omit only map- and role-inapplicable actions. */
   grid-template-areas:
-    'ride   scan   device jump'
-    'bridge call   jam    disable'
+    '.      scan   device .'
+    '.      call   jam    disable'
     'repair tunnel report task';
   gap: 10px;
 }
