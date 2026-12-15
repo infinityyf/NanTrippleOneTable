@@ -6,8 +6,9 @@ import { bot } from '../bot.js'
 import { modeNames, choices } from '../tiles.js'
 const origin = 'http://127.0.0.1:' + Number(process.env.PORT || 16702)
 const base = origin + '/api/v1/'
-const game = { id: 'mahjong', version: '1.0.0' }
-const out = 'output/playwright/'
+import { readFileSync } from 'node:fs'
+const game = { id: 'mahjong', version: JSON.parse(readFileSync('game.json')).version }
+const out = 'output/porcelain/host-' + Number(process.env.PORT || 16702) + '/'
 mkdirSync(out, { recursive: true })
 const browser = await chromium.launch({
   channel: process.env.BROWSER || 'chrome',
@@ -71,6 +72,7 @@ async function launch(i, copy = false) {
   const player = (await state()).me
   return { i, c, page, call, state, player, login, frame: page.frameLocator('iframe') }
 }
+const clicked = new Set()
 let roomId,
   matchId,
   serial = 0
@@ -168,7 +170,28 @@ async function finish(players, options = {}) {
       contention++
       if (moves[0].v.data.phase === 'reply') replies++
     }
-    if (options.ui && ui < 12 && moves.length === 1 && moves[0].a.type === 'discard') {
+    // Use a real offered button once per call type, without changing
+    // the concurrent reply windows that are checked below.
+    const { u: caller, a: choice, v: before } = moves[0]
+    if (
+      !options.bots &&
+      moves.length === 1 &&
+      ['chi', 'pong', 'kong', 'hu', 'pass', 'hidden', 'add'].includes(choice.type) &&
+      !clicked.has(choice.type)
+    ) {
+      const button = caller.frame.locator('#actions [data-action="' + choice.type + '"]').first()
+      await button.waitFor()
+      await snap(caller, 'actual-' + choice.type)
+      const pending = caller.page.waitForResponse((r) => r.url() === base + 'matches/act')
+      await button.click()
+      const reply = await pending
+      assert.ok(reply.ok(), choice.type + ' ' + reply.status())
+      const posted = reply.request().postDataJSON()
+      assert.equal(posted.window, before.window)
+      assert.deepEqual(posted.action, choice)
+      clicked.add(choice.type)
+      console.log('confirmed action button', choice.type)
+    } else if (options.ui && ui < 12 && moves.length === 1 && moves[0].a.type === 'discard') {
       const { u, v, a } = moves[0],
         target = u.frame.locator('button.hit[data-tile="' + a.tile + '"]:enabled').first()
       await u.frame.locator('.seat.s0.focus').waitFor()
@@ -221,6 +244,7 @@ async function room() {
   await pick(a, 'classic')
   await Promise.all(users.map((u) => u.frame.locator('.seat').first().waitFor()))
   await screenshotTable(a)
+  await snap(a, 'opening')
   const views = await Promise.all(users.map(read))
   assert.equal(new Set(views.map((x) => x.me.id)).size, 5)
   for (const [i, v] of views.entries())

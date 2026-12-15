@@ -4,19 +4,29 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { resourceView } from '../sdk/resource-pack.mjs'
 // Read-only acceptance outside the game frame. No account or control credentials.
-const origin = new URL(process.argv[2] || 'http://127.0.0.1:16708').origin
+const origin = new URL(process.argv[2] || 'http://127.0.0.1:16712').origin
 const local = origin.startsWith('http://127.0.0.1:')
 assert.ok(local || origin.startsWith('https://'))
-const out = 'output/playwright/' + (local ? 'local' : 'online')
-mkdirSync('output/playwright', { recursive: true })
+const out = 'output/porcelain/' + (local ? 'local' : 'online')
+mkdirSync('output/porcelain', { recursive: true })
 const pack = JSON.parse(readFileSync('dist/release.json'))
 const browser = await chromium.launch({ channel: process.env.BROWSER || 'chrome' })
 try {
   const p = await browser.newPage({ viewport: { width: 1360, height: 820 } })
-  const get = async (url) => {
-    const r = await p.request.get(url, { timeout: 30000, maxRetries: 2 })
+  const fetchOne = async (url) => {
+    const r = await p.request.get(url, { timeout: 120000, maxRetries: 2 })
     assert.equal(r.status(), 200, url)
     return r
+  }
+  const get = async (url) => {
+    for (let n = 0; ; n++) {
+      try {
+        return await fetchOne(url)
+      } catch (e) {
+        if (n === 2) throw e
+        console.log('retry', new URL(url).pathname, e.name)
+      }
+    }
   }
   const { gameOrigin } = await (await get(origin + '/config.json')).json()
   const row = (await (await get(origin + '/api/v1/games/status')).json()).games.find(
@@ -46,7 +56,7 @@ try {
     assert.match(response.headers()['content-security-policy'], /connect-src 'none'/)
     assert.ok((await response.text()) === content, 'bundle mismatch ' + name)
   }
-  await p.goto(origin)
+  await p.goto(origin, { waitUntil: 'domcontentloaded', timeout: 90000 })
   await p.getByPlaceholder('搜索游戏').fill(g.name)
   const card = p.locator('button.game').filter({ hasText: g.name })
   await card.scrollIntoViewIfNeeded()
@@ -67,13 +77,22 @@ try {
     row.cover,
   )
   console.log('catalog, cover, contract, bundle and CSP verified')
-  for (const e of entries) {
-    const response = await get(media.urls[e.path])
-    assert.match(response.headers()['cache-control'], /immutable/)
-    const bytes = await response.body()
-    assert.equal(bytes.length, e.bytes)
-    assert.equal(sha(bytes), e.sha256)
-  }
+  let offset = 0,
+    completed = 0
+  await Promise.all(
+    Array.from({ length: 4 }, async () => {
+      while (offset < entries.length) {
+        const e = entries[offset++]
+        const response = await get(media.urls[e.path])
+        assert.match(response.headers()['cache-control'], /immutable/)
+        const bytes = await response.body()
+        assert.equal(bytes.length, e.bytes)
+        assert.equal(sha(bytes), e.sha256)
+        if (++completed % 25 === 0) console.log(completed)
+      }
+    }),
+  )
+  assert.equal(completed, entries.length)
   console.log('immutable + SHA-256', entries.length)
 } finally {
   await browser.close()

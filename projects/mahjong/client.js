@@ -1,7 +1,7 @@
 import { connect } from './sdk/client.js'
 import host from '/config.js'
-import { el, btn, section, tool, avatar } from './ui.js'
-import { table, side } from './table.js'
+import { el, btn, section, tool, avatar, icon } from './ui.js'
+import { table, side, porcelain } from './table.js'
 import { choices, modeNames, modes, names, sorted, suit, wind, calls } from './tiles.js'
 import { labels, guide } from './guide.js'
 import { play, call, selectVoice, toggle, unlock } from './sound.js'
@@ -213,7 +213,7 @@ function players() {
       avatar(u),
       section(
         el('b', i + ' · ' + u.name + (me() === i ? ' · 我' : '')),
-        el('small', meta + '　' + (p.score > 0 ? '+' : '') + p.score),
+        section(el('small', meta), el('strong', (p.score > 0 ? '+' : '') + p.score)),
       ),
     )
     const e = bubbles.get(i)
@@ -401,6 +401,39 @@ function overlay(q) {
     root.append(box)
   }
 }
+// Only use already offered actions from this seat. In particular an
+// ankan preview never comes from an opponent's concealed meld.
+function actionButton(a, title, label) {
+  const b = btn('', () => send(a), 'call')
+  b.dataset.action = a.type
+  b.ariaLabel = label
+  b.title = label
+  const titleNode = el('strong', title)
+  b.append(titleNode)
+  const tiles =
+    a.type === 'chi'
+      ? [a.start, a.start + 1, a.start + 2]
+      : a.type === 'pong'
+        ? [a.tile, a.tile, a.tile]
+        : ['kong', 'add', 'hidden'].includes(a.type)
+          ? Array(4).fill(a.tile)
+          : a.type === 'hu'
+            ? [a.tile]
+            : []
+  if (tiles.length) {
+    const preview = el('canvas')
+    preview.width = 64 * tiles.length + 6
+    preview.height = 110
+    preview.style.width = 1.55 * tiles.length + 'em'
+    preview.setAttribute('aria-hidden', 'true')
+    const g = preview.getContext('2d')
+    tiles.forEach((t, i) => porcelain(g, 35 + i * 64, 55, 61, t))
+    b.append(preview)
+  }
+  if (a.type === 'pass') b.prepend(icon('skip'))
+  return b
+}
+let lastActions = ''
 function controls(q) {
   const bar = $('#actions')
   bar.replaceChildren()
@@ -448,18 +481,31 @@ function controls(q) {
         label = (a.flip ? '开杠' : q.mode === 'cs' ? '补张' : label) + ' ' + names[a.tile]
       if (a.type === 'hu')
         label = (q.turn === me() && q.phase !== 'reply' ? '自摸' : '胡') + ' ' + names[a.tile]
-      const b = btn(label, () => send(a), a.type === 'pass' ? '' : a.type === 'hu' ? 'win' : 'gold')
-      b.dataset.action = a.type
-      bar.append(b)
+      bar.append(actionButton(a, label.split(' ')[0], label))
     }
   }
+  const state = Array.from(bar.children, (b) => b.ariaLabel || b.textContent).join('/')
+  bar.dataset.count = bar.children.length
+  if (state !== lastActions && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    Array.from(bar.children).forEach((b, i) =>
+      b.animate(
+        [
+          { opacity: 0, translate: '0 14px', scale: '.89' },
+          { opacity: 1, translate: '0 -3px', scale: '1.04', offset: 0.7 },
+          { opacity: 1, translate: '0', scale: '1' },
+        ],
+        { duration: 260, delay: i * 32, easing: 'ease-out', fill: 'backwards' },
+      ),
+    )
+  }
+  lastActions = state
   $('#status').textContent = tip
   $('#status').className = q.actions.length && can() ? 'mine' : ''
 }
 function render() {
   if (!view) return
   const q = view.data
-  $('#tag').textContent = modeNames[q.mode] || '友人卓'
+  $('#tag').replaceChildren(icon('moon'), el('span', modeNames[q.mode] || '友人卓'))
   const chat = tool('chat', '同桌聊天', () => show('chat'))
   if (fresh) chat.append(el('i', fresh))
   $('#tools').replaceChildren(
