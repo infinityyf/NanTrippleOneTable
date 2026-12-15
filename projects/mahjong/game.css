@@ -553,7 +553,7 @@ output:empty,
   }
 }
 #felt {
-  background: #053328 url('nan-asset:boot/felt.webp') center/100% 100% no-repeat;
+  background: #053328 url('nan-asset:boot/felt.webp') center/cover no-repeat;
 }
 .s2 {
   left: calc(50% - 34vh);
@@ -1181,5 +1181,111 @@ aside {
     max-width: 52vw;
     left: 69%;
     padding-inline: 0.8em;
+  }
+}
+/* The felt keeps the original painted proportions on every screen.
+   The surface rotates independently of the orthographic, square-edged board. */
+
+#skip-deal {
+  position: absolute;
+  bottom: 21vh;
+  z-index: 3;
+  right: 2.8vmin;
+  color: #ffebb9;
+  padding: 0.48em 1.12em;
+  background: #051f1ec9;
+  border: 1px solid #d5b471b0;
+  border-radius: 3em;
+  letter-spacing: 0.08em;
+  font: 600 clamp(12px, 1.7vmin, 18px) var(--ifont);
+  box-shadow: 0 0.2em 0.68em #00161477;
+}
+body[data-dealing='turn'] #skip-deal {
+  visibility: hidden;
+}
+body[data-dealing] :is(#status, #actions, #hits),
+body[data-dealing='wash'] #dial,
+body[data-dealing='stack'] #dial {
+  visibility: hidden;
+}
+body[data-dealing='deal'] #dial {
+  visibility: hidden;
+  opacity: 0;
+}
+#board {
+  z-index: 1;
+  pointer-events: none;
+}
+#hits {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+@media (min-aspect-ratio: 8/5) {
+  .s1,
+  .s3 {
+    top: 45.5%;
+  }
+  .s1 {
+    right: max(1.65vmin, calc(50vw - 102vh));
+  }
+  .s3 {
+    left: max(1.65vmin, calc(50vw - 102vh));
+  }
+  .s0 {
+    left: max(2vmin, calc(50vw - 102vh));
+  }
+  #actions,
+  #skip-deal {
+    right: max(3.2vmin, calc(50vw - 102vh));
+    max-width: min(69vh, max(29vw, calc(50vw - 26vh)));
+  }
+  button.s2 {
+    transform: translateX(-100%);
+    left: calc(50% - 37vh);
+  }
+}
+@media (max-aspect-ratio: 4/5) {
+  .s1,
+  .s3 {
+    top: max(10vh, min(15vh, calc(39vh - 47vw)));
+  }
+  button.s2 {
+    top: max(6.8vh, 38px);
+  }
+  button.seat:not(.s0) {
+    max-width: 30vw;
+  }
+  button.seat:not(.s0) > div {
+    min-width: 0;
+  }
+  :root {
+    --d: 15.4vw;
+  }
+  .s0 {
+    bottom: 25%;
+  }
+}
+@media (min-aspect-ratio: 4/5) and (max-aspect-ratio: 6/5) {
+  #actions {
+    bottom: 16.2%;
+    max-width: 48vw;
+  }
+  body:has(#actions button) #status {
+    bottom: 31.3%;
+  }
+}
+@media (min-aspect-ratio: 6/5) and (max-height: 530px) {
+  #actions {
+    max-width: max(36vw, calc(50vw - 24vh));
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #dial {
+    transition: opacity 180ms;
+  }
+  #skip-deal:hover {
+    background: #284d40;
+    box-shadow: 0 0 0.7em #f9cf7840;
   }
 }

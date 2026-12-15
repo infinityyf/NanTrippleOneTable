@@ -7,8 +7,8 @@ import { resourceView } from '../sdk/resource-pack.mjs'
 const origin = new URL(process.argv[2] || 'http://127.0.0.1:16712').origin
 const local = origin.startsWith('http://127.0.0.1:')
 assert.ok(local || origin.startsWith('https://'))
-const out = 'output/porcelain/' + (local ? 'local' : 'online')
-mkdirSync('output/porcelain', { recursive: true })
+const out = 'output/motion/' + (local ? 'local' : 'online')
+mkdirSync('output/motion', { recursive: true })
 const pack = JSON.parse(readFileSync('dist/release.json'))
 const browser = await chromium.launch({ channel: process.env.BROWSER || 'chrome' })
 try {

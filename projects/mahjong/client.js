@@ -4,7 +4,7 @@ import { el, btn, section, tool, avatar, icon } from './ui.js'
 import { table, side, porcelain } from './table.js'
 import { choices, modeNames, modes, names, sorted, suit, wind, calls } from './tiles.js'
 import { labels, guide } from './guide.js'
-import { play, call, selectVoice, toggle, unlock } from './sound.js'
+import { play, call, selectVoice, toggle, unlock, tileSound } from './sound.js'
 const $ = (selector) => document.querySelector(selector)
 const output = $('output'),
   aside = $('aside'),
@@ -60,7 +60,7 @@ function select(k) {
   render()
 }
 select.nameOf = (t) => names[t]
-const scene = table($('#board'), $('#felt'), $('#shadows'), $('#hits'), select)
+const scene = table($('#board'), $('#felt'), $('#shadows'), $('#hits'), select, tileSound)
 async function send(a, retry) {
   if (!can() || busy || !a || (unknown && !retry)) return
   busy = true
@@ -137,7 +137,8 @@ function receive(v) {
     selection = []
     listen = false
   }
-  const incoming = seq === null ? [] : q.events.filter((e) => e.id > seq)
+  const resume = seq === null
+  const incoming = resume ? [] : q.events.filter((e) => e.id > seq)
   seq = q.events.at(-1)?.id ?? 0
   if (!document.hidden && online) {
     play(incoming, v.me.seat)
@@ -154,7 +155,7 @@ function receive(v) {
       }
   }
   view = v
-  render()
+  render(resume)
 }
 const sdk = connect({
   host,
@@ -167,7 +168,7 @@ const sdk = connect({
       listen = false
     }
     online = on
-    if (view) render()
+    if (view) render(!online || seq === null)
   },
 })
 sdk.connected.catch((e) => notice(e.message))
@@ -502,7 +503,7 @@ function controls(q) {
   $('#status').textContent = tip
   $('#status').className = q.actions.length && can() ? 'mine' : ''
 }
-function render() {
+function render(reset = false) {
   if (!view) return
   const q = view.data
   $('#tag').replaceChildren(icon('moon'), el('span', modeNames[q.mode] || '友人卓'))
@@ -519,5 +520,5 @@ function render() {
   controls(q)
   overlay(q)
   panelView()
-  scene(view, selection)
+  scene(view, selection, reset)
 }
