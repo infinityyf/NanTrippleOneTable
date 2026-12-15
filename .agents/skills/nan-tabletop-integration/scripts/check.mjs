@@ -2,12 +2,13 @@ import { lstatSync, readFileSync, readdirSync, realpathSync, existsSync } from '
 import { join, relative, resolve, isAbsolute, dirname, sep } from 'node:path'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
-const [dir, id, mode = 'release', policy] = process.argv.slice(2)
+import { coverPolicy, inspectCover } from '../assets/starter/sdk/cover.mjs'
+const [dir, id, mode = 'release', ...options] = process.argv.slice(2)
 assert(
   dir && id && /^[a-z][a-z0-9-]{1,39}$/.test(id) && ['release', 'external', 'static'].includes(mode),
   'check.mjs <root> <assignedId> <release|external|static>',
 )
-assert(!policy || (mode === 'release' && policy === '--require-compatibility'), '未知检查选项')
+assert(options.every((o) => mode === 'release' && ['--require-compatibility', '--require-cover'].includes(o)), '未知检查选项')
 assert(!lstatSync(resolve(dir)).isSymbolicLink(), '禁止使用链接工程')
 const root = realpathSync(dir)
 assert(!existsSync(join(root, '.gitmodules')), '禁止在游戏工程内引用子模块')
@@ -81,7 +82,7 @@ if (mode === 'external') {
     body = read('dist/release.json')
     assert(Buffer.byteLength(body) <= 2097152)
     const p = JSON.parse(body)
-    if (policy === '--require-compatibility') assert(p.compatibility, '新游戏和新版本须声明 compatibility')
+    if (options.includes('--require-compatibility')) assert(p.compatibility, '新游戏和新版本须声明 compatibility')
     if (Object.hasOwn(p, 'compatibility')) {
       const c = p.compatibility
       assert(c && Object.keys(c).every((k) => ['reads', 'saveSchema', 'notes'].includes(k)))
@@ -155,6 +156,18 @@ if (mode === 'external') {
         for (const [, name] of text.matchAll(/nan-asset:([a-z0-9_./-]+)/g))
           assert(keys.has(name), '未声明资源 ' + name)
       console.log('resources', keys.size, 'boot', boot, 'total', total)
+    }
+    const source = join(root, 'resources', coverPolicy.path)
+    const cover = p.resources?.entries.find((e) => e.path === coverPolicy.path)
+    if (options.includes('--require-cover') || existsSync(source) || cover) {
+      assert(cover && existsSync(source), '封面须提交 resources/boot/cover.webp 并包含在构建产物中')
+      const stat = lstatSync(source)
+      assert(stat.isFile() && stat.nlink === 1 && stat.size === cover.bytes && realpathSync(source) === source, '封面来源或大小错误')
+      assert(cover.bytes <= coverPolicy.maxBytes, '封面超过 512 KiB')
+      const bytes = readFileSync(source)
+      assert.equal(createHash('sha256').update(bytes).digest('hex'), cover.sha256, '原图与发布包封面不一致')
+      const { width, height } = inspectCover(bytes)
+      console.log('cover', width, height, cover.bytes, cover.sha256)
     }
     if (p.compatibility) fields.push('compatibility')
     assert.deepEqual(Object.keys(p).sort(), fields.sort())

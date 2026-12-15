@@ -153,6 +153,8 @@ test('signed delivery, rollback, cross-game isolation, cache, stable hashes and 
   assert.equal((await get(boot, undefined, { 'if-none-match': item.headers.etag })).code, 304)
   assert.equal((await get(boot, undefined, {}, 'HEAD')).buf.length, 0)
   writeFileSync(join(input, 'play', 'next.png'), 'fixture2')
+  writeFileSync(join(input, 'boot', 'cover.webp'), 'a broken WebP')
+  assert.throws(() => deploy(pkg('1.0.1', buildResources(input, files))), { code: 'INVALID_COVER' })
   copyFileSync('web/covers/gem-ateliers.webp', join(input, 'boot', 'cover.webp'))
   const second = buildResources(input, files)
   assert.throws(() => deploy(pkg('1.0.0', second)), { code: 'IMMUTABLE' })
@@ -165,7 +167,10 @@ test('signed delivery, rollback, cross-game isolation, cache, stable hashes and 
     live.bundleId,
   )
   await promote(db, 'alpha', '1.0.1')
-  assert.equal((await fetch(cover)).status, 200)
+  const image = await fetch(cover)
+  assert.equal(image.status, 200)
+  assert.match(image.headers.get('cache-control'), /immutable/)
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), readFileSync(join(input, 'boot', 'cover.webp')))
   assert.equal((await fetch(app.origin + '/api/v1/games/status').then((r) => r.json())).games[0].cover, key)
   const newer = resourceView('alpha', second).urls
   assert.notEqual(live.bundleId, old.bundleId)
@@ -175,6 +180,7 @@ test('signed delivery, rollback, cross-game isolation, cache, stable hashes and 
   assert.equal(String((await get(newer['play/next.png'])).buf), 'fixture2')
   assert.equal(db.one('select count(*) as n from resource_objects').n, 4)
   await promote(db, 'alpha', '1.0.0', 'rollback')
+  assert.equal((await fetch(app.origin + '/api/v1/games/status').then((r) => r.json())).games[0].cover, null)
   assert.deepEqual(release(db, 'alpha', '1.0.0', true), old)
   assert.ok((await get('/config.js', oldHost)).buf.includes(next))
   transition(db, 'alpha', 'maintain', { revision: plan(db, 'alpha').revision })

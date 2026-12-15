@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { manifest, gameId, files } from './schema.js'
 import { ensure } from './security.js'
 import { install } from './catalog.js'
-
+import { coverPolicy, inspectCover } from '../sdk/cover.mjs'
 import { join } from 'node:path'
 import { logical, maxBytes, maxCount, validatePack, resourceView, verifyPack } from '../sdk/resource-pack.mjs'
 export const resources = z.strictObject({
@@ -93,7 +93,17 @@ export function installSigned(db, id, bytes, signature, source) {
     const media = resourceView(id, data.resources)
     media.html(data.files['index.html'])
     media.expand(data.files['game.css'] ?? '')
-    verifyPack(data.resources, source, join(db.resourceRoot, id))
+    const cover = data.resources.entries.find((e) => e.path === coverPolicy.path)
+    if (cover) ensure(cover.bytes <= coverPolicy.maxBytes, 'INVALID_COVER', '封面超过 512 KiB')
+    const root = join(db.resourceRoot, id)
+    verifyPack(data.resources, source, root)
+    if (cover) {
+      try {
+        inspectCover(readFileSync(join(root, cover.sha256 + '.webp')))
+      } catch (err) {
+        ensure(false, 'INVALID_COVER', err.message)
+      }
+    }
   }
   return db.transaction(() => {
     ensure(

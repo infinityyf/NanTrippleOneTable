@@ -37,7 +37,7 @@ node "$KIT/scripts/sync.mjs" status my-game "$PROJECT_KEY" https://play.example.
 
 - 开发者只在 [单游戏目录](https://github.com/infinityyf/NanTrippleOneTable/blob/main/docs/projects.md) `projects/<gameId>/` 或它的独立副本内构建和测试。签名由该项目获授权的环境完成。使用固定项目 ID、新版本号和自己的 Ed25519 密钥。交付 `release.json`、`release.sig`、引用的同级 `resources/`、摘要、兼容声明、测试记录与回退说明。禁止把私钥、数据库、兄弟工程或 node_modules 打入发布包。
 - 已签名的 v1 旧包仍可用。新规则工程在包顶层声明 `"compatibility":{"saveSchema":2,"reads":[1,2],"notes":"兼容读取第一版进度"}`。saveSchema 是本版写出的正整数格式号，reads 为 1 至 32 个正整数，须包含自己。notes 可省略，最多 500 字符。版本号和存档格式号独立。详情见 [Schema](release.schema.json)。
-- 如需独立更新大厅封面，随资源清单交付可公开的 `boot/cover.webp`。未提供则沿用已有封面或主题。媒体按内容地址缓存，暂存后媒体对象也可能按哈希读取，严禁放入秘密或私牌数据。
+- 所有新签名版本随资源清单交付本项目的 `resources/boot/cover.webp`。仅换图也递增版本并人工审核。旧版保持兼容。详见[大厅封面规范](resources.md#大厅封面)。媒体按内容地址缓存，暂存后媒体对象也可能按哈希读取，严禁放入秘密或私牌数据。
 - 复用公开模板的静态和外站项目统一从网站仓库 main 上成功的 Platform 运行下载 web-<id>-<commit>-<sha256>。维护者独立核对授权、合入的 PR、提交 SHA、文件内容及产物名中的摘要，再执行 `node tools/admin.js stage-web <id> <commit> <sha256> ./web.json --reviewed`。这一步只暂存，不能直接开放。外站必须使用独立不可变的版本 URL，先人工检查来源、嵌入和回退可达性，在 verify、maintain、promote 或 rollback 时附 `--reviewed`。外站应用自己的发布和可用性由作者负责。
 - 维护者独立核对项目授权、签名身份、代码、素材、私密信息、性能与回退方案，先在隔离实例演练。禁止把运维命令开放为游戏 SDK 或公开写接口。申请获批与上线是两步。
 

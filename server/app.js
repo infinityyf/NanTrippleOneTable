@@ -213,7 +213,7 @@ export function platform({
       }
       return json(res, 200, spec)
     }
-    if (['/sdk/resources.js', '/sdk/resources.d.ts', '/sdk/resource-pack.mjs'].includes(pathname))
+    if (['/sdk/resources.js', '/sdk/resources.d.ts', '/sdk/resource-pack.mjs', '/sdk/cover.mjs'].includes(pathname))
       return asset(res, pathname.slice(1))
     if (['/resources.md', '/resources.schema.json'].includes(pathname)) return asset(res, 'docs' + pathname)
     if (pathname === '/sdk/driver.d.ts') return asset(res, 'sdk/driver.d.ts')

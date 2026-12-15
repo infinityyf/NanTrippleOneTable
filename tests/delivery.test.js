@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, sign } from 'node:crypto'
 import { join } from 'node:path'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { openStore } from '../server/db.js'
 import { platform } from '../server/app.js'
@@ -32,7 +32,7 @@ function snapshot(games, generation = games[0].generation, key = ops) {
   const payload = JSON.stringify({ format: 'nan-delivery-v1', generation, games, origin })
   return readChannel(JSON.stringify({ payload, signature: sig(key, payload) }), ops.publicKey, origin)
 }
-const media = Buffer.from('image')
+const media = readFileSync('web/covers/gem-ateliers.webp')
 function candidate(id, generation, previous = null, revision = 0) {
   const version = generation + '.0.0'
   const data = packet.parse({

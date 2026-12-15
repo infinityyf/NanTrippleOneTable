@@ -1,3 +1,4 @@
+import { coverPolicy } from '../sdk/cover.mjs'
 import { admit, record } from './operations.js'
 import { fileKey } from '../sdk/resource-pack.mjs'
 import { z } from 'zod'
@@ -106,7 +107,7 @@ export function install(
     compatibility ? JSON.stringify(compatibility) : null,
     seed ? Date.now() : null,
   )
-  const cover = resources?.entries.find((e) => e.path === 'boot/cover.webp')
+  const cover = resources?.entries.find((e) => e.path === coverPolicy.path)
   if (cover) db.run('UPDATE release_checks SET cover=? WHERE game=? AND version=?', cover.sha256, id, version)
   record(db, id, seed ? 'seed' : 'stage', { version, digest })
   if (seed) db.run('INSERT INTO templates VALUES(?,?,?)', m.driver, worker, spec)

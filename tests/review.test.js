@@ -19,7 +19,8 @@ test('仅授权单项目的说明和受限样式或媒体可自动审核', () =>
   assert(auto([file('README.md', '说明')]))
   assert(!auto([file('README.md')], false))
   assert(auto([...meta, file('game.css', 'body {color:red}')]))
-  assert(auto([...meta, file('resources/boot/cover.webp', 'RIFF....WEBP')]))
+  assert(auto([...meta, file('resources/play/illustration.webp', 'RIFF....WEBP')]))
+  assert(!auto([...meta, file('resources/boot/cover.webp', 'RIFF....WEBP')]))
   for (const f of [
     file('rules.js'),
     file('game.css', '@import "https://example.org"'),

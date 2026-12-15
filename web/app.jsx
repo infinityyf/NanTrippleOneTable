@@ -5,12 +5,14 @@ import { Art } from './art.jsx'
 import { Play } from './play.jsx'
 import './app.css'
 
-const covers = new Map(__COVER_URLS__)
+const legacyCovers = new Map(__COVER_URLS__)
 function GameCover({ game }) {
-  const src = game.cover ? '/game-covers/' + game.id + '/' + game.cover + '.webp' : covers.get(game.id)
+  const [failed, setFailed] = useState(false)
+  const url = game.cover ? '/game-covers/' + game.id + '/' + game.cover + '.webp' : legacyCovers.get(game.id)
+  const src = failed ? null : url
   return (
     <div class={'cover ' + (src ? 'illustrated' : game.theme || 'cubes')}>
-      {src ? <img class="art" src={src} alt="" loading="lazy" decoding="async" /> : <Art kind={game.theme} />}
+      {src ? <img class="art" src={src} onError={() => setFailed(true)} alt="" loading="lazy" decoding="async" /> : <Art kind={game.theme} />}
       <span class="badge">
         <Icon i="users" size={16} />
         {count(game)}
@@ -562,7 +564,7 @@ function Home({ maintenance, r, owner, data, open, protect, choose, run }) {
                 : choose(g)
             }
           >
-            <GameCover game={g} />
+            <GameCover key={g.id + ':' + (g.cover ?? '')} game={g} />
             <div class="info">
               <div class="line">
                 <h3>{g.name}</h3>

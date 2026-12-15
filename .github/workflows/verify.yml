@@ -107,6 +107,7 @@ jobs:
             /.github/candidate.mjs
             /.github/web-candidate.mjs
             /.agents/skills/nan-tabletop-integration/scripts/check.mjs
+            /.agents/skills/nan-tabletop-integration/assets/starter/sdk/cover.mjs
       - uses: actions/setup-node@v4
         with:
           node-version: '24.13.0'
@@ -139,7 +140,10 @@ jobs:
           npm run build
           npm test
           options=()
-          if [[ "$NEW_VERSION" == true ]]; then options+=(--require-compatibility); fi
+          if [[ "$NEW_VERSION" == true ]]; then
+            options+=(--require-compatibility --require-cover)
+            git show "$GITHUB_SHA:projects/$GAME_ID/resources/boot/cover.webp" | cmp - resources/boot/cover.webp
+          fi
           node "$GITHUB_WORKSPACE/.agents/skills/nan-tabletop-integration/scripts/check.mjs" . "$GAME_ID" release "${options[@]}"
           node "$GITHUB_WORKSPACE/.github/candidate.mjs"
       - uses: actions/upload-artifact@v4

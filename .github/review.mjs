@@ -26,6 +26,7 @@ export function classify(changes, oldGame, assigned) {
   const versions = new Set()
   for (const { path, mode, previousMode, read } of changes) {
     if (mode !== '100644' || !['100644', '000000'].includes(previousMode)) return 'manual: mode or deletion'
+    if (path === 'resources/boot/cover.webp') return 'manual: public lobby cover'
     if (docs.test(path)) {
       const b = read()
       if (b.length > 65536 || /<script|javascript:|data:|-----BEGIN .*PRIVATE KEY/i.test(b.toString()))

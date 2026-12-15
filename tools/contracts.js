@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
+import { coverPolicy } from '../sdk/cover.mjs'
 import { z } from 'zod'
 import { api, errorBody, manifest, view } from '../server/schema.js'
 import { packet, resources } from '../server/packages.js'
@@ -121,6 +122,16 @@ output(
         sdk: '/sdk/resources.js',
         types: '/sdk/resources.d.ts',
         builder: '/sdk/resource-pack.mjs',
+        cover: {
+          ...coverPolicy,
+          format: 1,
+          requiredFor: 'new-signed-releases',
+          source: 'resources/' + coverPolicy.path,
+          route: '/game-covers/{gameId}/{sha256}.webp',
+          validator: '/sdk/cover.mjs',
+          review: 'manual',
+          crop: { fit: 'cover', position: 'center', ratio: 2.06, narrowRatio: 2.35, narrowMaxWidth: 740 },
+        },
         route: '/assets/v1/{gameId}/{sha256}.{ext}',
       },
       boundaries: '/boundaries.md',

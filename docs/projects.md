@@ -26,7 +26,7 @@ git status --short -- .
 
 | 工程内容 | CI 与本地检查 |
 | --- | --- |
-| 自定义规则，目录内有 package.json | 独立 npm 安装、构建、测试。对新增或更改版本号的包，运行 `node ../../.agents/skills/nan-tabletop-integration/scripts/check.mjs . my-table release --require-compatibility`，替换示例 ID。旧版本可用普通 release 复核。 |
+| 自定义规则，目录内有 package.json | 独立 npm 安装、构建、测试。对新增或更改版本号的包，运行 `node ../../.agents/skills/nan-tabletop-integration/scripts/check.mjs . my-table release --require-compatibility --require-cover`，替换示例 ID。旧版本可用普通 release 复核。 |
 | 复用现有规则的静态文件，无 package.json | 目录根放 game.json、index.html、client.js 和可选 game.css，使用 static。 |
 | 复用现有规则的外站登记，无 package.json | game.json 包含固定 HTTPS entry，使用 external。外站构建自行完成，维护者还要检查指定版本能否嵌入。 |
 

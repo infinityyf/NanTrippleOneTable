@@ -34,19 +34,24 @@ const strict = []
 const web = []
 for (const id of games) {
   const tree = 'HEAD:projects/' + id
-  const paths = git('ls-tree', '-r', '-z', tree).split('\0').filter(Boolean)
-  if (paths.some(entry => !/^100(644|755) blob /.test(entry))) throw Error('Links and submodules are not allowed')
+  const entries = git('ls-tree', '-r', '-z', tree).split('\0').filter(Boolean)
+  if (entries.some(entry => !/^100(644|755) blob /.test(entry))) throw Error('Links and submodules are not allowed')
   const manifest = JSON.parse(git('show', tree + '/game.json'))
   if (manifest.id !== id) throw Error('Game ID mismatch: ' + id)
   const path = 'projects/' + id + '/'
   const before = git('ls-tree', '--name-only', base, path + 'game.json', path + 'package.json').split('\n')
-  if (!paths.some(file => file.endsWith('\tpackage.json'))) {
+  if (!entries.some(file => file.endsWith('\tpackage.json'))) {
     if (before.includes(path + 'package.json')) throw Error('Cannot remove the game build to skip checks')
     web.push(id)
   } else if (!before.includes(path + 'package.json') ||
              JSON.parse(git('show', base + ':' + path + 'game.json')).version !== manifest.version) {
     strict.push(id)
   }
+  const cover = 'resources/boot/cover.webp'
+  if (paths.includes(path + cover) && !strict.includes(id))
+    throw Error('修改大厅封面须走签名游戏新版本 PR 并递增版本号')
+  if (strict.includes(id) && !entries.some((line) => line.endsWith('\t' + cover)))
+    throw Error('签名游戏新版本缺少 ' + path + cover)
 }
 const summary = 'platform=' + platform + '\ngames=' + JSON.stringify(games) +
   '\nstrict=' + JSON.stringify(strict) + '\nweb=' + JSON.stringify(web)

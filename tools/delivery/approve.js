@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { branch, channel, readChannel, repository, bundle, newer } from './channel.js'
 import { hash } from '../../server/security.js'
 import { packet, loadPacket } from '../../server/packages.js'
+import { coverPolicy, inspectCover } from '../../sdk/cover.mjs'
 import { fileKey, verifyPack } from '../../sdk/resource-pack.mjs'
 import { gameId, version } from '../../server/schema.js'
 import assert from 'node:assert/strict'
@@ -109,7 +110,12 @@ if (op === 'init') {
         ),
       'Missing candidate',
     )
-    if (pkg.resources) verifyPack(pkg.resources, join(dir, 'resources'))
+    const cover = pkg.resources?.entries.find((e) => e.path === coverPolicy.path)
+    assert(cover && cover.bytes <= coverPolicy.maxBytes, 'Missing or oversized lobby cover')
+    const artwork = execFileSync('git', ['show', commit + ':' + path + '/resources/' + coverPolicy.path])
+    assert.equal(hash(artwork), cover.sha256, 'Lobby cover differs from the reviewed Git revision')
+    inspectCover(artwork)
+    verifyPack(pkg.resources, join(dir, 'resources'))
     for (const e of pkg.resources?.entries ?? [])
       add(e.sha256, readFileSync(join(dir, 'resources', fileKey(e))))
     add(expected, bytes)

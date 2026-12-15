@@ -62,6 +62,30 @@
     "sdk": "/sdk/resources.js",
     "types": "/sdk/resources.d.ts",
     "builder": "/sdk/resource-pack.mjs",
+    "cover": {
+      "path": "boot/cover.webp",
+      "maxBytes": 524288,
+      "minWidth": 640,
+      "maxWidth": 2560,
+      "minHeight": 300,
+      "maxHeight": 1440,
+      "minRatio": 1.5,
+      "maxRatio": 2.4,
+      "animated": false,
+      "format": 1,
+      "requiredFor": "new-signed-releases",
+      "source": "resources/boot/cover.webp",
+      "route": "/game-covers/{gameId}/{sha256}.webp",
+      "validator": "/sdk/cover.mjs",
+      "review": "manual",
+      "crop": {
+        "fit": "cover",
+        "position": "center",
+        "ratio": 2.06,
+        "narrowRatio": 2.35,
+        "narrowMaxWidth": 740
+      }
+    },
     "route": "/assets/v1/{gameId}/{sha256}.{ext}"
   },
   "boundaries": "/boundaries.md",

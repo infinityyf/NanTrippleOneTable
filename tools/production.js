@@ -29,6 +29,7 @@ const files = [
   'sdk/resources.js',
   'sdk/resources.d.ts',
   'sdk/resource-pack.mjs',
+  'sdk/cover.mjs',
   ...'app catalog db lobby matches operations packages preflight realtime rooms runtime schema security start sync voice'
     .split(' ')
     .map((x) => 'server/' + x + '.js'),
@@ -42,9 +43,7 @@ const files = [
   ...readdirSync('migrations')
     .filter((x) => /^\d+\.sql$/.test(x))
     .map((x) => 'migrations/' + x),
-  ...readdirSync('web/covers')
-    .filter((x) => x.endsWith('.webp'))
-    .map((x) => 'dist/covers/' + hash(read('web/covers/' + x)) + '.webp'),
+  ...Object.values(JSON.parse(read('web/legacy-covers.json'))).map((digest) => 'dist/covers/' + digest + '.webp'),
 ]
 for (const file of new Set(files)) put(file, read(file))
 // Only runtime dependencies. A clean npm ci in CI exercises this reduced lock file.
