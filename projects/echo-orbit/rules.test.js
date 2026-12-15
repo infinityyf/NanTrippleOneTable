@@ -1,0 +1,597 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { build } from 'esbuild'
+import driver from './rules.js'
+import { run } from './runtime.js'
+import { equipment, inReach, station, allocate } from './missions.js'
+import { maps, clear, walkable, roomOf, jobCode, dist, weather } from './maps.js'
+const range = (n) => Array.from({ length: n }, (_, i) => i + 1)
+function create(map = 0, seats = range(6), bots = []) {
+  const s = driver.setup({ seats, bots })
+  assert.deepEqual(driver.reduce(s, { seat: s.leader, action: { type: 'launch', map } }), { running: true })
+  step(s, 0)
+  wait(s, 4300)
+  return s
+}
+const cmd = (id, type, fields = {}) => ({ seat: id, action: { type, ...fields } })
+function step(s, dt, ...inputs) {
+  const now = (s.clock ?? 0) + dt
+  return driver.frame(s, { now, inputs: inputs.map((c) => ({ received: now, ...c })) })
+}
+function wait(s, ms) {
+  let out
+  while (ms > 0 && !s.winner) {
+    const d = Math.min(ms, 500)
+    out = step(s, d)
+    ms -= d
+  }
+  return out
+}
+const go = (s, p, r) => Object.assign(p, { x: maps[s.map].rooms[r].x, y: maps[s.map].rooms[r].y })
+const atStation = (s, p, id) => Object.assign(p, station(maps[s.map], id))
+const bad = (s) => s.actors.find((a) => a.role === 'rift')
+const crew = (s) => s.actors.filter((a) => a.role !== 'rift')
+const view = (s, id = null) => driver.view.parse(driver.project(s, id))
+const restore = (s) => JSON.parse(JSON.stringify(s))
+
+test('only the first human selects a valid itinerary, spectators cannot launch', () => {
+  const seats = [2, 4, 8, 11],
+    bots = [2, 4],
+    s = driver.setup({ seats, bots })
+  assert.equal(s.leader, 8)
+  for (const seat of [null, ...seats]) {
+    assert.equal(view(s, seat).me, null)
+    assert.equal(driver.bot(view(s, seat), 2), null)
+  }
+  for (const [seat, map] of [
+    [2, 1],
+    [8, -1],
+    [8, 5],
+    [null, 0],
+  ]) {
+    assert.ok(run(driver, { op: 'act', state: s, seats, seat, action: { type: 'launch', map } }).error)
+  }
+  for (const seats of [range(3), range(13)]) assert.throws(() => driver.setup({ seats }))
+  const all = driver.setup({ seats, bots: seats })
+  const pick = run(driver, { op: 'bot', seats, seat: 2, view: view(all, 2) }).action
+  assert.equal(pick.type, 'launch')
+  assert.equal(driver.bot(view(all, 4), 4), null)
+})
+test('gapped rosters, role counts, reconnect and spectator privacy', () => {
+  for (const seats of [[2, 4, 8, 12], range(7), range(8), range(12)]) {
+    const s = create(1, seats)
+    const observers = view(s)
+    assert.deepEqual(observers.visible, [])
+    assert.equal(observers.me, null)
+    assert.equal(s.actors.filter((p) => p.role === 'rift').length, seats.length < 8 ? 1 : 2)
+    for (const id of seats) {
+      const v = view(s, id)
+      assert.equal(v.me.allies.length, v.me.role === 'rift' && seats.length >= 8 ? 1 : 0)
+      assert.equal(v.me.jobs.length, 4)
+      assert.deepEqual(v.reveal, [])
+      assert.ok(v.visible.every((p) => !('role' in p) && !('jobs' in p)))
+      assert.deepEqual(view(restore(s), id), v)
+    }
+    const projected = run(driver, { op: 'project', seats, state: s })
+    assert.equal(projected.views.length, seats.length + 1)
+    assert.ok(Buffer.byteLength(JSON.stringify(projected)) < 2097152)
+    assert.ok(Buffer.byteLength(JSON.stringify(s)) < 524288)
+  }
+})
+for (const [map, m] of maps.entries()) {
+  test(m.name + ' · route every ordered pair of rooms without crossing walls', () => {
+    const s = create(map),
+      a = s.actors[0]
+    for (const origin of m.rooms)
+      for (const target of m.rooms) {
+        go(s, a, origin.id)
+        s.left = 420000
+        step(s, 0, cmd(a.id, 'route', { to: target.id }))
+        for (let n = 0; n < 470 && a.path.length; n++) {
+          step(s, 50)
+          assert.ok(walkable(m, a))
+        }
+        assert.ok(dist(a, target) < 0.1, origin.label + ' -> ' + target.label)
+      }
+  })
+  test(m.name + ' · a full AI table reaches a scored ending', () => {
+    const seats = map % 2 ? [2, 5, 8, 11] : range(12),
+      s = create(map, seats, seats)
+    let out
+    for (let t = 0; t < 13000 && !s.winner; t++) {
+      out = step(s, 100)
+      if (t % 100 === 0) view(s, seats[0])
+    }
+    assert.ok(s.winner)
+    assert.equal(out.scores.length, seats.length)
+    assert.ok(out.scores.includes(0) && out.scores.includes(1))
+    assert.equal(view(s).reveal.length, seats.length)
+  })
+}
+test('server clock bounds speed, ignores invalid commands and stops stale motion', () => {
+  const s = create(),
+    p = s.actors[0],
+    before = { ...p }
+  const circle = cmd(1, 'move', { x: 1, y: 1 })
+  step(
+    s,
+    0,
+    ...Array(10).fill(circle),
+    cmd(1, 'move', { x: Infinity, y: 1 }),
+    cmd(1, 'route', { to: 99 }),
+    cmd(2, 'vote', { target: 0 }),
+  )
+  assert.equal(dist(p, before), 0)
+  step(s, 100)
+  assert.ok(Math.abs(dist(p, before) - 22.5) < 0.001)
+  wait(s, 550)
+  const stop = { ...p }
+  step(
+    s,
+    100,
+    { ...circle, received: s.clock - 1000 },
+    cmd(1, 'move', { x: 0, y: 1, seat: 4 }),
+    cmd(1, 'move', { x: 4, y: 4 }),
+    cmd(99, 'call'),
+  )
+  wait(s, 200)
+  assert.equal(dist(p, stop), 0)
+  step(s, 0, cmd(1, 'route', { to: 2 }))
+  step(s, 100)
+  step(s, 0, cmd(1, 'move', { x: 0, y: 0 }))
+  assert.deepEqual(p.path, [])
+})
+test('out-of-sight identities, roles, remote targets and cooldowns', () => {
+  const s = create(),
+    enemy = bad(s),
+    [a, b] = crew(s)
+  go(s, a, 1)
+  go(s, b, 0)
+  go(s, enemy, 0)
+  assert.ok(!view(s, a.id).visible.some((p) => p.id === enemy.id))
+  step(s, 0, cmd(enemy.id, 'disable', { target: b.id }), cmd(b.id, 'jam'))
+  assert.equal(s.jam, 0)
+  assert.equal(b.ghost, false)
+  wait(s, 15000)
+  step(s, 0, cmd(enemy.id, 'disable', { target: a.id }), cmd(b.id, 'disable', { target: enemy.id }))
+  assert.ok(!a.ghost && !enemy.ghost)
+  step(s, 0, cmd(enemy.id, 'disable', { target: b.id }), cmd(enemy.id, 'disable', { target: crew(s)[2].id }))
+  assert.equal(s.lost.length, 1)
+  assert.deepEqual(view(s, a.id).lost, [])
+  assert.deepEqual(view(s).lost, [])
+  assert.equal(view(s, a.id).me.clue, 0)
+  step(s, 0, cmd(a.id, 'report'), cmd(b.id, 'report'), cmd(b.id, 'call'))
+  assert.equal(s.phase, 'run')
+})
+test('reports, chat throttling, secret votes, ghosts, tally and ejection', () => {
+  const s = create(),
+    enemy = bad(s),
+    [a, b] = crew(s)
+  for (const p of s.actors) go(s, p, 0)
+  wait(s, 14000)
+  step(s, 0, cmd(enemy.id, 'disable', { target: a.id }), cmd(b.id, 'report'))
+  assert.equal(s.phase, 'meeting')
+  assert.equal(view(s, b.id).me.clue, enemy.id)
+  assert.equal(view(s).meeting.found, a.id)
+  step(
+    s,
+    0,
+    cmd(a.id, 'say', { text: 'blocked' }),
+    cmd(b.id, 'say', { text: 'station' }),
+    cmd(b.id, 'say', { text: 'second' }),
+    cmd(b.id, 'vote', { target: enemy.id }),
+  )
+  assert.equal(b.vote, -1)
+  assert.deepEqual(view(s).meeting.chat, [{ id: b.id, text: 'station' }])
+  wait(s, 12000)
+  const previous = view(s, enemy.id)
+  step(
+    s,
+    0,
+    cmd(a.id, 'vote', { target: enemy.id }),
+    cmd(b.id, 'vote', { target: a.id }),
+    cmd(b.id, 'vote', { target: enemy.id }),
+    cmd(b.id, 'vote', { target: 0 }),
+  )
+  assert.equal(a.vote, -1)
+  assert.equal(b.vote, enemy.id)
+  assert.deepEqual(view(s, enemy.id), previous)
+  step(s, 0, ...s.actors.map((p) => cmd(p.id, 'vote', { target: enemy.id })))
+  step(s, 50)
+  assert.equal(view(s).meeting.tally[enemy.id], 5)
+  assert.equal(view(s).meeting.removed, enemy.id)
+  const { scores } = wait(s, 4700)
+  assert.equal(s.winner, '巡航组')
+  assert.deepEqual(
+    scores,
+    s.actors.map((p) => (p === enemy ? 0 : 1)),
+  )
+})
+test('tied and missed votes, repeat call lock, report round reset', () => {
+  const s = create(0, range(4))
+  wait(s, 10000)
+  step(s, 0, cmd(1, 'call'))
+  wait(s, 12000)
+  step(s, 0, ...[1, 1, 2, 2].map((target, i) => cmd(i + 1, 'vote', { target })))
+  step(s, 50)
+  assert.equal(s.meeting.removed, 0)
+  wait(s, 15000)
+  step(s, 0, cmd(1, 'call'))
+  assert.equal(s.phase, 'run')
+  go(s, s.actors[1], 0)
+  step(s, 0, cmd(2, 'call'))
+  wait(s, 47000)
+  assert.equal(s.meeting.tally[0], 4)
+  assert.equal(s.meeting.removed, 0)
+})
+test('valid solutions, fake repairs, replay, ghost work and team victory', () => {
+  const s = create(),
+    a = crew(s)[0]
+  a.ghost = true
+  for (const p of [bad(s), ...crew(s)]) {
+    for (const job of p.jobs) {
+      const n = s.done
+      const correct = cmd(p.id, 'task', { id: job.id, answer: jobCode(job) })
+      step(s, 0, correct)
+      assert.equal(job.done, false)
+      atStation(s, p, job.id)
+      wait(s, 1100)
+      step(s, 0, cmd(p.id, 'task', { id: job.id, answer: [] }))
+      assert.equal(s.done, n)
+      step(s, 0, correct, correct)
+      if (job.group === 'long') {
+        assert.equal(s.done, n)
+        assert.equal(job.step, 1)
+        assert.equal(job.done, false)
+        atStation(s, p, job.id)
+        const finish = cmd(p.id, 'task', { id: job.id, answer: jobCode(job) })
+        step(s, 0, finish)
+        assert.equal(job.done, false)
+        wait(s, 12000)
+        step(s, 0, finish, finish)
+      }
+      assert.equal(s.done, n + Number(p.role !== 'rift'))
+    }
+  }
+  assert.equal(s.winner, '巡航组')
+  assert.equal(s.done, s.total)
+})
+test('sabotage, emergency lock, local repair and deadline', () => {
+  const s = create(),
+    enemy = bad(s),
+    a = crew(s)[0]
+  wait(s, 18000)
+  go(s, a, 0)
+  step(s, 0, cmd(enemy.id, 'jam'), cmd(a.id, 'call'), cmd(a.id, 'repair'))
+  assert.equal(s.phase, 'run')
+  assert.ok(s.jam)
+  const second = restore(s)
+  go(s, a, maps[0].critical)
+  step(s, 0, cmd(a.id, 'repair'), cmd(enemy.id, 'jam'))
+  assert.ok(s.jam)
+  assert.deepEqual(s.repairs, [maps[0].backup])
+  step(s, 0, cmd(a.id, 'repair'))
+  assert.ok(s.jam)
+  go(s, a, maps[0].backup)
+  step(s, 0, cmd(a.id, 'repair'))
+  assert.equal(s.jam, 0)
+  wait(second, 35000)
+  assert.equal(second.winner, '潜伏者')
+  wait(s, 420000)
+  assert.equal(s.winner, '潜伏者')
+})
+test('parity and exact score order for non-contiguous seats', () => {
+  const s = create(4, [1, 4, 7, 12]),
+    enemy = bad(s)
+  go(s, enemy, 0)
+  for (const p of crew(s).slice(0, 2)) {
+    go(s, p, 0)
+    wait(s, 23000)
+    const out = step(s, 0, cmd(enemy.id, 'disable', { target: p.id }))
+    if (s.winner)
+      assert.deepEqual(
+        out.scores,
+        s.seats.map((id) => Number(id === enemy.id)),
+      )
+  }
+  assert.equal(s.winner, '潜伏者')
+})
+test('gates, public scan zone, private scan expiry, transit and weather', () => {
+  const s = create(1),
+    tech = s.actors.find((a) => a.role === 'tech'),
+    pilot = s.actors.find((a) => a.role === 'pilot')
+  const m = maps[1]
+  go(s, tech, m.gates[0])
+  go(s, pilot, m.gates[0])
+  for (const p of [tech, pilot]) step(s, 0, cmd(p.id, 'jump'), cmd(p.id, 'jump'))
+  assert.equal(roomOf(m, tech), m.gates[1])
+  assert.equal(roomOf(m, pilot), m.gates[0])
+  go(s, pilot, 0)
+  step(s, 0, cmd(pilot.id, 'scan'))
+  assert.equal(view(s, pilot.id).me.counts.length, m.rooms.length)
+  assert.deepEqual(view(s, tech.id).me.counts, [])
+  wait(s, 6000)
+  assert.deepEqual(view(s, pilot.id).me.counts, [])
+  const train = create(3)
+  go(train, train.actors[0], 1)
+  step(train, 0, cmd(1, 'ride'))
+  assert.equal(roomOf(maps[3], train.actors[0]), 7)
+  assert.equal(weather(2, 24000), -2)
+  assert.equal(weather(2, 30000), -1)
+  assert.notEqual(weather(4, 100), weather(4, 13000))
+})
+test('bundled stream worker registers frame, handles preflight and JSON restore', async () => {
+  const bundled = await build({
+    entryPoints: ['worker.js'],
+    bundle: true,
+    write: false,
+    platform: 'node',
+    format: 'esm',
+    minify: true,
+  })
+  const url = 'data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].contents).toString('base64')
+  globalThis.nanInput = { op: 'stream' }
+  try {
+    await import(url)
+    const seats = range(12)
+    const initial = driver.setup({ seats })
+    const batch = { op: 'frame', now: 1000, seats, state: initial, inputs: [] }
+    const before = globalThis.nanFrame(batch)
+    assert.deepEqual(before.state, initial)
+    const s = create(2, seats)
+    const input = {
+      ...batch,
+      now: s.clock + 50,
+      state: s,
+      inputs: [{ ...cmd(1, 'move', { x: -1, y: 0 }), received: s.clock + 45 }],
+    }
+    const first = globalThis.nanFrame(input)
+    assert.deepEqual(first, globalThis.nanFrame(restore(input)))
+    assert.deepEqual(first.views, run(driver, input).views)
+  } finally {
+    delete globalThis.nanFrame
+    delete globalThis.nanInput
+  }
+})
+test('first release has no external personal save dependency', () => {
+  const compatibility = JSON.parse(readFileSync('compatibility.json', 'utf8'))
+  assert.deepEqual(compatibility.reads, [compatibility.saveSchema])
+  assert.doesNotMatch(readFileSync('client.js', 'utf8'), /sdk\.(write|read|remove|list)\(/)
+})
+
+for (const [map, m] of maps.entries()) {
+  test(m.name + ' · every station is reachable, correctly assigned and validated', () => {
+    const s = create(map, range(12))
+    assert.equal(s.total, 40)
+    assert.equal(new Set(s.actors.map((p) => p.jobs[0].id)).size, 1)
+    for (const p of s.actors) {
+      const j = p.jobs
+      assert.equal(new Set([...j.map((a) => a.id), j[1].next]).size, 5)
+      assert.equal(j[0].group, 'common')
+      assert.equal(j[1].group, 'long')
+      for (const x of j) assert.equal(x.kind, equipment[map][x.id][1])
+    }
+    for (const r of m.rooms.slice(1)) {
+      assert.ok(walkable(m, station(m, r.id)))
+      assert.ok(!inReach(m, r, r.id))
+      const p = crew(s)[0]
+      go(s, p, 0)
+      step(s, 0, cmd(p.id, 'route', { to: r.id, goal: 'station' }))
+      wait(s, 25000)
+      assert.ok(inReach(m, p, r.id))
+      const j = p.jobs[0]
+      Object.assign(j, { id: r.id, kind: equipment[map][r.id][1], done: false })
+      wait(s, 1100)
+      const action = cmd(p.id, 'task', { id: r.id, answer: jobCode(j) })
+      assert.ok(driver.action.safeParse(action.action).success)
+      step(s, 0, action)
+      assert.ok(j.done, r.label)
+    }
+  })
+  test(m.name + ' · physical span can open, reroute and retract safely', () => {
+    const s = create(map),
+      p = s.actors[0]
+    const [start, end] = m.bridge
+    go(s, p, start)
+    assert.ok(m.open.cost[start][end] < m.cost[start][end])
+    step(s, 0, cmd(p.id, 'bridge'), cmd(p.id, 'route', { to: end }))
+    assert.equal(s.bridge - s.elapsed, 22000)
+    wait(s, Math.round(dist(m.rooms[start], m.rooms[end]) / 0.45))
+    assert.ok(walkable(m.open, p))
+    assert.ok(!walkable(m, p))
+    step(s, 0, cmd(p.id, 'move', { x: 0, y: 0 }))
+    wait(s, 22000)
+    assert.ok(s.bridge > s.elapsed)
+    step(s, 0, cmd(p.id, 'route', { to: end }))
+    wait(s, 6000)
+    assert.equal(roomOf(m, p), end)
+    assert.equal(s.bridge, 0)
+  })
+}
+test('all ten procedures have valid answer domains for every seed', () => {
+  const seen = new Set()
+  for (const rows of equipment) for (const [, kind] of rows.slice(1)) seen.add(kind)
+  assert.equal(seen.size, 10)
+  for (const kind of seen)
+    for (let code = 0; code < 1024; code++) {
+      const a = jobCode({ kind, code })
+      assert.ok(a.length && a.length <= 5 && a.every((v) => Number.isInteger(v) && v >= 0 && v <= 7))
+      if (kind === 4) assert.equal(new Set(a).size, 4)
+    }
+})
+test('only genuine visual work produces a local certification', () => {
+  for (const visual of [true, false]) {
+    const s = create(0)
+    s.visual = visual
+    const [a, b, c] = crew(s),
+      fake = bad(s)
+    for (const p of [a, b, fake]) atStation(s, p, 7)
+    for (const p of [a, fake]) {
+      const j = p.jobs.find((j) => j.group === 'visual')
+      step(s, 0, cmd(p.id, 'task', { id: j.id, answer: jobCode(j) }))
+    }
+    const fx = view(s, b.id).visible
+    assert.equal(fx.find((p) => p.id === a.id).fx === 'certified', visual)
+    assert.notEqual(fx.find((p) => p.id === fake.id).fx, 'certified')
+    assert.ok(!view(s, c.id).visible.some((p) => p.id === a.id))
+    assert.equal(s.done, 1)
+    wait(s, 3500)
+    assert.equal(view(s, b.id).visible.find((p) => p.id === a.id).fx, '')
+  }
+})
+test('local logs and climate consoles enforce room, duration and identity checks', () => {
+  const s = create(0)
+  const [a, b] = crew(s)
+  go(s, a, 5)
+  go(s, b, 1)
+  wait(s, 80)
+  step(s, 0, cmd(a.id, 'device'), cmd(b.id, 'device'))
+  assert.ok(view(s, a.id).me.records.some((r) => r.id === b.id && r.room === 1))
+  assert.deepEqual(view(s, b.id).me.records, [])
+  wait(s, 9001)
+  assert.deepEqual(view(s, a.id).me.records, [])
+  for (const map of [2, 4]) {
+    const state = create(map),
+      p = state.actors[0]
+    step(state, 0, cmd(p.id, 'device'))
+    assert.equal(state.clearAir, 0)
+    go(state, p, 5)
+    step(state, 0, cmd(p.id, 'device'))
+    assert.equal(view(state).clearAir, 18000)
+    wait(state, 19000)
+    step(state, 0, cmd(p.id, 'device'))
+    assert.equal(view(state).clearAir, 0)
+  }
+})
+test('long job survives a meeting, reconnect and delayed second step', () => {
+  const s = create(3),
+    a = crew(s)[0],
+    j = a.jobs[1]
+  atStation(s, a, j.id)
+  wait(s, 9000)
+  step(s, 0, cmd(a.id, 'task', { id: j.id, answer: jobCode(j) }))
+  go(s, a, 0)
+  step(s, 0, cmd(a.id, 'call'))
+  assert.equal(s.phase, 'meeting')
+  wait(s, 55000)
+  const next = restore(s),
+    p = next.actors.find((q) => q.id === a.id)
+  assert.equal(view(next, a.id).me.jobs[1].step, 1)
+  atStation(next, p, j.id)
+  wait(next, 1500)
+  step(next, 0, cmd(a.id, 'task', { id: j.id, answer: jobCode(j) }))
+  assert.equal(next.done, 1)
+})
+
+for (const [map, m] of maps.entries()) {
+  test(m.name + ' · secret passages hide users, deny powers and skip the door log', () => {
+    assert.equal(m.rooms.filter((r) => r.hatch).length, 4)
+    for (const r of m.rooms.filter((r) => r.hatch)) {
+      const s = create(map),
+        p = crew(s)[0],
+        observer = bad(s)
+      const dest = m.rooms[r.hatch.to]
+      assert.equal(dest.hatch.to, r.id)
+      go(s, p, r.id)
+      step(s, 0, cmd(p.id, 'tunnel'))
+      assert.equal(p.exit, -1)
+      step(s, 0, cmd(p.id, 'route', { to: r.id, goal: 'hatch' }))
+      wait(s, 1600)
+      assert.ok(dist(p, r.hatch) < 1)
+      Object.assign(observer, { x: p.x, y: p.y, scanUntil: s.elapsed + 5000, cd: 0 })
+      assert.ok(view(s, observer.id).visible.some((a) => a.id === p.id))
+      step(
+        s,
+        0,
+        cmd(p.id, 'tunnel'),
+        cmd(p.id, 'move', { x: 1, y: 0 }),
+        cmd(observer.id, 'disable', { target: p.id }),
+      )
+      assert.equal(view(s, p.id).me.transit, 2000)
+      assert.equal(view(s, observer.id).me.counts[r.id], 1)
+      assert.ok(!view(s, observer.id).visible.some((a) => a.id === p.id))
+      assert.equal(p.ghost, false)
+      assert.equal(p.motion, null)
+      wait(s, 2100)
+      assert.ok(dist(p, dest.hatch) < 1)
+      assert.ok(!s.records.some((a) => a.id === p.id && a.room === dest.id))
+      step(s, 0, cmd(p.id, 'tunnel'))
+      assert.equal(p.exit, -1)
+      wait(s, 16000)
+      step(s, 0, cmd(p.id, 'tunnel'))
+      assert.equal(p.exit, r.id)
+    }
+  })
+  test(m.name + ' · physical cover blocks sight and points behind obstacles remain navigable', () => {
+    const s = create(map),
+      p = s.actors[0]
+    for (const r of m.rooms)
+      for (const b of r.blocks) {
+        assert.ok(!walkable(m, b))
+        const v = { x: (b.x - r.x) / dist(b, r), y: (b.y - r.y) / dist(b, r) }
+        const edge = (d) => ({ x: b.x + v.x * d, y: b.y + v.y * d })
+        const near = edge(-b.r - 5),
+          far = edge(b.r + 5)
+        assert.ok(!clear(m, near, far))
+        if (!walkable(m, far)) continue
+        Object.assign(p, far)
+        s.left = 420000
+        step(s, 0, cmd(p.id, 'route', { to: r.id }))
+        wait(s, 4500)
+        assert.ok(dist(p, r) < 1, JSON.stringify([r.label, b, p.x, p.y]))
+      }
+  })
+}
+
+test('a meeting interrupts a passage and a new round cannot inherit its exit', () => {
+  const s = create(),
+    p = crew(s)[0],
+    q = crew(s)[1]
+  wait(s, 9000)
+  const { x, y } = maps[0].rooms[1].hatch
+  Object.assign(p, { x, y })
+  go(s, q, 0)
+  step(s, 0, cmd(p.id, 'tunnel'), cmd(q.id, 'call'))
+  assert.equal(s.phase, 'meeting')
+  assert.equal(view(s, p.id).me.transit, 0)
+  wait(s, 55000)
+  assert.equal(s.round, 2)
+  assert.equal(roomOf(maps[0], p), 0)
+  assert.equal(p.exit, -1)
+  p.ghost = true
+  Object.assign(p, { x, y })
+  step(s, 0, cmd(p.id, 'tunnel'))
+  assert.equal(p.exit, -1)
+})
+test('every terminal can route to every other on its map, including with the bridge deployed', () => {
+  for (const [map, m] of maps.entries()) {
+    const s = create(map),
+      a = s.actors[0]
+    for (const active of [false, true])
+      for (const start of m.rooms.slice(1)) {
+        for (const end of m.rooms.slice(1)) {
+          s.left = 420000
+          s.bridge = active ? s.elapsed + 30000 : 0
+          Object.assign(a, start.stand)
+          step(s, 0, cmd(a.id, 'route', { to: end.id, goal: 'station' }))
+          for (let i = 0; i < 55 && a.path.length; i++) step(s, 500)
+          assert.ok(
+            dist(a, end.stand) < 0.01 && inReach(m, a, end.id),
+            [m.name, start.label, end.label, active].join('/'),
+          )
+        }
+      }
+  }
+})
+test('a stalled rescue times out and yields the correct team score', () => {
+  const s = create()
+  s.left = 60
+  const out = step(s, 60)
+  assert.equal(s.winner, '潜伏者')
+  assert.equal(out.scores[s.seats.indexOf(bad(s).id)], 1)
+  assert.equal(
+    out.scores.reduce((a, b) => a + b, 0),
+    1,
+  )
+})

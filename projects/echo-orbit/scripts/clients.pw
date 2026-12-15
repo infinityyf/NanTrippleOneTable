@@ -1,0 +1,89 @@
+async (page) => {
+  const origin = 'http://127.0.0.1:35252/'
+  const room = 'crew' + Date.now(),
+    errors = [],
+    all = []
+  const wait = { timeout: 18000 }
+  const join = async (seat) => {
+    const ctx = await page
+      .context()
+      .browser()
+      .newContext({ viewport: seat === 2 ? { width: 390, height: 844 } : { width: 1200, height: 740 } })
+    const p = await ctx.newPage()
+    p.on('pageerror', (e) => errors.push(e.message))
+    const frame = p.frameLocator('iframe')
+    const client = { seat, p, frame, ctx, button: (name) => frame.getByRole('button', { name }) }
+    all.push(client)
+    await p.goto(origin + '?size=4&humans=4&seat=' + seat + '&room=' + room)
+    return client
+  }
+  const shot = (a, key) => a.p.screenshot({ path: 'output/playwright/' + key + '.png' })
+  try {
+    const team = await Promise.all([1, 2, 3, 4].map(join)),
+      watch = await join(0)
+    await team[0].button('开始航行').click()
+    await Promise.all(team.map((x) => x.frame.locator('.jobs').waitFor(wait)))
+    await watch.frame.locator('.watchText').waitFor(wait)
+    if (await watch.frame.locator('.jobs').count()) throw Error('spectator')
+    const roles = await Promise.all(team.map((x) => x.frame.locator('.role').innerText()))
+    const bad = team[roles.indexOf('潜伏者')]
+    if (!bad || roles.filter((r) => r === '潜伏者').length !== 1) throw Error('roles')
+    const old = team[1]
+    await old.p.reload()
+    await old.frame.locator('.jobs').waitFor(wait)
+    if ((await old.frame.locator('.role').innerText()) !== roles[1]) throw Error('restore')
+    const prev = team[2]
+    team[2] = await join(3)
+    await prev.frame.getByText(/只读/).waitFor(wait)
+    if (!(await prev.frame.locator('.job').first().isDisabled())) throw Error('takeover')
+    const villain = team[roles.indexOf('潜伏者')]
+    await shot(team[0], 'crew')
+    await Promise.all(
+      team.map(async (x) => {
+        await x.button('地图 M').click()
+        const map = x.frame.locator('.largeMap')
+        await map.click()
+      }),
+    )
+    const pulse = villain.button(/脉冲 · /)
+    await pulse.click(wait)
+    const victim = await Promise.any(
+      team.map(async (x) => {
+        await x.frame.locator('.role').getByText('失联回声').waitFor(wait)
+        return x
+      }),
+    )
+    const reporter = team.find((x) => x !== villain && x !== victim)
+    await reporter.button('报告信标').click()
+    await reporter.frame.locator('input').fill('我在调度厅看到 ' + villain.seat + ' 号。')
+    await reporter.button('发送').click()
+    await watch.frame.getByText(/我在调度厅看到/).waitFor(wait)
+    if (!(await victim.frame.locator('input').isDisabled())) throw Error('ghost speech')
+    await shot(team[1], 'meeting-phone')
+    await shot(team[0], 'meeting')
+    await Promise.all(
+      team
+        .filter((x) => x !== victim)
+        .map((x) =>
+          x.frame
+            .locator('.choice')
+            .nth(villain.seat - 1)
+            .click(wait),
+        ),
+    )
+    await watch.frame.getByText('巡航组获胜').waitFor(wait)
+    await shot(watch, 'end')
+    if (errors.length) throw Error(errors.join())
+    return {
+      success: true,
+      players: 4,
+      spectator: true,
+      reloaded: true,
+      controlLost: true,
+      result: '巡航组获胜',
+      errors,
+    }
+  } finally {
+    await Promise.all(all.map((c) => c.ctx.close()))
+  }
+}

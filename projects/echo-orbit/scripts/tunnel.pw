@@ -1,0 +1,47 @@
+async (page) => {
+  const ctx = await page
+    .context()
+    .browser()
+    .newContext({ viewport: { width: 390, height: 844 } })
+  const errors = []
+  try {
+    const p = await ctx.newPage()
+    p.setDefaultTimeout(26000)
+    p.on('pageerror', (e) => errors.push(e.message))
+    const f = p.frameLocator('iframe'),
+      button = (name) => f.getByRole('button', { name }),
+      shot = (name) => p.screenshot({ path: 'output/playwright/' + name + '.png' })
+    await p.goto('http://127.0.0.1:35252/?size=4&humans=4&room=hatch' + Date.now())
+    await button('开始航行').click()
+    await button('展开浮桥').click()
+    await button('地图 M').click()
+    await f.locator('.destinations').getByText('货运栈').click()
+    await button('走向暗道').click()
+    const enter = button('暗道 → 观测台')
+    await enter.waitFor()
+    await p.setViewportSize({ width: 1366, height: 768 })
+    await p.waitForTimeout(600)
+    await shot('hatch')
+    await enter.click()
+    await f.locator('.inTunnel').waitFor()
+    await shot('passage')
+    await f.locator('.inTunnel').waitFor({ state: 'hidden' })
+    await f
+      .locator('.place')
+      .getByText(/观测台/)
+      .waitFor()
+    if (!(await button(/暗道 → 货运栈/).isDisabled())) throw Error('cooldown')
+    await shot('arrival')
+    await button('地图 M').click()
+    await p.setViewportSize({ width: 390, height: 844 })
+    await f.locator('.destinations').getByText('观测台').click()
+    await button('调阅门禁').click()
+    await f.locator('.feed').getByText(/门禁记录/).waitFor()
+    const log = await f.locator('.feed').innerText()
+    if (log.includes('→ 观测台') || !log.includes('→ 货运栈')) throw Error('log ' + log)
+    if (errors.length) throw Error(errors.join())
+    return { success: true, log, errors }
+  } finally {
+    await ctx.close()
+  }
+}

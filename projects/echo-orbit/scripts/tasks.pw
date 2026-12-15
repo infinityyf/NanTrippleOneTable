@@ -1,0 +1,107 @@
+async (page) => {
+  const maps = ['星环船坞', '云巅天线', '极夜冻原', '赤沙列车', '潮汐花园']
+  const origin = 'http://127.0.0.1:35252/'
+  async function check(map, index) {
+    const room = 'station' + index + '-' + Date.now()
+    const ctx = await page
+      .context()
+      .browser()
+      .newContext({ viewport: index === 4 ? { width: 390, height: 844 } : { width: 1366, height: 768 } })
+    const log = [],
+      errors = []
+    try {
+      const p = await ctx.newPage()
+      p.setDefaultTimeout(32000)
+      p.on('pageerror', (e) => errors.push(e.message))
+      const f = p.frameLocator('iframe'),
+        button = (name) => f.getByRole('button', { name }),
+        shot = (k) => p.screenshot({ path: 'output/playwright/' + index + '-' + k + '.png' })
+      await p.goto(origin + '?room=' + room + '&humans=12&size=12')
+      await button(map).click()
+      if (index === 4) await shot('menu')
+      await button('开始航行').click()
+      await f.locator('.jobs').waitFor()
+      await shot('twelve')
+      await p.keyboard.down('a')
+      await p.waitForTimeout(380)
+      await p.keyboard.up('a')
+      await p.reload()
+      await f.locator('.jobs').waitFor()
+      await button('地图 M').click()
+      await shot('plan')
+      await button('关闭').click()
+      const active = await f.locator('.role').innerText()
+      for (const [i, n] of [1, 2, 0, 1, 3].entries()) {
+        const row = f.locator('.job').nth(n)
+        await row.click()
+        const action = button(/检修终端|模拟检修/)
+        await action.waitFor()
+        if (i === 0) await shot('station')
+        await action.click()
+        await f.locator('.puzzle').waitFor()
+        const name = await f.locator('.procedure').innerText()
+        log.push(name)
+        const hint = await f.locator('.panel p').innerText()
+        await shot('puzzle' + i)
+        const pad = f.locator('.pad')
+        if (name.startsWith('脉冲排序')) {
+          for (let k = 1; k <= 5; k++)
+            await f.locator('.puzzle').getByText(String(k), { exact: true }).click()
+        } else if (name.startsWith('同步密钥')) {
+          for (const s of hint.match(/[月日星云]/g))
+            await f.locator('.puzzle').getByText(s, { exact: true }).click()
+        } else if (name.startsWith('导线配对')) {
+          for (const sym of ['▲', '◆', '●', '✚']) {
+            await f.locator('.jack').first().getByText(sym).click()
+            await f.locator('.jack').last().getByText(sym).click()
+          }
+        } else if (name.startsWith('清洁滤网')) {
+          for (let k = 0; k < 5; k++) await f.locator('.dust:enabled').first().click()
+        } else if (name.startsWith('移动追踪')) {
+          for (let k = 0; k < 3; k++) await f.locator('.target').click({ force: true })
+        } else if (name.startsWith('蓄能释放')) {
+          const zone = await f.locator('.zone').boundingBox(),
+            tank = await f.locator('.tank').boundingBox()
+          await f
+            .locator('.hold')
+            .press('Space', { delay: Math.round((2300 * (zone.x + zone.width / 2 - tank.x)) / tank.width) })
+        } else if (name.startsWith('异常标本')) {
+          const samples = await f.locator('.sample').allTextContents()
+          await f
+            .locator('.sample')
+            .nth(samples.findIndex((c) => samples.filter((x) => x === c).length === 1))
+            .click()
+        } else if (name.startsWith('双阀调压')) {
+          for (const dial of await f.locator('.valve').all()) {
+            const target = Number((await dial.locator('b').innerText()).split('/')[1])
+            for (let k = 0; k < target; k++) await dial.getByText('+', { exact: true }).click()
+          }
+          await button('锁定阀门').click()
+        } else {
+          const expected = hint.match(/[0-7↑→↓←]/g)
+          for (const [i, k] of expected.entries()) {
+            let tries = 0
+            while ((await pad.nth(i).innerText()) !== k && ++tries < 9) await pad.nth(i).click()
+          }
+          await button('确认同步').click()
+        }
+        if (i === 0) await f.locator('.category').getByText('2/2').waitFor({ timeout: 4000 })
+        else
+          await f
+            .locator('.job.done')
+            .nth(i - 1)
+            .waitFor({ timeout: 4300 })
+      }
+      const done = await f.locator('.job.done').count()
+      const progress = await f.locator('.progressText').innerText()
+      if (!progress.includes((active === '潜伏者' ? '0' : '4') + ' / 40')) throw Error('unexpected progress')
+      return { map, success: errors.length === 0 && done === 4, active, done, progress, log, errors }
+    } catch (e) {
+      await ctx.pages()[0].screenshot({ path: 'output/playwright/' + index + '-failure.png' })
+      return { map, log, errors, message: e.message.slice(0, 350) }
+    } finally {
+      await ctx.close()
+    }
+  }
+  return await Promise.all(maps.map(check))
+}
