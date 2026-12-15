@@ -52,13 +52,16 @@ footer{padding:14px 21px;border-top:1px solid var(--line);background:#112021}
 footer p{font-size:12px;max-width:24vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .slim{padding:5px 10px;font-size:13px}
 .listrow{display:flex;align-items:center;padding:9px 0;border-bottom:1px solid var(--line);gap:12px}
-.listrow .cell{width:64px;height:62px;flex-shrink:0}.listrow p{margin:4px 0 0;font-size:13px}.grow{flex:1}
+.listrow .cell{width:76px;height:70px;flex-shrink:0}.listrow p{margin:4px 0 0;font-size:13px}.grow{flex:1}
 #dialog:not(:empty){background:#0b191975;pointer-events:auto;display:grid;place-items:center;z-index:5}
 .sheet{width:min(780px,94%);max-height:93%;padding:23px;overflow:auto;scrollbar-width:thin}
 .sheet h2{margin-bottom:5px}.sheet p{margin:8px 0 14px}
 .sheet .line{margin-bottom:9px}
 .map{display:block;width:100%;max-height:61vh;object-fit:contain;background:#1f3130;border-radius:6px}
 .mapbig{width:min(1080px,96%)}
+.routes{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+.routes button{color:var(--mint);font-variant-numeric:tabular-nums}
+.routes button.on{background:#85debf;color:#122c26}
 #ui.raid{cursor:crosshair}
 #ui.raid .buttons{position:absolute;right:17px;bottom:17px;background:#0b201cc9;padding:5px;border-radius:7px}
 .sheet .grid{margin:12px 0}.sheet hr{border:0;border-top:1px solid var(--line);margin:20px 0}
@@ -86,5 +89,10 @@ footer p{font-size:12px;max-width:24vw;white-space:nowrap;overflow:hidden;text-o
 .area canvas{width:100%;height:clamp(67px,12vh,143px);display:block;object-fit:fill;filter:saturate(.8)}
 .area span{font-weight:700;display:inline-block;font-size:14px;padding:8px}
 .area small{float:right;font-size:11px;padding:10px 7px;color:#d9cfb6}
+.cell span,.gear .cell span{font-size:clamp(11px,.87vw,13px);letter-spacing:0}
+.listrow .cell span{font-size:12px}
+@media(max-width:1100px){.panel .grid{grid-template-columns:repeat(6,minmax(0,1fr))}.panel .grid.gear{grid-template-columns:repeat(4,minmax(0,1fr))}.panel .gear .cell{aspect-ratio:1.45}}
+@media(max-width:850px){.panel .grid{grid-template-columns:repeat(5,minmax(0,1fr))}.sheet .grid{grid-template-columns:repeat(auto-fill,minmax(61px,1fr))}}
+@media(max-width:400px){.panel .grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .area.chosen,.area.chosen:disabled{border-color:#f7c566;opacity:1;color:#ffdc8f;background:#443923}
 @media(max-width:950px){.areas{grid-template-columns:repeat(2,minmax(0,1fr))}.area span{font-size:12px}}

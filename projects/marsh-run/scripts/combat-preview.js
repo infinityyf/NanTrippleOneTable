@@ -24,7 +24,7 @@ export function showcase(canvas,draw,q){
     clock=0
     s=driver.setup({seats:[1]})
     driver.reduce(s,{seat:1,action:{type:'join',map:0,kit:{...fresh().kit,tool:tools[index],vest:true,pack:true}}})
-    s.people[0].z=12.8
+    s.people[0].x=0;s.people[0].z=12.8
     s.enemies=[enemy(5.55,9.1,2,0,1,0),enemy(-5,8.2,1,0,1,1)]
     s.enemies[0].guard=815
     s.enemies[0].cool=155

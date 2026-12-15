@@ -14,14 +14,21 @@ export const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
 export const near=(p,a)=>Math.hypot(p.x-a[0],p.z-a[1])
 export const raidTime=1500000
 export const speed=(run,dash)=>dash?11:run?6.6:4.4
-export const starts=[[0,14],[-17,18],[34,36],[-17,18],[-13,28],[-8,23]]
-const escapeRoutes=[
- [[-11,17,'南堤出口'],[17,-16,'北岸浮桥'],[262,-149,'巡港艇'],[184,44,'沿海公路']],
- [[-38,-31,'渡口'],[164,48,'橙花渡'],[276,-133,'粮仓车站'],[75,-151,'水渠北岸']],
- [[-38,24,'货运岔路'],[194,48,'列车站台'],[287,-141,'铁路涵洞'],[125,-137,'接驳车']],
- [[-43,-34,'滑雪道'],[44,-72,'缆车终点'],[277,-143,'雪地车站'],[235,40,'护林站']],
- [[-20,-76,'旧河堤'],[74,-72,'应急货梯'],[276,-125,'北泵站'],[163,38,'水上栈桥']],
- [[-35,-39,'碎石道'],[284,-166,'山路出口'],[217,41,'旧矿车'],[101,-148,'检修道']]
+// Spawn and extraction are on different banks or opposite sides of each map.
+// Routes use the same world coordinates as the server, charts and terrain.
+const crossings=[
+  {start:[-15,48,'南堤渡口'],hint:'从南堤向东北过桥，沿港区东行，也可走北岸绕开风车营地。',
+    exits:[[112,-164,'北堤公路'],[269,-146,'东山隧道'],[280,-25,'东港码头'],[222,43,'滨海车站']]},
+  {start:[271,-147,'东北果园'],hint:'向西穿过灌渠，北线走田埂，南线绕过集市去渡口。',
+    exits:[[-39,-148,'西北粮站'],[-44,-61,'西村小径'],[-35,38,'老渡口'],[22,46,'南渠闸口']]},
+  {start:[-39,-56,'西侧货道'],hint:'沿货道向东过河，走北侧铁路或穿过南部装卸区。',
+    exits:[[206,-159,'北线道口'],[280,-119,'东货场门'],[288,9,'东线站台'],[221,41,'南线货梯']]},
+  {start:[263,32,'东坡林场'],hint:'向西北穿过山谷，北线通向缆车，西坡可下山撤离。',
+    exits:[[29,-162,'北坡缆车'],[-43,-97,'林区公路'],[-34,-32,'西坡雪道'],[12,45,'山脚车站']]},
+  {start:[66,-160,'上游观测站'],hint:'向南寻找过河桥，西侧可绕行，东岸接近隔离区。',
+    exits:[[-39,42,'西岸公路'],[50,46,'南堤闸口'],[169,42,'应急通道'],[265,38,'下游栈桥']]},
+  {start:[-22,37,'西南采石场'],hint:'向东北进入山口，西侧过桥可走北线，东侧沿旧矿轨撤出。',
+    exits:[[102,-164,'北山哨卡'],[208,-168,'矿车站台'],[288,-132,'山口隧道'],[283,-63,'东侧公路']]}
 ]
 // The last building in each central cluster holds the team radio.
 // Satellite compounds extend far beyond this cluster, with distinct terrain per raid.
@@ -43,14 +50,16 @@ function buildMap(id){
   const land=landscape(id),{onLand,onPath,bridges}=land
   const random=randomize(64102+id*8731)
   const [X,Z,title,,,,station,sites]=zones[id]
-  const [sx,sz]=starts[id]
+  const {start,exits:routes,hint}=crossings[id]
+  const [sx,sz]=start
   const spawn=[[sx,sz],[sx-1.4,sz],[sx+1.4,sz+.5],[sx,sz+1.5]]
-  const exits=escapeRoutes[id].map(a=>a.slice())
-  const huts=[],annexes=[],landmarks=[],walls=[],guards=[],boxes=[],features=[]
+  const exits=routes.map(a=>a.slice())
+  const huts=[],annexes=[],landmarks=[],walls=[],guards=[],features=[]
+  const boxes=[[sx+1,sz-1.7],[sx-6,sz-2],[sx+7,sz]]
   function rect(x,z,w,d,h,type){walls.push({x,z,w,d,h,type})}
   if(!id){
     landmarks.push([-12,5,'潮汐仓房'],[10,3,'风车营地'],[-4,-11,'青苔工坊'],[11,-11,'观测台'])
-    boxes.push(...[[1,12.3],[-6,13],[7,14],[-12,5],[-18,4],[-14,10],[9,3],[16,4],[4,7],[-4,-10],[-8,-12],[0,-13],[10,-12],[16,-8],[-16,-15],[5,-4],[0,1],[14,12]])
+    boxes.push(...[[-12,5],[-18,4],[-14,10],[9,3],[16,4],[4,7],[-4,-10],[-8,-12],[0,-13],[10,-12],[16,-8],[-16,-15],[5,-4],[0,1],[14,12]])
     huts.push([-12,5,8,7],[-4,-11,12,8],[11,-11,8,6])
     for(const [x,z,w,d] of huts){
       rect(x,z-d/2,w,.36,2.9,'wall')
@@ -62,7 +71,7 @@ function buildMap(id){
     for(const [x,z] of [[-5,17],[8.3,21.6],[9,17],[13,15],[-17,14],[-19,12],[-16,17],[-19,-3],[-16,-9],[-12,-16],[-19,-17],[15,9],[19,7],[18,12],[19,-3],[4,-16],[6,-13],[-5,5],[-3,7],[6,1],[8,-6],[0,-5],[-10,-3],[7,9],[18,0],[-20,7],[-8,0],[15,-5]])if(onLand(x,z))rect(x,z,1,1,3.7,'tree')
     rect(12,1,2,2,3.8,'mill')
     guards.push([0,5,0],[8,6,1],[-9,11,0],[-11,4,1],[-18,1,0],[6,-3,0],[-4,-5,1],[-4,-12,2],[13,-9,1],[8,-11,2],[15,4,0],[16,-17,0],[-15,-13,1],[-10,-1,0],[1,-17,1],[18,14,0])
-  }else boxes.push([sx+1,sz-1.7],[sx-6,sz-2],[sx+7,sz])
+  }
   function addHut(x,z,w,d,ix){
     huts.push([x,z,w,d])
     // Distinct doorway widths, shelving aisles, corner counters and a clear central route.
@@ -94,7 +103,8 @@ function buildMap(id){
   function fits(x,z,w,d,gap=4){
     if(x-w/2< -56||x+w/2>296||z-d/2< -176||z+d/2>56)return false
     if([...huts,...annexes].some(([u,v,a,b])=>touch(x,z,w,d,u,v,a,b,gap)))return false
-    if([...spawn,...exits,...bridges].some(([u,v])=>touch(x,z,w,d,u,v,0,0,6)))return false
+    if(spawn.some(([u,v])=>touch(x,z,w,d,u,v,0,0,20)))return false
+    if([...exits,...bridges].some(([u,v])=>touch(x,z,w,d,u,v,0,0,6)))return false
     for(let a=-w*.5-1;a<=w*.5+1;a+=2)for(let b=-d*.5-1;b<=d*.5+2;b+=2)
       if(!onLand(x+a,z+b)||onPath(x+a,z+b))return false
     return true
@@ -113,7 +123,7 @@ function buildMap(id){
     for(let k=0;k<4000;k++){
       const x=Math.round(random()*327-44),z=Math.round(random()*208-164)
       if(!fits(x,z,w,d,13)||(!id&&Math.abs(x)<27&&Math.abs(z)<26))continue
-      if(!i&&(Math.hypot(x-sx,z-sz)<167||Math.hypot(x-X,z-Z)<63))continue
+      if(!i&&(Math.hypot(x-sx,z-sz)<167||Math.hypot(x-X,z-Z)<63||exits.some(([a,b])=>Math.hypot(x-a,z-b)<35)))continue
       landmarks.push([x,z,label]);addHut(x,z,w,d,id)
       break
     }
@@ -182,9 +192,9 @@ function buildMap(id){
     rect(x,z,w,d,h,type)
     if(type!=='tree')features.push([x,z,w,d,type])
   }
-  if(id){
+  {
     const landmarksByTrail=[
-      [],
+      [[-6,-5,'local'],[7,-5,'tent'],[-10,4,'truck'],[10,4,'tree']],
       [[-6,-4.6,'local'],[6.1,-4.28,'truck'],[-9,4.6,'tent'],[9.2,4.28,'tree']],
       [[-6.8,-5.3,'local'],[8.6,-5,'tower'],[-5,5,'fence'],[9.4,5.5,'container']],
       [[-6,-4.6,'local'],[7.24,-5.6,'tent'],[-9.4,3.72,'truck'],[11.2,6.7,'tree']],
@@ -263,6 +273,6 @@ function buildMap(id){
   boxes.push(locate([depot[0],depot[1]-1.5]))
   const reach=(a,b,r=2.25)=>distance(a,b)<r&&visible(a,b)
   const risk=(x,z)=>danger.findIndex(a=>Math.hypot(x-a[0],z-a[1])<=a[3])
-  return {...land,title,exits,landmarks,huts,annexes,features,guards,boxes,walls,radio,spawn,danger,sealed,bosses:areaBosses,
+  return {...land,title,start,hint,exits,landmarks,huts,annexes,features,guards,boxes,walls,radio,spawn,danger,sealed,bosses:areaBosses,
     blocked,surface,visible,reach,step,risk}
 }
