@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { ensure, hash } from './security.js'
-import { execute } from './runtime.js'
+import { execute, stream } from './runtime.js'
 import { fingerprint } from './catalog.js'
 import { record } from './operations.js'
 import { verifyPack, resourceView } from '../sdk/resource-pack.mjs'
@@ -26,7 +26,7 @@ export async function verifyRelease(db, id, version, { gameOrigin, attest = fals
   )
   ensure(r && !r.paused, 'NOT_AVAILABLE', '目标不存在或规则已暂停')
   const g = JSON.parse(r.manifest)
-  const { minPlayers, maxPlayers, bundleId, resourceFormat, bot, ...m } = g
+  const { minPlayers, maxPlayers, bundleId, resourceFormat, bot, realtime, ...m } = g
   const compatibility = JSON.parse(r.compatibility)
   ensure(
     fingerprint(r.manifest, r.files, r.worker, r.contract, compatibility) === r.digest,
@@ -59,7 +59,10 @@ export async function verifyRelease(db, id, version, { gameOrigin, attest = fals
   } else ensure(g.entry && attest, 'EXTERNAL_REVIEW', '必须先人工核验外站来源、嵌入与版本路径，附 --reviewed')
   const contract = JSON.parse(r.contract)
   ensure(
-    contract.min === minPlayers && contract.max === maxPlayers && contract.bot === bot,
+    contract.min === minPlayers &&
+      contract.max === maxPlayers &&
+      contract.bot === bot &&
+      contract.realtime === realtime,
     'BAD_CONTRACT',
     '规则人数不符',
   )
@@ -67,6 +70,14 @@ export async function verifyRelease(db, id, version, { gameOrigin, attest = fals
     const seats = Array.from({ length: n }, (_, i) => i + 1)
     const run = (input) => execute(r.worker, input, { mode: process.env.NAN_RUNNER || 'local' })
     const { state, views } = await run({ op: 'setup', seats, ...(bot ? { bots: [1] } : {}) })
+    if (realtime) {
+      const child = stream(r.worker, { mode: process.env.NAN_RUNNER || 'local' })
+      try {
+        await child.run({ op: 'frame', state, seats, inputs: [], now: Date.now() })
+      } finally {
+        child.close()
+      }
+    }
     if (bot) {
       const { action } = await run({ op: 'bot', seats, seat: 1, view: views[1] })
       if (action) await run({ op: 'act', state, seats, seat: 1, action })

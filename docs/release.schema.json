@@ -182,6 +182,10 @@
           "type": "number",
           "const": 1
         },
+        "realtime": {
+          "type": "number",
+          "const": 1
+        },
         "action": {
           "type": "object",
           "propertyNames": {

@@ -57,6 +57,7 @@ export function install(
     ...m,
     minPlayers: contract.min,
     bot: contract.bot,
+    realtime: contract.realtime,
     maxPlayers: contract.max,
     bundleId,
     resourceFormat: resources?.format,

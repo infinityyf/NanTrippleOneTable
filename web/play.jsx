@@ -20,8 +20,12 @@ export function Play({ matchId }) {
   const frame = useRef(),
     port = useRef(),
     refresh = useRef(),
+    stream = useRef(),
+    windowSeen = useRef(-1),
     controller = useRef(sessionStorage.getItem(matchId))
   function update(data) {
+    if (data.window < windowSeen.current) return
+    windowSeen.current = data.window
     setView(data)
     if (port.current) setStatus('')
     port.current?.postMessage({ type: 'view', view: data })
@@ -33,6 +37,42 @@ export function Play({ matchId }) {
     await refresh.current()
   }
   useEffect(() => {
+    const pending = new Map()
+    let watched
+    const watch = (game) => {
+      if (
+        game?.realtime === 1 &&
+        watched !== controller.current &&
+        stop.send({ type: 'watch', controller: controller.current })
+      )
+        watched = controller.current
+    }
+    function finish(commandId, result, error = { code: 'NETWORK', message: '实时连接已中断' }) {
+      const task = pending.get(commandId)
+      if (!task) return
+      pending.delete(commandId)
+      clearTimeout(task.timer)
+      task.link.postMessage({ type: 'reply', id: task.id, ...(result ? { result } : { error }) })
+    }
+    stream.current = (link, id, body) => {
+      const { commandId, action } = body
+      if (
+        !latest.current?.canAct ||
+        !latest.current?.game.realtime ||
+        !controller.current ||
+        pending.has(commandId) ||
+        pending.size >= 24
+      )
+        throw Object.assign(Error('请检查控制权与待确认操作'), { code: 'BUSY' })
+      watch(latest.current.game)
+      if (!stop.send({ type: 'input', commandId, action, controller: controller.current }))
+        throw Error('实时连接不可用')
+      const timer = setTimeout(
+        () => finish(commandId, null, { code: 'TIMEOUT', message: '实时确认超时' }),
+        450,
+      )
+      pending.set(commandId, { link, id, timer })
+    }
     let checkMode = true
     let current = 0,
       closed = false
@@ -41,6 +81,7 @@ export function Play({ matchId }) {
       try {
         const data = await call('matches/view', { matchId, controller: controller.current })
         if (request !== current || closed) return
+        watch(data.game)
         update(data)
         if (!latest.current || checkMode) {
           checkMode = false
@@ -78,17 +119,27 @@ export function Play({ matchId }) {
       })
     const stop = subscribe(
       (e) => {
+        if (closed) return
+        if (e?.type === 'snapshot') return update(e.view)
+        if (e?.type === 'inputAck') return finish(e.commandId, e.result, e.error)
         if (e?.type === 'catalog' || !e?.type) checkMode = true
         refresh.current()
       },
       (value) => {
-        if (value) checkMode = true
+        if (value) {
+          checkMode = true
+          watch(latest.current?.game)
+        } else {
+          watched = undefined
+          for (const id of pending.keys()) finish(id)
+        }
         setOnline(value)
       },
       matchId,
     )
     return () => {
       closed = true
+      for (const id of pending.keys()) finish(id)
       stop()
       port.current?.close()
     }
@@ -136,8 +187,9 @@ export function Play({ matchId }) {
           back()
           return
         }
-        if (!Object.hasOwn(ops, method)) return
         try {
+          if (method === 'input') return stream.current(link, id, body)
+          if (!Object.hasOwn(ops, method)) return
           const request = { ...body, matchId }
           if (withController.has(method)) request.controller = controller.current
           const result = await call(ops[method], request)

@@ -1,0 +1,6 @@
+CREATE TABLE match_clocks(
+  match TEXT PRIMARY KEY REFERENCES matches(id) ON DELETE CASCADE
+) STRICT;
+CREATE TRIGGER stop_clock AFTER UPDATE OF ended ON matches WHEN NEW.ended IS NOT NULL BEGIN
+  DELETE FROM match_clocks WHERE match=NEW.id;
+END;

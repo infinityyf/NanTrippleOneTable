@@ -13,6 +13,7 @@ import { signIn, ensure, Problem, principal, sessionKey, duration } from './secu
 import { dispatch, sweep } from './lobby.js'
 import { templates } from './catalog.js'
 import { createRuntime } from './runtime.js'
+import { realtime } from './realtime.js'
 import { scheduleBots } from './matches.js'
 
 const mime = {
@@ -106,7 +107,7 @@ export function platform({
     '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' +
     ttl +
     (url.protocol === 'https:' ? '; Secure' : '')
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: 512, perMessageDeflate: false })
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: 2048, perMessageDeflate: false })
   const clients = new Map()
   const online = (u) => !!clients.get(u)?.size
   const batch = () => {
@@ -284,7 +285,7 @@ export function platform({
       clients.get(user).add(ws)
       db.run('UPDATE members SET seen=? WHERE uid=?', Date.now(), user)
       ws.on('error', () => ws.terminate())
-      ws.on('message', () => ws.close(1008))
+      live.connect(ws, user, watch?.[1])
       ws.on('pong', () => {
         ws.alive = true
       })
@@ -373,6 +374,7 @@ export function platform({
     res.writeHead(404).end()
   })
   let closing = false
+  const live = realtime({ db, transact, batch, limit })
   const stopBots = scheduleBots(db, transact, batch)
   let cursor = db.one('SELECT coalesce(max(seq),0) AS seq FROM deployment_events').seq
   const changes = setInterval(() => {
@@ -442,6 +444,7 @@ export function platform({
         ),
       )
       await stopBots()
+      await live.close()
       db.db.close()
     },
   }

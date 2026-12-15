@@ -40,6 +40,7 @@ export const packet = z
       min: count,
       max: count,
       bot: z.literal(1).optional(),
+      realtime: z.literal(1).optional(),
       action: schema,
       view: schema,
     }),

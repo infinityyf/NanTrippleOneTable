@@ -60,6 +60,7 @@ export function connect({ host, onView, onStatus = () => {} }) {
   }
   return {
     connected,
+    input: (action, commandId = crypto.randomUUID()) => request('input', { action, commandId }),
     act: (action, window, commandId = crypto.randomUUID()) => request('act', { action, window, commandId }),
     receipt: (commandId) => request('receipt', { commandId }),
     read: (slot) => request('read', { slot }),

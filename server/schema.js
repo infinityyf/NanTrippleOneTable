@@ -35,6 +35,7 @@ export const manifest = obj({
 })
 export const game = manifest.extend({
   bot: z.literal(1).optional(),
+  realtime: z.literal(1).optional(),
   minPlayers: int,
   maxPlayers: int,
   resourceFormat: z.literal(1).optional(),

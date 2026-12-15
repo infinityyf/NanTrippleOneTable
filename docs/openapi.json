@@ -1799,6 +1799,10 @@
                 "type": "number",
                 "const": 1
               },
+              "realtime": {
+                "type": "number",
+                "const": 1
+              },
               "minPlayers": {
                 "type": "integer",
                 "minimum": -9007199254740991,
@@ -2129,6 +2133,10 @@
                       "type": "number",
                       "const": 1
                     },
+                    "realtime": {
+                      "type": "number",
+                      "const": 1
+                    },
                     "minPlayers": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -2318,6 +2326,10 @@
                   "type": "number",
                   "const": 1
                 },
+                "realtime": {
+                  "type": "number",
+                  "const": 1
+                },
                 "minPlayers": {
                   "type": "integer",
                   "minimum": -9007199254740991,
@@ -2427,6 +2439,10 @@
                             "const": 1
                           },
                           "bot": {
+                            "type": "number",
+                            "const": 1
+                          },
+                          "realtime": {
                             "type": "number",
                             "const": 1
                           },
@@ -3860,6 +3876,10 @@
                 "const": 1
               },
               "bot": {
+                "type": "number",
+                "const": 1
+              },
+              "realtime": {
                 "type": "number",
                 "const": 1
               },

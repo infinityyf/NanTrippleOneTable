@@ -11,7 +11,11 @@ const reply = z.union([
   z.strictObject({
     state: z.json(),
     views: z.array(z.json()).min(2).max(13),
-    out: z.strictObject({ private: z.boolean().optional(), scores: z.array(z.int()).max(12).optional() }),
+    out: z.strictObject({
+      running: z.literal(true).optional(),
+      private: z.boolean().optional(),
+      scores: z.array(z.int()).max(12).optional(),
+    }),
   }),
 ])
 function bounded(value, depth = 0) {
@@ -36,11 +40,18 @@ function decode(data, req) {
     throw new Problem(code === 'INVALID' ? 400 : 409, code, message)
   }
   ensure(result.views.length === req.seats.length + 1, 'BAD_PROJECTION', '缺少玩家视图', 502)
-  ensure(req.op === 'act' || !Object.keys(result.out).length, 'BAD_RESULTS', '无效开局结果', 502)
+  ensure(
+    req.op === 'act' ||
+      (req.op === 'frame' && !result.out.private && !result.out.running) ||
+      !Object.keys(result.out).length,
+    'BAD_RESULTS',
+    '无效开局结果',
+    502,
+  )
   return result
 }
 
-export function execute(worker, req, { timeout = 3500, mode = 'local' } = {}) {
+function runner(mode, live = false) {
   const args = ['--permission', '--max-old-space-size=64', '--input-type=module', '-']
   let command = process.execPath
   let env =
@@ -74,10 +85,15 @@ export function execute(worker, req, { timeout = 3500, mode = 'local' } = {}) {
       'timeout',
       '-s',
       'KILL',
-      '3',
+      live ? '1800' : '3',
       'node',
     )
   } else if (mode !== 'local') throw failure()
+  return { args, command, env }
+}
+
+export function execute(worker, req, { timeout = 3500, mode = 'local' } = {}) {
+  const { args, command, env } = runner(mode)
   // No filesystem grants, inherited secrets, open DB handles, request headers or player IDs.
   const source = 'globalThis.nanInput=JSON.parse(' + JSON.stringify(JSON.stringify(req)) + ');\n' + worker
   return new Promise((resolve, reject) => {
@@ -116,22 +132,107 @@ export function execute(worker, req, { timeout = 3500, mode = 'local' } = {}) {
   })
 }
 
+// Keep a single isolated child per live match and release digest. No handles
+// or identities cross the process boundary. A stalled child cannot block the DB.
+const bootstrap = `
+import {createInterface} from 'node:readline'
+let ready=false
+for await (const line of createInterface({input:process.stdin})) {
+ if(!ready){
+   globalThis.nanInput={op:'stream'}
+   await import('data:text/javascript;base64,'+line)
+   ready=true
+ } else {
+   const reply=globalThis.nanFrame(JSON.parse(line))
+   process.stdout.write(JSON.stringify(reply)+'\\n')
+ }
+}`
+export function stream(worker, { mode = 'local', timeout = 3500 } = {}, onExit = () => {}) {
+  const { command, args, env } = runner(mode, true)
+  args.splice(-1, 1, '-e', bootstrap)
+  const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'ignore'], env, windowsHide: true })
+  let pending,
+    dead = false,
+    timer
+  function close() {
+    if (dead) return
+    dead = true
+    clearTimeout(timer)
+    onExit()
+    child.kill('SIGKILL')
+    pending?.reject(failure())
+    pending = null
+  }
+  child.on('error', close).on('close', close)
+  child.stdin.on('error', close)
+  child.stdout.on('error', close).on('data', (part) => {
+    if (!pending || (pending.size += part.length) > 2 * 1024 * 1024) return close()
+    pending.chunks.push(part)
+    if (!part.includes(10)) return
+    const { resolve, reject, req, chunks } = pending
+    pending = null
+    clearTimeout(timer)
+    timer = setTimeout(close, 4000).unref()
+    try {
+      resolve(decode(Buffer.concat(chunks).toString('utf8'), req))
+    } catch (e) {
+      reject(e)
+      close()
+    }
+  })
+  child.stdin.write(Buffer.from(worker).toString('base64') + '\n')
+  return {
+    close,
+    get busy() {
+      return !!pending
+    },
+    run(req) {
+      return new Promise((resolve, reject) => {
+        if (dead || pending) return reject(failure())
+        pending = { resolve, reject, req, chunks: [], size: 0 }
+        clearTimeout(timer)
+        timer = setTimeout(close, timeout)
+        child.stdin.write(JSON.stringify(req) + '\n')
+      })
+    },
+  }
+}
+
 // A rules request aborts the initial transaction. After the worker returns we re-run all
 // guards and compare the entire input, including hidden moves which don't advance window.
 class Pending {
-  constructor(id, key, worker, input) {
-    Object.assign(this, { id, key, worker, input })
+  constructor(id, key, worker, input, scope) {
+    Object.assign(this, { id, key, worker, input, scope })
   }
 }
 export function createRuntime(db, { mode = process.env.NAN_RUNNER || 'local', timeout, run = execute } = {}) {
   const running = new Map()
-  return async function transact(fn) {
+  const pool = new Map()
+  function frame(job) {
+    if (!pool.has(job.scope)) {
+      if (pool.size >= 12) {
+        const idle = Array.from(pool.values()).find((p) => !p.busy)
+        ensure(idle, 'RULE_BUSY', '实时服务繁忙', 429)
+        idle.close()
+      }
+      pool.set(
+        job.scope,
+        stream(job.worker, { mode, timeout }, () => pool.delete(job.scope)),
+      )
+    }
+    return pool.get(job.scope).run(job.input)
+  }
+  transact.close = () => {
+    for (const p of pool.values()) p.close()
+  }
+  return transact
+  async function transact(fn) {
     const cached = new Map()
     let generation
     for (let attempt = 0; attempt <= 12; attempt++) {
       try {
         return db.transaction(() =>
-          fn((g, input) => {
+          fn((g, input, match) => {
             const row = db.one(
               'SELECT e.paused,r.digest,o.revision FROM engines e JOIN releases r USING(game,version) JOIN game_ops o ON o.game=e.game WHERE e.game=? AND e.version=?',
               g.id,
@@ -140,7 +241,7 @@ export function createRuntime(db, { mode = process.env.NAN_RUNNER || 'local', ti
             ensure(row && !row.paused, 'RULE_UNAVAILABLE', '该版本规则服务已暂停或未安装', 503)
             generation ??= row.revision
             ensure(generation === row.revision, 'RELEASE_CHANGED', '维护状态已变化，请刷新')
-            const key = hash(JSON.stringify([g.id, g.version, row.digest, input]))
+            const key = hash(JSON.stringify([g.id, g.version, row.digest, match, input]))
             if (cached.has(key)) return cached.get(key)
             ensure((running.get(g.id) ?? 0) < 4, 'RULE_BUSY', '这款游戏正在处理其他请求，请稍后重试', 429)
             const { worker } = db.one(
@@ -148,14 +249,17 @@ export function createRuntime(db, { mode = process.env.NAN_RUNNER || 'local', ti
               g.id,
               g.version,
             )
-            throw new Pending(g.id, key, worker, input)
+            throw new Pending(g.id, key, worker, input, match && match + row.digest)
           }),
         )
       } catch (job) {
         if (!(job instanceof Pending)) throw job
         running.set(job.id, (running.get(job.id) ?? 0) + 1)
         try {
-          cached.set(job.key, await run(job.worker, job.input, { mode, timeout }))
+          cached.set(
+            job.key,
+            await (job.scope && run === execute ? frame(job) : run(job.worker, job.input, { mode, timeout })),
+          )
         } finally {
           const left = running.get(job.id) - 1
           if (left) running.set(job.id, left)

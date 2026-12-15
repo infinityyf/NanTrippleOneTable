@@ -90,13 +90,58 @@ function wakeBots(db, match, now, seat = null) {
 
 function applyAction({ db, compute, notify, now }, game, m, seats, actor, action) {
   const before = projections(db, compute, game, m, seats)
-  const { state, views, out } = compute(game, {
+  const step = compute(game, {
     op: 'act',
     state: JSON.parse(m.state),
     seats,
     seat: actor,
     action,
   })
+  return commit({ db, notify, now }, game, m, seats, step, actor, before)
+}
+
+// The server owns the clock. Every replay of the runtime transaction
+// rechecks the release, active match, seat grants and pending receipts.
+export function applyFrame(c, match, commands) {
+  const { db, compute, now } = c
+  const m = db.one(
+    'SELECT m.* FROM matches m JOIN match_clocks f ON m.id=f.match WHERE m.id=? AND m.ended IS NULL',
+    match,
+  )
+  ensure(m, 'ENDED', '对局已经结束')
+  admit(db, m.game, { continuing: true, now: Date.now() })
+  const game = release(db, m.game, m.version)
+  ensure(game.realtime === 1, 'INVALID', '当前版本未启用实时模式')
+  const seats = seatList(db, m.id)
+  const inputs = commands.map(({ seat, action, received }) => ({ seat, action, received }))
+  const step = compute(game, { op: 'frame', seats, state: JSON.parse(m.state), inputs, now }, m.id)
+  const { ack } = commit(c, game, m, seats, step)
+  for (const cmd of commands) {
+    cmd.ack = { commandId: cmd.commandId, ...ack }
+    db.run(
+      'INSERT INTO receipts VALUES(?,?,?,?,?)',
+      m.id,
+      cmd.user,
+      cmd.commandId,
+      cmd.fingerprint,
+      JSON.stringify(cmd.ack),
+    )
+  }
+}
+
+function commit({ db, notify, now }, game, m, seats, { state, views, out }, actor, before) {
+  const frame = actor === undefined
+  if (out.running) {
+    ensure(game.realtime === 1 && !out.private && !out.scores && !frame, 'BAD_RESULTS', '无效时钟切换', 502)
+    ensure(
+      db.one('SELECT count(*) n FROM match_clocks').n < 12,
+      'RULE_BUSY',
+      '实时对局容量已满，请稍后再试',
+      429,
+    )
+    db.run('INSERT INTO match_clocks VALUES(?)', m.id)
+    db.run('UPDATE match_bots SET ticket=NULL,due=NULL WHERE match=?', m.id)
+  }
   const serialized = validateState(state)
   if (out.private) {
     for (const [index, seat] of [null, ...seats].entries()) {
@@ -136,8 +181,8 @@ function applyAction({ db, compute, notify, now }, game, m, seats, actor, action
     )
     finish(db, m, 'finished', now)
   }
-  if (!ack.finished && game.bot) wakeBots(db, m.id, now, out.private ? actor : null)
-  if (!out.private) notify.room(m.room)
+  if (!frame && !out.running && !ack.finished && game.bot) wakeBots(db, m.id, now, out.private ? actor : null)
+  if (!out.private && (!frame || ack.finished)) notify.room(m.room)
   return { ack, private: out.private }
 }
 
@@ -233,7 +278,7 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute }) 
     return { controller }
   }
   ensure(p, 'SPECTATOR', '观众没有此权限', 403)
-  if (op === 'matches/receipt' || op === 'matches/act') {
+  if (op === 'matches/receipt' || op === 'matches/act' || op === 'matches/input') {
     const prior = db.one(
       'SELECT * FROM receipts WHERE match=? AND uid=? AND command=?',
       m.id,
@@ -245,12 +290,19 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute }) 
       return JSON.parse(prior.ack)
     }
     ensure(controls, 'CONTROL_LOST', '此席位已由其他页面接管', 403)
-    const fingerprint = hash(JSON.stringify([b.window, canonical(b.action)]))
+    const live = op === 'matches/input'
+    const fingerprint = hash(JSON.stringify([live ? 'input' : b.window, canonical(b.action)]))
     if (prior) {
       ensure(prior.fingerprint === fingerprint, 'ID_REUSED', '同一命令编号对应不同内容')
       return JSON.parse(prior.ack)
     }
     ensure(!m.ended, 'ENDED', '对局已结束')
+    const clock = db.one('SELECT 1 FROM match_clocks WHERE match=?', m.id)
+    if (live) {
+      ensure(clock && game.realtime === 1, 'NO_CLOCK', '对局未启动实时模式')
+      return { user, seat: p.seat, commandId: b.commandId, fingerprint, action: b.action }
+    }
+    ensure(!clock, 'CLOCK_ACTIVE', '对局已启用实时输入')
     ensure(m.window === b.window, 'STALE_WINDOW', '局面已更新，请重新选择')
     const step = applyAction({ db, compute, notify, now }, game, m, seatList(db, m.id), p.seat, b.action)
     const ack = { commandId: b.commandId, ...step.ack }

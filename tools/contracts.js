@@ -109,6 +109,7 @@ output(
         events: 'catalog',
         modes: ['online', 'draining', 'maintenance', 'offline'],
       },
+      realtime: { format: 1, operation: 'frame', sdkMethod: 'input', stepMs: 50, maxMessageBytes: 2048 },
       bots: { format: 1, endpoint: '/api/v1/rooms/bot', operation: 'bot' },
       drivers: [],
       releaseSchema: '/release.schema.json',

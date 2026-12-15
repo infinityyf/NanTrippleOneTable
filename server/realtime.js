@@ -1,0 +1,166 @@
+import { z } from 'zod'
+import { dispatch } from './lobby.js'
+import { applyFrame } from './matches.js'
+import { principal, ensure, Problem } from './security.js'
+
+const message = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('watch'), controller: z.uuid().nullable() }),
+  z.strictObject({
+    type: z.literal('input'),
+    controller: z.uuid(),
+    commandId: z.uuid(),
+    action: z.record(z.string(), z.json()),
+  }),
+])
+function send(ws, data) {
+  if (ws.readyState !== 1) return
+  if (ws.bufferedAmount > 262144) return ws.terminate()
+  ws.send(JSON.stringify(data))
+}
+function reply({ ws, b }, result, e) {
+  const error =
+    e instanceof Problem
+      ? { code: e.code, message: e.message }
+      : { code: 'RULE_UNAVAILABLE', message: '实时服务暂不可用' }
+  send(ws, { type: 'inputAck', commandId: b.commandId, ...(e ? { error } : { result }) })
+}
+
+// Only authenticated, match-scoped connections opt in. A socket never chooses a
+// seat. HTTP and live requests use the same room, admission and controller guards.
+export function realtime({ db, transact, batch, limit }) {
+  const watching = new Map(),
+    queued = new Map(),
+    busy = new Map(),
+    retry = new Map()
+  function request({ ws, b }, op) {
+    const { key, user } = ws
+    ensure(principal(db, key) === user, 'UNAUTHORIZED', '请先登录', 401)
+    return dispatch({ db, user, key, b, op, now: Date.now() })
+  }
+  function snapshot(ws) {
+    try {
+      const view = request({ ws, b: { matchId: ws.match, controller: ws.controller } }, 'matches/view')
+      ensure(view.game.realtime === 1, 'INVALID', '未启用实时模式')
+      send(ws, { type: 'snapshot', view })
+      return true
+    } catch {
+      ws.close(1008)
+      return false
+    }
+  }
+  function connect(ws, user, match) {
+    ws.user = user
+    ws.match = match
+    ws.on('close', () => {
+      const group = watching.get(match)
+      group?.delete(ws)
+      if (!group?.size) watching.delete(match)
+    })
+    ws.on('message', (bytes, binary) => {
+      let item
+      try {
+        if (!match || binary) return ws.close(1008)
+        limit('live:' + user, 1800)
+        const { type, ...fields } = message.parse(JSON.parse(bytes.toString()))
+        if (type === 'watch') {
+          ws.controller = fields.controller
+          if (!snapshot(ws)) return
+          if (!watching.has(match)) watching.set(match, new Set())
+          watching.get(match).add(ws)
+          return
+        }
+        item = { ws, b: { ...fields, matchId: match }, received: Date.now() }
+        ensure(
+          watching.get(match)?.has(ws) && ws.controller === fields.controller,
+          'CONTROL_LOST',
+          '请先订阅当前席位',
+          403,
+        )
+        const check = request(item, 'matches/input')
+        if (check.window !== undefined) return reply(item, check)
+        const entries = queued.get(match) ?? []
+        ensure(entries.filter((e) => e.ws.user === user).length < 12, 'RULE_BUSY', '输入队列已满', 429)
+        entries.push(item)
+        queued.set(match, entries)
+      } catch (e) {
+        if (item) reply(item, null, e)
+        else ws.close(1008)
+      }
+    })
+  }
+  async function advance(match, now) {
+    const entries = queued.get(match) ?? []
+    queued.delete(match)
+    let notify
+    try {
+      const results = await transact((compute) => {
+        notify = batch()
+        const commands = new Map()
+        const replies = entries.map((item) => {
+          try {
+            const cmd = request(item, 'matches/input')
+            if (cmd.window !== undefined) return { ack: cmd }
+            const key = cmd.user + cmd.commandId
+            const prior = commands.get(key)
+            if (prior) {
+              ensure(prior.fingerprint === cmd.fingerprint, 'ID_REUSED', '同一命令编号对应不同内容')
+              return prior
+            }
+            cmd.received = item.received
+            commands.set(key, cmd)
+            return cmd
+          } catch (error) {
+            return { error }
+          }
+        })
+        applyFrame({ db, compute, notify, now }, match, [...commands.values()])
+        return replies
+      })
+      retry.delete(match)
+      for (const ws of watching.get(match) ?? []) snapshot(ws)
+      for (const [i, r] of results.entries()) reply(entries[i], r.ack, r.error)
+      notify.flush()
+    } catch (e) {
+      for (const item of entries) reply(item, null, e)
+      if (e.code !== 'RULE_BUSY') {
+        if (!retry.has(match)) console.warn('clock paused', e.code ?? 'RULE_UNAVAILABLE')
+        retry.set(match, Date.now() + 1000)
+      }
+    }
+  }
+  const tick = () => {
+    const now = Date.now()
+    const active = new Set(db.all('SELECT match FROM match_clocks').map((r) => r.match))
+    for (const [id, items] of queued)
+      if (!active.has(id)) {
+        queued.delete(id)
+        for (const item of items) reply(item, null, new Problem(409, 'ENDED', '对局已经结束'))
+      }
+    for (const id of retry.keys()) if (!active.has(id)) retry.delete(id)
+    // Limit simultaneous jobs while giving each admitted match a turn.
+    const todo = [...active].filter((id) => !busy.has(id) && !(retry.get(id) > now))
+    function next() {
+      const match = todo.shift()
+      if (!match || closed || busy.has(match)) return
+      busy.set(
+        match,
+        advance(match, Date.now()).finally(() => {
+          busy.delete(match)
+          next()
+        }),
+      )
+    }
+    for (let i = busy.size; i < 3; i++) next()
+  }
+  let closed = false
+  const timer = setInterval(tick, 50).unref()
+  return {
+    connect,
+    async close() {
+      closed = true
+      clearInterval(timer)
+      await Promise.allSettled(busy.values())
+      transact.close()
+    },
+  }
+}

@@ -101,14 +101,14 @@ renderFromSnapshot 和 setOfflineIndicator 由游戏提供。完整可运行页�
 
 view.me.id 是游戏内稳定代号。me.seat 从 1 开始，旁观者为 null。players 按开局顺序列出实际坐下的人，中间可能有空席。不要依赖数组下标等于席位。canAct 表示当前页面有提交权，仍需遵守本轮规则。status 取 active、finished、aborted。results 在结束后给出按席位的分数，中止分数为 null。
 
-每次提交携带当前决策窗口。暗选中某位玩家先选，不改变其他人的窗口，服务器只向本人通知。等所有人选择完成后才一起揭示。棋类和骰子动作公开更新后窗口递增。若收到 STALE_WINDOW，重新取视图并让玩家确认，不能把旧意图直接应用到新局面。
+常规 act 提交携带当前决策窗口。暗选中某位玩家先选，不改变其他人的窗口，服务器只向本人通知。等所有人选择完成后才一起揭示。棋类和骰子动作公开更新后窗口递增。若收到 STALE_WINDOW，重新取视图并让玩家确认，不能把旧意图直接应用到新局面。
 
 ## 6　自定义桌规
 
 在游戏自己的工程目录中用 [规则类型](../sdk/driver.d.ts) 约束新游戏。Skill 内置的 `scripts/new-game.mjs` 可在不存在的新目录创建一套可运行工程。使用 `game.json` 声明 id、version、name、description、genre、driver 和 sdk。自定义规则的 driver 在自身版本内解析。静态和外站项目只能复用公共模板。清单 theme 可选 cards、stones 或 cubes。不要在平台中注册分支、图案或导入路径。
 
 1. 使用 setup({seats}) 初始化，reduce(state,{seat,action}) 执行规则，project(state,seat) 分别生成观众和每席视图。未公开信息留在完整局面中。人数范围 1 至 12。action 与 view 需要明确约束，示例适配器使用 Zod。
-2. 规则入口是单文件 ESM。每次调用读取 globalThis.nanInput。op=setup 有 seats，op=project 另有 state，op=act 再有 seat 和 action。仅向 stdout 输出一个 JSON 对象 `{state,views,out}` 或 `{error:{code,message}}`。views 顺序为观众、再按实际升序席位。out 取 `{}`、`{private:true}` 或 `{scores:[...]}`。私密动作不能改变其他视图。分数按 seats 顺序给安全整数。规则无持久进程和外部副作用。
+2. 规则入口是单文件 ESM。每次调用读取 globalThis.nanInput。op=setup 有 seats，op=project 另有 state，op=act 再有 seat 和 action。仅向 stdout 输出一个 JSON 对象 `{state,views,out}` 或 `{error:{code,message}}`。views 顺序为观众、再按实际升序席位。out 取 `{}`、`{private:true}` 或 `{scores:[...]}`。私密动作不能改变其他视图。分数按 seats 顺序给安全整数。规则恢复只依赖状态，禁止外部副作用。
 3. 在自己的目录构建 dist/release.json。格式见 [发布包 Schema](release.schema.json)。format 为 1，manifest 无 entry，files 为静态文件，worker 为规则源码，contract 为 min、max 和 action、view 两份 JSON Schema。JSON 最大 2 MiB。可选顶层 resources 字段引用同目录下的资源文件，校验和缓存规则见[资源包](resources.md)。正式版本不可覆盖。浏览器 SDK 副本可以直接打入 client.js。
 4. 按 [工程边界](boundaries.md) 完成测试、签名和交付。维护者按游戏 ID 验签并暂存，预检后按[单款发布流程](game-updates.md)开放。候选版本不提供公开契约。正式开放后根据发现文档 contract 读取精确版本契约。公开模板在运行实例动态列出，离线基础 OpenAPI 不包含已安装的游戏数据。
 
@@ -123,3 +123,9 @@ view.me.id 是游戏内稳定代号。me.seat 从 1 开始，旁观者为 null�
 1. 核对分配 ID、目标大厅的 `updates`、`resources` 和 `releaseSchema`。只在本项目安装依赖、构建和测试。用接入 Skill 的 `check.mjs` 按 `release`、`static` 或 `external` 检查对应产物。
 2. 自定义规则工程对新版本声明 `compatibility.saveSchema` 和经验证的 `compatibility.reads`。已有旧包可保留原签名字节。验证双向读取或写清回退限制，无个人存档也要说明。维护者负责数据库操作。
 3. 在隔离宿主验证客户端握手、实际动作、重复回执、观众和私牌、失控、重连、结算、维护回房和回退。记录版本、摘要、预期与实测、资源授权、风险及未验证项。静态检查、单机预览和服务端开局预检各自只覆盖一部分。
+
+## 实时规则扩展 v1
+
+发现文档声明 realtime.format=1 后，候选包可选 contract.realtime=1。开局仍走 act，返回 `{running:true}` 激活服务端时钟并接管机器人推进。帧入口收到 globalThis.nanInput.op 为 stream 时只注册同步函数 globalThis.nanFrame。函数输入 `{op:"frame",seats,state,now,inputs:[{seat,action,received}]}` 中的时间均为服务端毫秒，返回 `{state,views,out}`。out 只能为空或包含最终 scores。预检会对初始态发送空批，运行时空批也必须推进时钟。逐条校验输入并丢弃异常和过期样本，一个无效动作不能拖住全局。限制失联输入的有效期，禁止用客户端时间、坐标或包数决定速度。
+
+客户端检查 game.realtime 后使用 sdk.input(action,commandId)，订阅 onView，控制权丢失后清空预测。重复使用同一编号只允许重试完全相同的动作。服务器直接推个人投影，输入和显示避免依赖每次回执后再轮询。降级依赖旧版 act 的游戏不受影响。验收包括同时输入、私密视图、断线、接管、重启、超时、重复回执及结算，见 tests/realtime.test.js。
