@@ -19,7 +19,7 @@ export class Room {
     this.window=1
     const previous=this.state?.mapId
     this.state=driver.setup({seats:[1]})
-    if(previous)driver.reduce(this.state,{seat:1,action:{type:'map',mapId:previous}})
+    if(previous)driver.reduce(this.state,{seat:1,hostSeat:1,action:{type:'map',mapId:previous}})
     this.receipts=new Map()
     this.seats()
   }
@@ -31,9 +31,11 @@ export class Room {
       used.add(seat)
       m.user={id:'T'+(1000+seat),name:names[seat-1],avatar:seat-1,seat}
     }
+    if(!this.members.has(this.hostKey))this.hostKey=[...this.members].find(([,m])=>m.user.seat!==null)?.[0]
     if(used.size)setSeats(this.state,this.players.map(p=>p.seat),true)
     this.window++
   }
+  get hostSeat(){return this.members.get(this.hostKey)?.user.seat??null}
   get players(){
     return [...this.members.values()].map(m=>m.user).filter(p=>p.seat!==null).sort((a,b)=>a.seat-b.seat)
   }
@@ -77,7 +79,7 @@ export class Room {
     const s=this.state, me=c.member.user, players=this.players, result=s.phase==='over'?scores(s):null
     return {
       matchId:this.matchId,roomId:this.id,game:this.game,gameId:this.game.id,version:this.game.version,
-      window:this.window, me,players,canAct:me.seat!==null && c.member.socket===c.socket && !result,
+      window:this.window, hostSeat:this.hostSeat,me,players,canAct:me.seat!==null && c.member.socket===c.socket && !result,
       status:result?'finished':'active',data:project(s,me.seat),
       results:result?players.map(p=>({seat:p.seat,score:result[s.actors.findIndex(a=>a.seat===p.seat)]})):[],
     }
@@ -102,7 +104,7 @@ export class Room {
     if(body.window!==this.window)return error('STALE_WINDOW','房间状态已更新')
     const parsed=driver.action.safeParse(body.action)
     if(!parsed.success)return error('INVALID','无效动作')
-    try{driver.reduce(this.state,{seat,action:parsed.data})}
+    try{driver.reduce(this.state,{seat,hostSeat:this.hostSeat,action:parsed.data})}
     catch(e){if(e.rejected)return error(e.code,e.message);throw e}
     // A preview window stays open to simultaneous inputs until the phase changes.
     if(['start','map'].includes(parsed.data.type))this.window++

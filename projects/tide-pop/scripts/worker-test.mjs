@@ -5,7 +5,7 @@ const release=JSON.parse(readFileSync('dist/release.json','utf8'))
 const seats=[2,4,7]
 let calls=0
 function invoke(input){
-  const text='globalThis.nanInput='+JSON.stringify({seats,...input})+';\n'+release.worker
+  const text='globalThis.nanInput='+JSON.stringify({seats,hostSeat:seats[0],...input})+';\n'+release.worker
   const child=spawnSync(process.execPath,['--permission','--max-old-space-size=64','--input-type=module'],{input:text,encoding:'utf8',timeout:3500,maxBuffer:2097152})
   assert.equal(child.status,0,child.error?.message||child.stderr.slice(-1000))
   calls++
@@ -32,6 +32,9 @@ assert.equal(act(4,{type:'start',fill:false}).error.code,'START')
 assert.equal(act(2,{type:'input',dir:5,drop:true}).error.code,'INVALID')
 assert.equal(act(4,{type:'map',mapId:2}).error.code,'MAP_LOCKED')
 assert.equal(act(2,{type:'map',mapId:20}).error.code,'INVALID')
+assert.equal(invoke({op:'act',state,seat:2,hostSeat:4,action:{type:'start',fill:false}}).error.code,'START')
+assert.equal(invoke({op:'act',state,seat:4,hostSeat:4,action:{type:'map',mapId:11}}).state.mapId,11)
+assert.equal(invoke({op:'act',state,seat:4,hostSeat:4,action:{type:'start',fill:false}}).out.running,true)
 const layouts=new Set()
 for(let mapId=0;mapId<20;mapId++){
   const selected=act(2,{type:'map',mapId})

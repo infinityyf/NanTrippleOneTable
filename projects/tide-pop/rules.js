@@ -59,9 +59,10 @@ export default {
     bombs:z.array(z.strictObject({pos,seat,range:uint,due:uint})),
     events:z.array(effect),history:z.array(effect).check(z.maxLength(3))
   }),
-  setup({seats,bots=[]}) {
+  setup({seats,bots=[],hostSeat}) {
     ensure(seats.length>0 && seats.length<=4 && seats.every((v,i)=>Number.isInteger(v)&&v>0&&v<=12&&(!i||seats[i-1]<v)), 'SEATS','席位无效')
     ensure(bots.every(n=>seats.includes(n))&&new Set(bots).size===bots.length,'SEATS','机器人席位无效')
+    if(hostSeat===null)ensure(bots.length===seats.length,'HOST_SEAT','请房主先入座，或将房主转让给已入座玩家')
     const state=create(seats,randomInt(0x100000000))
     if(bots.length){
       state.bots=bots
@@ -86,15 +87,18 @@ export default {
     advance(s,now)
     return s.phase==='over'?{scores:scores(s).slice(0,s.actors.filter(a=>a.seat>0).length)}:{}
   },
-  reduce(s,{seat,action}) {
+  reduce(s,{seat,hostSeat,action}) {
     const p=s.actors.find(a=>a.seat===seat && seat>0)
     ensure(p,'SEAT','旁观者不能操作')
     ensure(s.phase!=='over','FINISHED','本局已结束')
-    const first=s.actors.find(a=>a.seat>0&&!s.bots?.includes(a.seat))??s.actors[0]
+    // The host can change without a new decision window. Trust only this
+    // invocation's host context, never a player's action or the roster order.
+    const host=seat===hostSeat&&!s.bots?.includes(seat)
+    const autoStart=s.bots?.[0]===seat&&s.actors.every(a=>a.seat<0||s.bots.includes(a.seat))
     if(s.bots?.includes(seat))ensure(['start','pulse'].includes(action.type),'SEAT','电脑只由模拟时钟控制')
     const now=Date.now()
     if(action.type==='map'){
-      ensure(s.phase==='waiting' && p===first,'MAP_LOCKED','仅房主可在开局前选择地图')
+      ensure(s.phase==='waiting'&&host,'MAP_LOCKED','仅房主可在开局前选择地图')
       if(action.mapId!==s.mapId){
         const seats=s.actors.filter(a=>a.seat>0).map(a=>a.seat)
         Object.assign(s,create(seats,s.seed,action.mapId))
@@ -103,7 +107,7 @@ export default {
       return {}
     }
     if(action.type==='start'){
-      ensure(s.phase==='waiting' && p===first,'START','由首位玩家开始对战')
+      ensure(s.phase==='waiting'&&(host||autoStart),'START','仅房主可以开始游戏')
       setSeats(s,s.actors.filter(a=>a.seat>0).map(a=>a.seat),!s.bots?.length&&action.fill)
       begin(s,now)
       return {running:true}

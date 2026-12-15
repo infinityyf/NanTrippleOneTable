@@ -1,4 +1,6 @@
 import type { ZodType } from 'zod'
+/** Supplied by the server on each operation. null if the room host is not a participant. */
+export type HostContext = { hostSeat?: number | null }
 /** Server side only. Runs in isolation. The platform commits accepted results separately. */
 export interface RuleDriver<State, Action, View> {
   min: number
@@ -10,13 +12,13 @@ export interface RuleDriver<State, Action, View> {
   /** realtime:1. Validate each command independently. All times are server milliseconds. */
   frame?(
     state: State,
-    batch: { now: number; inputs: { seat: number; received: number; action: unknown }[] },
+    batch: HostContext & { now: number; inputs: { seat: number; received: number; action: unknown }[] },
   ): { scores?: number[] }
-  setup(context: { seats: number[]; bots?: number[] }): State
+  setup(context: HostContext & { seats: number[]; bots?: number[] }): State
   project(state: State, seat: number | null): View
   /** Mutate only state. Private responses must leave every other view unchanged. */
   reduce(
     state: State,
-    command: { seat: number; action: Action },
+    command: HostContext & { seat: number; action: Action },
   ): { private?: false; running?: true; scores?: number[] } | { private: true; scores?: never }
 }

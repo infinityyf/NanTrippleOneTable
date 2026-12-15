@@ -24,6 +24,8 @@ export interface GameView<T> {
   }
   me: Player
   players: Player[]
+  /** Current seated room host. null for an unseated host, absent on older hosts. Never infer from order. */
+  hostSeat?: number | null
   status: 'active' | 'finished' | 'aborted'
   canAct: boolean
   data: T

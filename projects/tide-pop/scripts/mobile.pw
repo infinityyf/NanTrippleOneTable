@@ -8,7 +8,7 @@ async page=>{
     const f=phone.frameLocator('iframe')
     await phone.goto('http://127.0.0.1:24390/')
     const shot=async name=>phone.screenshot({path:'output/playwright/'+name+'.png'})
-    const start=f.getByRole('button',{name:'开始对战'})
+    const start=f.getByRole('button',{name:'开始游戏'})
     await start.waitFor()
     await f.getByRole('button',{name:/海盐小鲨/}).tap()
     await f.getByText('座位 1　·　头像编号 0').waitFor({timeout:2000})

@@ -49,7 +49,7 @@ export async function lab(n,lane,base){
     peak=Math.max(++busy,peak)
     const start=performance.now()
     try{
-      const text='globalThis.nanInput='+JSON.stringify({seats,...input})+';\n'+pkg.worker
+      const text='globalThis.nanInput='+JSON.stringify({seats,hostSeat:seats[0],...input})+';\n'+pkg.worker
       const child=spawn(process.execPath,['--permission','--max-old-space-size=64','--input-type=module'],{timeout:3500,windowsHide:true})
       child.stdin.end(text)
       let result=''
@@ -66,7 +66,7 @@ export async function lab(n,lane,base){
   }
   let committed=await invoke({op:'setup'})
   const view=seat=>({window,gameId:'tide-pop',roomId:'bench',matchId:'bench',version:pkg.manifest.version,
-    status:committed.out.scores?'finished':'active',me:players[seat-1],players,canAct:!committed.out.scores,
+    status:committed.out.scores?'finished':'active',me:players[seat-1],players,hostSeat:1,canAct:!committed.out.scores,
     results:[],data:committed.views[seat]})
   const error=code=>({error:{code,message:code}})
   async function call(seat,method,body){

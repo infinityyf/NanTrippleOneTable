@@ -1,7 +1,7 @@
 async page=>{
   const game=page.frameLocator('iframe')
   await page.goto('http://127.0.0.1:24390/')
-  await game.getByRole('button',{name:'开始对战'}).click()
+  await game.getByRole('button',{name:'开始游戏'}).click()
   await game.getByText('GO!',{exact:true}).waitFor({timeout:5000})
   const board=game.locator('#board')
   // Sample the actual player sprite on the canvas, not the discrete grid state.

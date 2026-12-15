@@ -70,7 +70,7 @@ export function mapButton(id,canChoose,pending) {
   if(trigger.dataset.key===key)return
   trigger.dataset.key=key
   trigger.querySelector('span').textContent=level.name
-  trigger.querySelector('b').textContent=canChoose?'选图':'说明'
+  trigger.querySelector('b').textContent=canChoose?'选择地图':'说明'
   trigger.setAttribute('aria-label',(canChoose?'选择地图':'地图说明')+' · '+level.name)
   trigger.title=level.tip
   $('#board').setAttribute('aria-label',level.name+'竞技场，'+level.tip+'方向键或 WASD 移动，空格放水弹')

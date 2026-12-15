@@ -13,7 +13,7 @@ async page=>{
   try{
     await page.setViewportSize({width:1440,height:900})
     await page.goto(base)
-    await button(page,'开始对战').waitFor()
+    await button(page,'开始游戏').waitFor()
     await guest.goto(page.url())
     await button(guest,/地图说明 · 椰风岛/).waitFor()
     await choose()
@@ -55,7 +55,7 @@ async page=>{
     await choose()
     await shot(page,'atlas-small')
     await button(page,/03 双月星港/).click()
-    await button(page,/^开始对战$/).click()
+    await button(page,/^开始游戏$/).click()
     await button(page,'仅真人对战').click()
     await button(page,'地图说明 · 双月星港').waitFor({timeout:2000})
     spec=await page.context().newPage()

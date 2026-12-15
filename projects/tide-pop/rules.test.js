@@ -42,9 +42,9 @@ test('拒绝人数、席位、未知动作及客户端时间和坐标',()=>{
   for(const action of [{type:'input',dir:9,drop:true},{type:'input',dir:2,drop:true,pos:8},{type:'pulse',clock:123},{type:'reset'}])
     assert.equal(driver.action.safeParse(action).success,false)
 })
-test('仅首位玩家可开局，单人有电脑，真人可以选择纯双人',()=>{
+test('仅入座房主可开局，单人有电脑，真人可以选择纯双人',()=>{
   const seats=[2,4],state=driver.setup({seats})
-  const act=seat=>run(driver,{op:'act',seats,state,seat,action:{type:'start',fill:false}})
+  const act=seat=>run(driver,{op:'act',seats,state,seat,hostSeat:2,action:{type:'start',fill:false}})
   for(const seat of [4,null,1,-3])assert.ok(act(seat).error)
   const res=act(2)
   assert.equal(res.state.actors.length,2)
@@ -520,8 +520,8 @@ test('首席 AI 等待真人选图，指定的空席不自动补齐，实际席�
   const seats=[1,4],bots=[1]
   const setup=run(driver,{op:'setup',seats,bots})
   assert.equal(run(driver,{op:'bot',seat:1,seats,view:setup.views[1]}).action,null)
-  const map=run(driver,{op:'act',seats,state:setup.state,seat:4,action:{type:'map',mapId:2}})
-  const r=run(driver,{op:'act',seats,state:map.state,seat:4,action:{type:'start',fill:true}})
+  const map=run(driver,{op:'act',seats,state:setup.state,seat:4,hostSeat:4,action:{type:'map',mapId:2}})
+  const r=run(driver,{op:'act',seats,state:map.state,seat:4,hostSeat:4,action:{type:'start',fill:true}})
   assert.deepEqual(r.views[0].actors.map(p=>p.seat),seats)
   assert.deepEqual(r.views[0].bots,bots)
   assert.equal(run(driver,{op:'bot',seats,seat:1,view:r.views[1]}).action.type,'pulse')
@@ -545,4 +545,38 @@ test('全机器人席位可自动开局，只有一个时钟发送者',()=>{
   steps(played.state,LIMIT+60)
   assert.equal(played.state.phase,'over')
   assert.ok(played.state.actors.every(a=>a.moveAt>0))
+})
+
+test('房主可以在末席，首席真人、机器人、旁观者及旧房主无选图和开局权',()=>{
+  const seats=[1,2,4],bots=[1]
+  const start={type:'start',fill:false},map={type:'map',mapId:13}
+  const setup={op:'setup',seats,bots}
+  assert.equal(run(driver,{...setup,hostSeat:null}).error.code,'HOST_SEAT')
+  const {state}=run(driver,{...setup,hostSeat:4})
+  const act=(seat,hostSeat,action,s=state)=>run(driver,{op:'act',state:s,seats,seat,hostSeat,action})
+  for(const action of [map,start]){
+    for(const seat of [1,2,null])assert.ok(act(seat,4,action).error)
+    for(const hostSeat of [null,undefined,2])assert.ok(act(4,hostSeat,action).error)
+    assert.ok(act(1,1,action).error)
+    assert.equal(act(2,4,{...action,hostSeat:2}).error.code,'INVALID')
+  }
+  const selected=act(4,4,map)
+  assert.ok(selected.views.every(v=>v.mapId===13))
+  assert.equal(act(4,2,start,selected.state).error.code,'START')
+  const played=act(2,2,start,selected.state)
+  assert.equal(played.out.running,true)
+  assert.equal(played.state.mapId,13)
+  assert.equal(act(2,2,map,played.state).error.code,'MAP_LOCKED')
+})
+test('预览房主离开后转让，新加入者补坐 1 号位不会夺权',()=>{
+  const r=new Room('local',{id:'tide-pop'})
+  const a=r.join({},'a'),b=r.join({},'b')
+  r.leave(a,true)
+  const c=r.join({},'c')
+  assert.equal(r.view(c).me.seat,1)
+  assert.equal(r.view(c).hostSeat,2)
+  const map=p=>r.call(p,'act',{action:{type:'map',mapId:8},commandId:randomUUID(),window:r.window})
+  assert.equal(map(c).error.code,'MAP_LOCKED')
+  assert.ok(map(b).result)
+  assert.equal(r.view(c).data.mapId,8)
 })

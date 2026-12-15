@@ -11,7 +11,7 @@ async page=>{
     await p.addInitScript(()=>{
       if(window!==top||location.pathname!=='/contract-check')return
       const players=[{seat:2,id:'game-stable-22',name:'盐汽水',avatar:7},{seat:4,id:'game-stable-40',name:'岛民零号',avatar:0}]
-      const view={gameId:'tide-pop',version:'1.4.0',matchId:'fixture',roomId:'fixture-room',window:5,canAct:true,
+      const view={gameId:'tide-pop',version:'1.4.1',matchId:'fixture',roomId:'fixture-room',window:5,canAct:true,
         status:'active',players,me:{...players[1]},results:[],data:{phase:'running',tick:12,map:'.'.repeat(165),items:[],bombs:[],waves:[],history:[],events:[],
         actors:players.map((u,i)=>({seat:u.seat,skin:i,hp:i+1,range:2,capacity:i+1,speed:1,shield:false,invulnerable:0,face:3,hits:0,points:0,pos:i*164}))}}
       let port

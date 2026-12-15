@@ -13,6 +13,7 @@ let v,online=true,recovering=false,pending=false,lastRoster,seen=0
 const held=new Map(),touch=new Map(),pressedAt=new Map()
 const actor=()=>v?.data.actors.find(p=>p.seat===v.me.seat)
 const enabled=()=>online&&v?.canAct&&v.status==='active'&&v.me.seat!==null
+const canManage=()=>enabled()&&v.data.phase==='waiting'&&v.hostSeat>0&&v.hostSeat===v.me.seat
 const running=()=>enabled()&&v.data.phase==='running'
 const canDrive=()=>running()&&actor()?.hp>0&&v.data.tick>=0
 const mayMove=()=>canDrive()&&!modal.open
@@ -29,12 +30,13 @@ const input=controller({sdk,local,view:()=>v,update,canDrive,running,notify})
 setInterval(input.pump,25)
 sdk.connected.catch(e=>notify(e.message))
 function controls(){
-  const s=v.data,waiting=s.phase==='waiting'&&v.status==='active',first=v.players.find(p=>!p.bot)?.seat===v.me.seat
-  const spectator=v.me.seat===null,canStart=waiting&&first&&enabled()
+  const s=v.data,waiting=s.phase==='waiting'&&v.status==='active'
+  const spectator=v.me.seat===null,canStart=canManage()
+  if(!canStart&&modal.open&&modal.querySelector('.atlas'))modal.close()
   mapButton(s.mapId??0,canStart,waiting&&pending)
   $('#start').hidden=!waiting
   $('#start').disabled=!canStart||pending
-  $('#start span').textContent=canStart?'开始对战':spectator?'旁观中':!online?'正在重连':!v.canAct?'等待控制权':'等待房主开始'
+  $('#start span').textContent=canStart?'开始游戏':waiting&&v.hostSeat===null?'请房主转让权限':spectator?'旁观中':!online?'正在重连':!v.canAct?'等待控制权':'等待房主开始'
   $('#start svg').hidden=!canStart
   $('#invite').hidden=!waiting||!local
   $('#room span').textContent=online?(lan?'局域网房间 ':local?'本机房间 ':'房间 ')+v.roomId.slice(0,10):'连接中断 · 重连中'
@@ -129,7 +131,7 @@ async function back(){
 }
 // Map and start are discrete host actions, separate from steering.
 async function submit(action){
-  if(!enabled()||pending)return
+  if(!canManage()||pending)return
   pending=true
   controls()
   const id=crypto.randomUUID(),match=v.matchId
@@ -214,11 +216,12 @@ for(const event of ['pointerup','pointercancel','lostpointercapture'])panel.addE
 $('#mapChoice').onclick=()=>{
   if(!v)return
   const id=v.data.mapId??0
-  if(enabled()&&v.data.phase==='waiting'&&v.players.find(p=>!p.bot)?.seat===v.me.seat){
+  if(canManage()&&!pending){
     chooseMap(id,mapId=>submit({type:'map',mapId}))
   }else describeMap(id)
 }
 $('#start').onclick=()=>{
+  if(!canManage()||pending)return
   const n=v.players.length
   if(!local&&n>1)return submit({type:'start',fill:false})
   if(n>1&&n<4){

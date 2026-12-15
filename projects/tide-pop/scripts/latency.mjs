@@ -152,7 +152,7 @@ async function run(){
       bench=await lab(n,lane,args.includes('--base'))
       await all(pages,(p,i)=>p.goto(bench.url+'/?seat='+(i+1)))
     }
-    await button(pages[0],'开始对战').click()
+    await button(pages[0],args.includes('--base')?'开始对战':'开始游戏').click()
     if(n===2&&!live&&(real||args.includes('--base')))await button(pages[0],'仅真人对战').click()
     await all(pages,async p=>{
       await board(p).evaluate(async()=>{

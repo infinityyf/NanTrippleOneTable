@@ -4,14 +4,14 @@ async page=>{
   const button=(p,name)=>game(p).getByRole('button',{name,exact:true})
   try{
     await page.goto('http://127.0.0.1:24390/')
-    await button(page,'开始对战').waitFor()
+    await button(page,'开始游戏').waitFor()
     for(let i=1;i<=4;i++){
       const guest=await page.context().newPage()
       pages.push(guest)
       await guest.goto(page.url())
       await game(guest).getByText(i===4?'正在旁观':'ID T100'+(i+1),{exact:true}).waitFor({timeout:3000})
     }
-    await button(page,'开始对战').click()
+    await button(page,'开始游戏').click()
     await page.waitForTimeout(2950)
     await Promise.all(pages.map(p=>p.keyboard.press('Space')))
     await page.waitForTimeout(2900)

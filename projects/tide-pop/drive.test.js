@@ -268,7 +268,7 @@ test('普通地面各个格间相位松键不补步、不回吸，放弹按真�
 test('无人发动作时实时帧也会完成倒数、到期伤害及结算',()=>{
   const setup=driver.setup({seats})
   assert.deepEqual(driver.frame(setup,{inputs:[],now:10}),{})
-  assert.deepEqual(driver.reduce(setup,{seat:2,action:{type:'start',fill:false}}),{running:true})
+  assert.deepEqual(driver.reduce(setup,{seat:2,hostSeat:2,action:{type:'start',fill:false}}),{running:true})
   const step=()=>driver.frame(setup,{inputs:[],now:setup.clock+STEP*25})
   step();step()
   assert.equal(setup.tick,0)
