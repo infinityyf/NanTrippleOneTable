@@ -10,12 +10,24 @@ export function openStore(path = process.env.NAN_DB || resolve(root, 'data/platf
   db.exec(
     'PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;',
   )
+  // Cache only compiled SQL on this connection, never bindings/results across calls.
+  // Bound uncommon query shapes (including operator tools).
+  const statements = new Map()
+  function prepare(sql) {
+    let statement = statements.get(sql)
+    if (!statement) {
+      statement = db.prepare(sql)
+      if (statements.size >= 192) statements.delete(statements.keys().next().value)
+      statements.set(sql, statement)
+    }
+    return statement
+  }
   const store = {
     db,
     resourceRoot: path === ':memory:' ? null : resolve(path) + '.assets',
-    one: (sql, ...v) => db.prepare(sql).get(...v),
-    all: (sql, ...v) => db.prepare(sql).all(...v),
-    run: (sql, ...v) => db.prepare(sql).run(...v),
+    one: (sql, ...v) => prepare(sql).get(...v),
+    all: (sql, ...v) => prepare(sql).all(...v),
+    run: (sql, ...v) => prepare(sql).run(...v),
     transaction(fn) {
       db.exec('BEGIN IMMEDIATE')
       try {

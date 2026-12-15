@@ -116,8 +116,7 @@ function App() {
   async function refresh() {
     const n = ++request.current
     try {
-      const state = await call('state')
-      const catalog = await call('games/status').catch(() => null)
+      const [state,catalog] = await Promise.all([call('state'),call('games/status').catch(() => null)])
       if (n !== request.current) return
       const previous = sessionStorage.getItem('nanRoomId')
       if (state.room) {

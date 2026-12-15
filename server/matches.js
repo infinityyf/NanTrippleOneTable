@@ -228,11 +228,17 @@ export function playBot(c, { match, seat, ticket }) {
   applyAction(c, game, m, seats, seat, action)
 }
 
-export function matchCall({ db, op, b, user, key, now, room, notify, compute }) {
-  const m = db.one('SELECT * FROM matches WHERE id=?', b.matchId)
+export function matchCall({ db, op, b, user, key, now, room, notify, compute, projection }) {
+  // A single synchronous clock broadcast can reuse the committed row and
+  // decoded projections. Session, membership, seat and controller stay per recipient.
+  const cache =
+    op === 'matches/view' && (!projection?.match || projection.match.id === b.matchId)
+      ? (projection ?? {})
+      : {}
+  const m = (cache.match ??= db.one('SELECT * FROM matches WHERE id=?', b.matchId))
   if (!room && m) checkPreviousRoom(db, user, m.room)
   ensure(m && room?.id === m.room, 'NO_MATCH', '当前房间没有该对局', 404)
-  const game = release(db, m.game, m.version)
+  const game = (cache.game ??= release(db, m.game, m.version))
   const p = db.one('SELECT * FROM participants WHERE uid=? AND match=?', user, m.id)
   if (op !== 'matches/receipt') {
     ensure(!m.termination, 'MATCH_RELEASED', '旧对局已因维护结束，请返回好友房', 410)
@@ -249,12 +255,12 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute }) 
       seat: a.seat ?? null,
     })
     const me = asActor({ ...db.one('SELECT id,name,avatar FROM users WHERE id=?', user), seat: p?.seat })
-    const rows = db
+    const rows = (cache.rows ??= db
       .all(
         'SELECT users.id,name,avatar,seat,score FROM roster LEFT JOIN users ON users.id=uid WHERE match=? ORDER BY seat',
         m.id,
       )
-      .map((a) => (a.id ? a : { ...a, ...botProfile(a.seat), id: 'bot:' + m.id + ':' + a.seat, bot: true }))
+      .map((a) => (a.id ? a : { ...a, ...botProfile(a.seat), id: 'bot:' + m.id + ':' + a.seat, bot: true })))
     return {
       matchId: m.id,
       roomId: m.room,
@@ -263,16 +269,16 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute }) 
       game,
       window: m.window,
       me,
-      players: rows.map(asActor),
+      players: (cache.players ??= rows.map(asActor)),
       status: m.reason ?? 'active',
       canAct: controls && !m.ended,
-      data: projections(
+      data: (cache.views ??= projections(
         db,
         compute,
         game,
         m,
         rows.map((a) => a.seat),
-      )[1 + rows.findIndex((a) => a.seat === me.seat)],
+      ))[1 + rows.findIndex((a) => a.seat === me.seat)],
       results: m.ended ? rows.map(({ seat, score }) => ({ seat, score })) : [],
     }
   }

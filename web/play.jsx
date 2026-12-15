@@ -29,11 +29,15 @@ export function Play({ matchId }) {
     port = useRef(),
     refresh = useRef(),
     stream = useRef(),
+    pushed = useRef(0),
+    subscribed = useRef(false),
+    fallback = useRef(),
     windowSeen = useRef(-1),
     controller = useRef(sessionStorage.getItem(matchId))
   function update(data) {
     if (data.window < windowSeen.current) return
     windowSeen.current = data.window
+    latest.current = data
     setView(data)
     if (port.current) setStatus('')
     port.current?.postMessage({ type: 'view', view: data })
@@ -46,14 +50,17 @@ export function Play({ matchId }) {
   }
   useEffect(() => {
     const pending = new Map()
-    let watched
+    let watched,
+      push = false
     const watch = (game) => {
       if (
-        game?.realtime === 1 &&
+        (push || game?.realtime === 1) &&
         watched !== controller.current &&
-        stop.send({ type: 'watch', controller: controller.current })
-      )
+        stop.send({ type: 'watch', controller: controller.current, ...(push ? { push: 1 } : {}) })
+      ) {
         watched = controller.current
+        subscribed.current = false
+      }
     }
     function finish(commandId, result, error = { code: 'NETWORK', message: '实时连接已中断' }) {
       const task = pending.get(commandId)
@@ -77,37 +84,51 @@ export function Play({ matchId }) {
         throw Error('实时连接不可用')
       const timer = setTimeout(
         () => finish(commandId, null, { code: 'TIMEOUT', message: '实时确认超时' }),
-        450,
+        stop.timeout(),
       )
       pending.set(commandId, { link, id, timer })
     }
-    let checkMode = true
+    let checkMode = true,
+      retryConfig,
+      recovering = false
     let current = 0,
       closed = false
-    refresh.current = async () => {
+    refresh.current = async (explicit = false) => {
       const request = ++current
+      const before = pushed.current
       try {
         const data = await call('matches/view', { matchId, controller: controller.current })
-        if (request !== current || closed) return
+        if (closed) return
         watch(data.game)
-        update(data)
+        // A new push can revoke control or change a private view without
+        // advancing window. A slower HTTP response must not undo it.
+        if (data.window > windowSeen.current || (before === pushed.current && request === current))
+          update(data)
+        if (navigator.onLine && !subscribed.current && !data.game.realtime) setOnline(true)
         if (!latest.current || checkMode) {
           checkMode = false
-          const info = await call('games/status').catch(() => null)
-          if (info && !closed) {
-            const mode = info.games.find((g) => g.id === data.gameId)
-            setNotice(
-              mode?.mode === 'draining'
-                ? '维护前可继续至 ' +
-                    new Date(mode.deadline).toLocaleTimeString('zh-CN', { hour12: false }) +
-                    ' ' +
-                    mode.notice
-                : '',
-            )
-          }
+          call('games/status')
+            .then((info) => {
+              if (info && !closed) {
+                const mode = info.games.find((g) => g.id === data.gameId)
+                setNotice(
+                  mode?.mode === 'draining'
+                    ? '维护前可继续至 ' +
+                        new Date(mode.deadline).toLocaleTimeString('zh-CN', { hour12: false }) +
+                        ' ' +
+                        mode.notice
+                    : '',
+                )
+              }
+            })
+            .catch(() => {})
         }
+        return latest.current
       } catch (e) {
-        if (request !== current || closed) return
+        if (request !== current || closed || pushed.current !== before) {
+          if (explicit && !latest.current) throw e
+          return latest.current
+        }
         if (
           ['ROOM_EXPIRED', 'GAME_MAINTENANCE', 'GAME_OFFLINE', 'MATCH_RELEASED', 'GAME_DRAINING'].includes(
             e.code,
@@ -125,39 +146,78 @@ export function Play({ matchId }) {
         } else if (['UNAUTHORIZED', 'NO_MATCH'].includes(e.code)) {
           sessionStorage.removeItem(matchId)
           back()
-        } else setStatus(e.message)
+        } else {
+          if (!subscribed.current) setOnline(false)
+          setStatus(e.message)
+        }
+        if (explicit) throw e
       }
     }
-    fetch('/config.json')
-      .then((r) => r.json())
-      .then(async (config) => {
-        await refresh.current()
+    async function configure(delay = 500) {
+      try {
+        const res = await fetch('/config.json', { signal: AbortSignal.timeout(6000) })
+        if (!res.ok) throw Error()
+        const config = await res.json()
         if (closed) return
         setEnabled(!!config.voice)
         setURL(config.gameOrigin)
-      })
+      } catch {
+        if (!closed) {
+          setStatus('正在重新连接游戏服务…')
+          retryConfig = setTimeout(() => configure(Math.min(delay * 2, 8000)), delay)
+        }
+      }
+    }
     const stop = subscribe(
       (e) => {
         if (closed) return
-        if (e?.type === 'snapshot') return update(e.view)
+        if (e?.type === 'snapshot') {
+          if (e.view.window < windowSeen.current) return
+          subscribed.current = true
+          pushed.current++
+          setOnline(true)
+          return update(e.view)
+        }
         if (e?.type === 'inputAck') return finish(e.commandId, e.result, e.error)
+        if (e?.push === 1) {
+          if (!push) watched = undefined
+          push = true
+          watch(latest.current?.game)
+          return
+        }
+        if (e?.recover) {
+          watched = undefined
+          subscribed.current = false
+        }
         if (e?.type === 'catalog' || !e?.type) checkMode = true
+        if (!e?.type) {
+          if (recovering) return
+          recovering = true
+          return refresh.current().finally(() => {
+            recovering = false
+          })
+        }
         refresh.current()
       },
       (value) => {
         if (value) {
           checkMode = true
-          watch(latest.current?.game)
+          // The first sync negotiates push; wait for it on reconnect too.
         } else {
           watched = undefined
+          push = subscribed.current = false
           for (const id of pending.keys()) finish(id)
         }
         setOnline(value)
       },
       matchId,
     )
+    configure()
+    refresh.current()
     return () => {
       closed = true
+      clearTimeout(retryConfig)
+      clearTimeout(fallback.current)
       for (const id of pending.keys()) finish(id)
       stop()
       port.current?.close()
@@ -197,7 +257,10 @@ export function Play({ matchId }) {
       port.current = link
       e.source.postMessage({ type: 'nan.connect', sdk: 1 }, origin, [channel.port2])
       link.postMessage({ type: 'view', view: latest.current })
-      link.postMessage({ type: 'status', online: navigator.onLine })
+      link.postMessage({
+        type: 'status',
+        online: navigator.onLine && (subscribed.current || !latest.current.game.realtime),
+      })
       if (voiceState.current) link.postMessage({ type: 'voice', state: voiceState.current })
       link.onmessage = async ({ data }) => {
         if (!data || typeof data.id !== 'string' || link !== port.current) return
@@ -217,16 +280,26 @@ export function Play({ matchId }) {
           if (!Object.hasOwn(ops, method)) return
           const request = { ...body, matchId }
           if (withController.has(method)) request.controller = controller.current
-          const result = await call(ops[method], request)
+          const before = pushed.current
+          const result = method === 'view' ? await refresh.current(true) : await call(ops[method], request)
+          if (link !== port.current) return
           link.postMessage({ type: 'reply', id, result })
-          if (method === 'act' || method === 'view') refresh.current()
+          if (method === 'act') {
+            clearTimeout(fallback.current)
+            const missing = () => windowSeen.current < result.window || before === pushed.current
+            if (!subscribed.current) refresh.current()
+            else if (missing())
+              fallback.current = setTimeout(() => {
+                if (link === port.current && missing()) refresh.current()
+              }, 350)
+          }
         } catch (e) {
           link.postMessage({
             type: 'reply',
             id,
             error: { code: e.code ?? 'NETWORK', message: e.message, fields: e.fields },
           })
-          refresh.current()
+          if (method !== 'view') refresh.current()
         }
       }
     }

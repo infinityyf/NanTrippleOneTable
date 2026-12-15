@@ -9,7 +9,12 @@ export const activeClocks =
   'SELECT f.match FROM match_clocks f CROSS JOIN matches m ON m.id=f.match CROSS JOIN rooms r ON r.id=m.room WHERE r.last_activity>?'
 
 const message = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('watch'), controller: z.uuid().nullable() }),
+  z.strictObject({
+    type: z.literal('watch'),
+    controller: z.uuid().nullable(),
+    push: z.literal(1).optional(),
+  }),
+  z.strictObject({ type: z.literal('ping'), seq: z.int().nonnegative() }),
   z.strictObject({
     type: z.literal('input'),
     controller: z.uuid(),
@@ -37,37 +42,58 @@ export function realtime({ db, transact, batch, limit }) {
     queued = new Map(),
     busy = new Map(),
     retry = new Map()
-  function request({ ws, b }, op) {
+  function request({ ws, b }, op, projection) {
     const { key, user } = ws
     ensure(principal(db, key) === user, 'UNAUTHORIZED', '请先登录', 401)
-    return dispatch({ db, user, key, b, op, now: Date.now() })
+    return dispatch({ db, user, key, b, op, projection, now: Date.now() })
   }
-  function snapshot(ws) {
+  function unwatch(ws) {
+    const group = watching.get(ws.match)
+    group?.delete(ws)
+    if (!group?.size) watching.delete(ws.match)
+  }
+  function snapshot(ws, projection) {
     try {
-      const view = request({ ws, b: { matchId: ws.match, controller: ws.controller } }, 'matches/view')
-      ensure(view.game.realtime === 1, 'INVALID', '未启用实时模式')
+      const view = request(
+        { ws, b: { matchId: ws.match, controller: ws.controller } },
+        'matches/view',
+        projection,
+      )
+      ensure(ws.push || view.game.realtime === 1, 'INVALID', '未启用实时模式')
       send(ws, { type: 'snapshot', view })
       return true
     } catch {
-      ws.close(1008)
+      unwatch(ws)
+      // Let HTTP resolve expiration, maintenance and revocation without a reconnect loop.
+      if (ws.push) send(ws, { type: 'sync', recover: true })
+      else ws.close(1008)
       return false
     }
+  }
+  function sync(ws) {
+    if (ws.push) {
+      if (watching.get(ws.match)?.has(ws)) return snapshot(ws)
+      return send(ws, { type: 'sync', recover: true })
+    }
+    send(ws, ws.protocol === 'nan.live.v2' ? { type: 'sync', push: 1 } : { type: 'sync' })
   }
   function connect(ws, user, match) {
     ws.user = user
     ws.match = match
-    ws.on('close', () => {
-      const group = watching.get(match)
-      group?.delete(ws)
-      if (!group?.size) watching.delete(match)
-    })
+    ws.on('close', () => unwatch(ws))
     ws.on('message', (bytes, binary) => {
       let item
       try {
-        if (!match || binary) return ws.close(1008)
+        if (binary) return ws.close(1008)
         limit('live:' + user, 1800)
         const { type, ...fields } = message.parse(JSON.parse(bytes.toString()))
+        if (type === 'ping' && ws.protocol === 'nan.live.v2') {
+          if (principal(db, ws.key) !== user) return ws.close(4001)
+          return send(ws, { type: 'pong', seq: fields.seq })
+        }
+        if (!match) return ws.close(1008)
         if (type === 'watch') {
+          ws.push = ws.protocol === 'nan.live.v2' && fields.push === 1
           ws.controller = fields.controller
           if (!snapshot(ws)) return
           if (!watching.has(match)) watching.set(match, new Set())
@@ -122,15 +148,46 @@ export function realtime({ db, transact, batch, limit }) {
         return replies
       })
       retry.delete(match)
-      for (const ws of watching.get(match) ?? []) snapshot(ws)
       for (const [i, r] of results.entries()) reply(entries[i], r.ack, r.error)
+      // Only disposable clock frames may be skipped. Acks and the terminal
+      // state are never coalesced. No private projection survives this fanout.
+      const projection = {}
+      const finished = !db.one('SELECT 1 FROM match_clocks WHERE match=?', match)
+      for (const ws of watching.get(match) ?? []) {
+        if (ws.readyState !== 1 || (finished && ws.push)) continue
+        if (!finished && ws.bufferedAmount > 32768) {
+          if (ws.bufferedAmount > 262144 || !principal(db, ws.key)) ws.terminate()
+          continue
+        }
+        snapshot(ws, projection)
+      }
       notify.flush()
     } catch (e) {
       for (const item of entries) reply(item, null, e)
-      if (!['RULE_BUSY', 'ENDED', 'ROOM_EXPIRED'].includes(e.code) && db.one('SELECT 1 FROM match_clocks WHERE match=?', match)) {
+      if (
+        !['RULE_BUSY', 'ENDED', 'ROOM_EXPIRED'].includes(e.code) &&
+        db.one('SELECT 1 FROM match_clocks WHERE match=?', match)
+      ) {
         if (!retry.has(match)) console.warn('clock paused', e.code ?? 'RULE_UNAVAILABLE')
         retry.set(match, Date.now() + 1000)
       }
+    }
+  }
+  // Never build a backlog of expired ticks. A slow match can occupy one slot
+  // and can have at most one turn waiting. Simulate from the actual start time.
+  const due = new Set()
+  function pump() {
+    while (!closed && busy.size < 3 && due.size) {
+      const match = due.values().next().value
+      due.delete(match)
+      if (busy.has(match) || retry.get(match) > Date.now()) continue
+      busy.set(
+        match,
+        advance(match, Date.now()).finally(() => {
+          busy.delete(match)
+          pump()
+        }),
+      )
     }
   }
   const tick = () => {
@@ -142,29 +199,21 @@ export function realtime({ db, transact, batch, limit }) {
         for (const item of items) reply(item, null, new Problem(409, 'ENDED', '对局已经结束'))
       }
     for (const id of retry.keys()) if (!active.has(id)) retry.delete(id)
-    // Limit simultaneous jobs while giving each admitted match a turn.
-    const todo = [...active].filter((id) => !busy.has(id) && !(retry.get(id) > now))
-    function next() {
-      const match = todo.shift()
-      if (!match || closed || busy.has(match)) return
-      busy.set(
-        match,
-        advance(match, Date.now()).finally(() => {
-          busy.delete(match)
-          next()
-        }),
-      )
-    }
-    for (let i = busy.size; i < 3; i++) next()
+    for (const id of due) if (!active.has(id)) due.delete(id)
+    for (const id of active) if (!busy.has(id)) due.add(id)
+    pump()
   }
   let closed = false
   const timer = setInterval(tick, 50).unref()
   return {
     connect,
+    sync,
     release(match) {
+      due.delete(match)
       watching.delete(match)
       retry.delete(match)
-      for (const item of queued.get(match) ?? []) reply(item, null, new Problem(410, 'ROOM_EXPIRED', '房间已自动释放'))
+      for (const item of queued.get(match) ?? [])
+        reply(item, null, new Problem(410, 'ROOM_EXPIRED', '房间已自动释放'))
       queued.delete(match)
       transact.release(match)
     },

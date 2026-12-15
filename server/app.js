@@ -116,7 +116,18 @@ export function platform({
     '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' +
     ttl +
     (url.protocol === 'https:' ? '; Secure' : '')
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: 2048, perMessageDeflate: false })
+  const sockets = new WebSocketServer({
+    noServer: true,
+    maxPayload: 2048,
+    // Compress large projections independently, never share a dictionary across messages.
+    perMessageDeflate: {
+      serverNoContextTakeover: true,
+      clientNoContextTakeover: true,
+      threshold: 1024,
+      concurrencyLimit: 4,
+      zlibDeflateOptions: { level: 1 },
+    },
+  })
   const audio = voiceRelay(db, voice, limit)
   const clients = new Map()
   const online = (u) => !!clients.get(u)?.size
@@ -145,8 +156,7 @@ export function platform({
         for (const id of users)
           for (const s of clients.get(id) ?? []) {
             if (!principal(db, s.key)) s.close(4001, 'signed out')
-            else if (s.bufferedAmount > 16384) s.terminate()
-            else if (s.readyState === 1) s.send('{"type":"sync"}')
+            else if (s.readyState === 1) live.sync(s)
           }
       },
     }
@@ -448,7 +458,7 @@ export function platform({
         const payload = JSON.stringify({ type: 'catalog', gameId, revision })
         for (const ws of sockets.clients)
           if (ws.readyState === 1 && (!ws.game || ws.game === gameId)) {
-            if (ws.bufferedAmount > 16384) ws.terminate()
+            if (ws.bufferedAmount > 262144) ws.terminate()
             else ws.send(payload)
           }
       }
