@@ -88,7 +88,9 @@ test('签名清单、增量资源、空闲切换、重复检查和跨游戏隔�
   assert.equal((await synchronize(db, snap, io)).failures, 0)
   const keep = plan(db, 'beta')
   db.run("INSERT INTO users VALUES('u','user','p','n',0,1)")
-  db.run("INSERT INTO rooms(id,code,host,game,version,created,updated) VALUES('r','c','u','alpha','1.0.0',1,1)")
+  db.run(
+    "INSERT INTO rooms(id,code,host,game,version,created,updated) VALUES('r','c','u','alpha','1.0.0',1,1)",
+  )
   const change = snapshot([next.target, b.target], 3)
   await synchronize(db, change, io, new Set(['alpha']))
   assert.equal(plan(db, 'alpha').current, '1.0.0')
@@ -168,4 +170,146 @@ test('开发者同步接口按站点、游戏和操作验签，拒绝伪造与�
   assert.equal(due(app.db).size, 0)
   assert.equal((await (await post('alpha', 'status', at)).json()).detail, 'NO_APPROVAL')
   assert.equal(app.db.one("SELECT * FROM delivery_jobs WHERE game='beta'"), undefined)
+})
+
+import { advance, siteMaintenance, cancelGamePlan } from '../server/operations.js'
+import { publisherRequest } from '../server/sync.js'
+const automated = pair()
+function approved(item, generation = 10001, privatePair = automated) {
+  const payload = JSON.stringify({
+    format: 'nan-automatic-v1',
+    origin,
+    generation,
+    games: [
+      {
+        ...item.target,
+        generation,
+        expires: Date.now() + 3_600_000,
+        policy: 'scheduled',
+        head: 'f'.repeat(40),
+        pr: 19,
+        run: 33,
+        reviewer: 18,
+        signature: sig(privatePair, item.bytes),
+        publisher: privatePair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+      },
+    ],
+  })
+  return readChannel(JSON.stringify({ payload, signature: sig(ops, payload) }), ops.publicKey, origin, true)
+}
+async function busyGames(t) {
+  const db = database(t)
+  const a = candidate('alpha', 1),
+    b = candidate('beta', 2),
+    n = candidate('alpha', 3, '1.0.0', 1)
+  const h = harness(a, b, n),
+    manual = snapshot([a.target, b.target], 2)
+  await synchronize(db, manual, h)
+  db.run("INSERT INTO users VALUES('u','user','p','n',0,1)")
+  for (const [id, v] of [
+    ['alpha', '1.0.0'],
+    ['beta', '2.0.0'],
+  ])
+    db.run(
+      "INSERT INTO rooms(id,code,host,game,version,created,updated) VALUES(?,?,'u',?,?,1,1)",
+      id,
+      id,
+      id,
+      v,
+    )
+  const io = { ...h, automatic: approved(n), downloadAutomatic: h.download }
+  return { db, manual, io }
+}
+test('独立审批签名可唤醒全新游戏，普通密钥不能冒充，重复通知被拒绝', async (t) => {
+  const db = database(t),
+    now = Date.now(),
+    id = 'alpha'
+  db.run('DELETE FROM publisher_keys WHERE game=?', id)
+  const notify = (k) =>
+    publisherRequest(
+      db,
+      origin,
+      {
+        gameId: id,
+        action: 'notify',
+        issuedAt: now,
+        signature: sig(k, JSON.stringify(['nan-sync-v1', origin, id, 'notify', now])),
+      },
+      now,
+      ops.publicKey,
+    )
+  assert.throws(() => notify(keys.alpha), { code: 'BAD_SIGNATURE' })
+  assert(notify(ops).pending)
+  assert.throws(() => notify(ops), { code: 'REPLAY' })
+  const item = candidate(id, 1),
+    io = harness(item)
+  await synchronize(
+    db,
+    snapshot([], 1),
+    { ...io, automatic: approved(item), downloadAutomatic: io.download },
+    due(db),
+  )
+  assert.equal(plan(db, id).current, '1.0.0')
+  assert.equal(due(db).size, 0)
+  assert.equal(
+    db.one('SELECT public_key FROM publisher_keys WHERE game=?', id).public_key,
+    db.one('SELECT public_key FROM automatic_keys WHERE game=?', id).public_key,
+  )
+})
+test('即时更新只等待，定时补偿提前十分钟通知，只释放该游戏，签名身份隔离', async (t) => {
+  const { db, manual, io } = await busyGames(t)
+  const keep = plan(db, 'beta')
+  await synchronize(db, manual, io, new Set(['alpha']))
+  assert.equal(plan(db, 'alpha').mode, 'online')
+  assert.equal(db.one("SELECT state FROM delivery_jobs WHERE game='alpha'").state, 'waiting')
+  const before = Date.now()
+  await synchronize(db, manual, { ...io, poll: true })
+  const p = plan(db, 'alpha')
+  assert.equal(p.mode, 'draining')
+  assert(p.deadline >= before + 600000)
+  await synchronize(db, manual, { ...io, poll: true })
+  assert.equal(plan(db, 'alpha').deadline, p.deadline)
+  advance(db, p.deadline - 1)
+  assert.equal(plan(db, 'alpha').rooms, 1)
+  advance(db, p.deadline)
+  assert.equal(plan(db, 'alpha').rooms, 0)
+  assert.equal(plan(db, 'alpha').current, '3.0.0')
+  assert.equal(plan(db, 'alpha').mode, 'online')
+  await synchronize(db, manual, io)
+  assert.equal(db.one("SELECT state FROM delivery_jobs WHERE game='alpha'").state, 'online')
+  assert.deepEqual(plan(db, 'beta'), keep)
+  assert.equal(
+    db.one("SELECT public_key FROM publisher_keys WHERE game='alpha'").public_key,
+    keys.alpha.publicKey.export({ format: 'pem', type: 'spki' }),
+  )
+})
+test('维护前撤销和目标损坏都保留原局', async (t) => {
+  for (const fail of [false, true]) {
+    const { db, manual, io } = await busyGames(t)
+    await synchronize(db, manual, { ...io, poll: true })
+    const p = plan(db, 'alpha')
+    if (fail) db.run("UPDATE engines SET paused=1 WHERE game='alpha' AND version='3.0.0'")
+    else db.transaction(() => cancelGamePlan(db, 'alpha', 'CANCELED'))
+    advance(db, p.deadline)
+    assert.equal(plan(db, 'alpha').rooms, 1)
+    assert.equal(plan(db, 'alpha').mode, 'online')
+    assert.equal(plan(db, 'alpha').current, '1.0.0')
+  }
+})
+test('全站窗口只接受本机单独指定的提交，普通队列不能触发，到期后可恢复', async (t) => {
+  const { db, manual, io } = await busyGames(t)
+  const sha = 'd'.repeat(40)
+  siteMaintenance(db, 'schedule', sha)
+  await synchronize(db, manual, io)
+  assert.equal(plan(db, 'alpha').mode, 'online')
+  await synchronize(db, manual, { ...io, poll: true })
+  const deadline = plan(db, 'alpha').deadline
+  assert(deadline > Date.now())
+  assert.equal(plan(db, 'beta').deadline, deadline)
+  assert.throws(() => siteMaintenance(db, 'finish', 'b'.repeat(40)))
+  assert.throws(() => siteMaintenance(db, 'finish', sha))
+  advance(db, deadline)
+  for (const id of ['alpha', 'beta']) assert.equal(plan(db, id).rooms, 0)
+  siteMaintenance(db, 'finish', sha, deadline + 1000)
+  for (const id of ['alpha', 'beta']) assert.equal(plan(db, id).mode, 'online')
 })

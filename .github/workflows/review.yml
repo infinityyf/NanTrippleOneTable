@@ -1,7 +1,7 @@
 name: Game PR review
 on:
   workflow_run:
-    workflows: [Platform]
+    workflows: [Platform, Member review]
     types: [completed]
 permissions: {}
 jobs:
@@ -15,7 +15,7 @@ jobs:
       actions: write
     steps:
       # Never check out a PR or load its build artifacts in this job.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -27,3 +27,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/review.mjs
+
+  member:
+    if: contains(fromJSON('["pull_request","pull_request_review"]'),github.event.workflow_run.event) && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      # Never check out a PR or load its build artifacts in this job.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/review.mjs
+            /.github/member-merge.mjs
+            /.github/publish-policy.mjs
+            /.github/game-authors.json
+      - name: Recheck member approval and merge the reviewed head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/member-merge.mjs

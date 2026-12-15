@@ -1,0 +1,7 @@
+[Unit]
+Description=Wake the game queue after an authenticated release request
+[Path]
+PathModified=/var/lib/nan-table/live/delivery.wake
+Unit=nan-table-delivery@queue.service
+[Install]
+WantedBy=multi-user.target

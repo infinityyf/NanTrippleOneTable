@@ -74,9 +74,12 @@ export function loadPacket(path) {
   return readFileSync(path)
 }
 // The operator chooses the target independently of the untrusted package.
-export function installSigned(db, id, bytes, signature, source) {
+export function installSigned(db, id, bytes, signature, source, automatic = false) {
   ensure(!db.db.isTransaction, 'LONG_TRANSACTION', '资源校验必须在事务外执行')
-  const trust = db.one('SELECT public_key FROM publisher_keys WHERE game=?', gameId.parse(id))
+  const lookup = automatic
+    ? 'SELECT public_key FROM automatic_keys WHERE game=?'
+    : 'SELECT public_key FROM publisher_keys WHERE game=?'
+  const trust = db.one(lookup, gameId.parse(id))
   ensure(
     trust &&
       bytes.length <= 2 * 1024 * 1024 &&
@@ -106,11 +109,7 @@ export function installSigned(db, id, bytes, signature, source) {
     }
   }
   return db.transaction(() => {
-    ensure(
-      db.one('SELECT public_key FROM publisher_keys WHERE game=?', id)?.public_key === trust.public_key,
-      'KEY_CHANGED',
-      '发布身份已变更',
-    )
+    ensure(db.one(lookup, id)?.public_key === trust.public_key, 'KEY_CHANGED', '发布身份已变更')
     install(db, data)
     return data.manifest.version
   })

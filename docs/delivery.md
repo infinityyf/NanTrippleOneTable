@@ -1,8 +1,32 @@
 # 自动构建和单游戏部署
 
-## 信任边界
+## 单游戏自动发布
 
-同一仓库有两条分支。main 存源码及工作流。nan-delivery 是独立历史的发布分支，仅存平台签名的 index.json 和以 SHA-256 命名的公开对象。该分支不参与构建，禁止合并回 main。正式服以只读 HTTPS 获取发布分支的提交号，按该提交取清单和缺少的对象。没有 Git 工作副本、GitHub 写令牌、游戏私钥或平台审批私钥。公开素材和规则会进入 Git 历史，发布前确认授权。不要把仓库或完整 dist 直接复制到生产。
+网站源码在 `main`。标准签名游戏一次只改一个 `projects/<id>/` 目录，附可复现的联机、隐私、结算和兼容验收。改运行内容时提升版本。合入主分支后由 **Publish approved game** 复核并自动签发，开发者无需登录服务器或在自己的游戏里配置部署密钥。
+
+| 变化 | 审核门槛 |
+|---|---|
+| 采用平台模板依赖的全新规则游戏、既有游戏的一般代码或封面 | 另一位当前具有 write、maintain 或 admin 权限的成员批准最新提交，且 gate 成功。作者、访客、评论、旧批准和被撤销的票无效 |
+| 已登记作者的限定文档、样式和素材 | 沿用受限的机器人审核。文档不触发换版。服务器复核自动批准包的规则、契约及除 CSS 外的网页代码未变 |
+| 新项目偏离模板的依赖或启动脚本、现有项目修改依赖或安装脚本、敏感配置、提升协议能力 | 须由仓库所有者把关。依赖检查被拦后由所有者审批并重新运行 Platform。新增语音、实时通道或机器人的权限在签名前再与已上线契约对比 |
+| 平台代码、审批名单、工作流和权限策略 | CODEOWNERS 保留仓库所有者，独立平台 PR，不能进入游戏签发路径 |
+| 静态页面及外站 | 继续独立审核 web.json，禁止自动获得自定义规则执行权 |
+
+**合并与正式启用**。成员批准和 PR 检查不论先后均会触发复核。仅在基线新鲜、单项目、无阻塞评审、可合并时自动合并。若 GitHub 未触发合并，可按相同门槛正常合并。加 `manual-review` 可暂停自动审核和签发，`no-publish` 阻止自动发布。签发时再次核对 PR、最新有效批准、合并树、主分支项目是否仍一致、成功的 CI、候选归档和逐文件哈希、封面、版本、站点修订。任何失败均查看 Actions 日志。重跑时用 Publish approved game 选择 main、输入成功的 Platform 主分支运行 ID，默认 inspect 只读，确认后取消勾选才签发。已收到的发布任务需要在服务器端单独撤销。
+
+**权限边界**。独立 GitHub Environment `nan-game-publish` 使用 Selected branches，只允许分支 main，不允许标签和 PR。两份全新随机的 32 字节种子按 Base64 存为该环境的 NAN_GAME_SEED 和 NAN_CHANNEL_SEED。前者用 HKDF 按游戏 ID 分离 Ed25519 签名，后者签审批清单、证书申请和唤醒请求。签发器只运行受保护的发布工具，不检出游戏工作目录，不安装游戏依赖，不执行候选。签名之外的步骤不注入种子。禁止向任何工作流提供 SSH 登录密钥、个人令牌、原有项目或原平台签名私钥。所有者审核任何引用该环境的工作流。环境失效时停用自动签发，按独立受控流程轮换并核对服务端公钥，禁止自动重绑。
+
+**三条分支**。`nan-automatic` 和 `nan-delivery` 各自只含签名 index.json 和哈希对象，禁止合入 main。前者的 scheduled 策略支持补偿维护，后者保留旧签名和 when-idle 空闲策略。两套验签和防重放记录独立。相同项目优先匹配更高的预期修订，同修订采用更新的批准。首次上架先核验独立签名和包，再绑定新 ID。既有项目保留原 publisher_keys，自动公钥另行固定。审批七日有效。被暂停、过期、校验不通过或修订变化时停止切换。开发者只读状态以 `/api/v1/games/status` 为准。
+
+**运行配置**。平台迁移 011。先建立用独立审批密钥签名的空 nan-automatic 索引，初始代次使用毫秒时间戳。服务器只安装对应 Ed25519 公钥 `/etc/nan-table/automatic.pem`，旧公钥继续保留。主服务设置 NAN_AUTOMATIC_KEY 指向此文件、NAN_DELIVERY=1 和 NAN_DELIVERY_WAKE=/var/lib/nan-table/live/delivery.wake。安装更新器、证书助手与 nan-table-wake.path，启用路径监听和原有两个 timer。签名 notify 到达即唤醒单项目队列，每分钟处理遗漏唤醒和待重试任务。空闲立即切换，旧房占用只等待，其他项目不参与。
+
+**恢复和维护**。香港时间每天 00、06、12、18 点补偿。只有已明确签发 scheduled 的目标在验证新包、证书、旧版健康和存档兼容后仍有房间，才通知该游戏提前 600 秒暂停新局。截止时复核批准、修订和目标，原子中止未完局、释放该游戏座位并切换，玩家留在好友房。目标不可信或错过维护窗口时保留旧局。截止前可由运维执行 `node tools/admin.js cancel-game-plan <id> --reviewed`。取消后重新审核与签发，切换后的健康检查失败按安全条件回退。
+
+全站维护只能由平台所有者独立决定。当明确需要停服且已验收的目标平台包、哈希和备份都准备好时，在维护主机使用 `node tools/admin.js site-schedule <平台完整提交号> --reviewed`。下一次六小时检查才开始全站十分钟通知，普通游戏请求不能触发。期间停止新开房，截止后结束各游戏旧局、保留好友关系和房间。用 `site-cancel` 加同一提交号和 --reviewed 可撤销。维护者确认所有局已释放后单独切换已审核的平台运行包，再用 `site-finish` 加同一提交号和 --reviewed 恢复。排期七小时内未被消费即失效，截止后十五分钟仍未完成会解除维护。这个操作不会自行更新主机代码、下载任意 URL 或重启服务。
+
+## 人工通道及兼容流程
+
+人工发布沿用下述流程。main 存源码及工作流。nan-delivery 是独立历史的发布分支，仅存平台签名的 index.json 和以 SHA-256 命名的公开对象。该分支不参与构建，禁止合并回 main。正式服以只读 HTTPS 获取发布分支的提交号，按该提交取清单和缺少的对象。没有 Git 工作副本、GitHub 写令牌、游戏私钥或平台审批私钥。公开素材和规则会进入 Git 历史，发布前确认授权。不要把仓库或完整 dist 直接复制到生产。
 
 | 环节 | 执行身份 | 可执行操作 |
 |---|---|---|
@@ -23,13 +47,13 @@
 
 Platform 的 PR 任务成功后，Game PR review 从受保护的 main 加载规则。它只读取提交对象，不检出或执行 PR 代码，也不使用其制品。自动范围限单一既有项目的 README、VERIFICATION、MAPS、COVER 文档或受限 game.css、指定类型图片与音频。大厅封面 `resources/boot/cover.webp` 变更始终转人工审核。核对[封面规范](resources.md#大厅封面)、授权及实际裁剪。运行内容变更须同时仅递增 game.json、package.json 和锁文件的版本字段。其他 JSON 变化、脚本、依赖、规则、新游戏、删除、未授权作者、草稿、过期基线及 manual-review 标签均需人工处理。分支保护仍要求 gate 和一次批准，CODEOWNERS 保留平台、脚本和规则的负责人审核。检查属于确定性规则，不能代替素材授权、视觉和玩法验收。
 
-审核工作流需要仓库允许 GitHub Actions 审批 PR。写权限仅用于审核、按指定 head SHA 合并和触发单项目 main 构建。若审核没有合并，检查运行摘要、冲突与保护条件，更新分支后重新检查。如已合并但未触发候选构建，在 Platform 对 main 手动指定该 ID。自动合并不会签名、批准发布或触发生产切换。
+审核工作流需要仓库允许 GitHub Actions 审批 PR。写权限仅用于审核、按指定 head SHA 合并和触发单项目 main 构建。若审核没有合并，检查运行摘要、冲突与保护条件，更新分支后重新检查。如已合并但未触发候选构建，在 Platform 对 main 手动指定该 ID。合并本身没有签名权限，独立的签发任务按上文规则处理。
 
 [Platform](../.github/workflows/verify.yml) 使用 Git 提交差异计算范围。一个游戏 PR 只能改 projects 下的一个 ID。游戏任务仅检出本游戏、独立检查器和候选收集脚本。签名游戏首发或版本变化要求 compatibility 及本项目封面。只换图也要递增版本。批准脚本将 Git 原图和签名对象逐一校验，拒绝缺图或不一致的候选。测试通过后 main 生成 `candidate-<id>-<commit>-<release.json SHA256>`，保留 30 天。仅含 candidate.json、release.json 和引用的 resources。静态和外站同样提交单目录 PR，成功合入 main 后生成 web-<id>-<commit>-<SHA256>，仅含 web.json。可从 Actions → Platform → Run workflow 选择 main 并输入一个 ID 重新构建。未增加版本的重建可供复核，不能覆盖发布版本。gate 检查所有适用任务。
 
 平台变更独立构建、运行测试、检查模板和生产包。在站点源码根目录执行 `npm ci`、`npm run build`、`npm test`、`npm run production -- <唯一标签>`，得到 output/production-标签。CI 产物为 `platform-<commit>` 中的 platform.tgz。白名单见 [production.js](../tools/production.js)，仅入口 HTML、运行时脚本、精确匹配的构建资源、SDK、公开文档、迁移、管理工具、精简锁文件和校验清单。服务器执行 `sha256sum -c SHA256SUMS` 和 `npm ci --ignore-scripts --omit=dev`。运行依赖仅 ws 和 zod。平台版本单独审核和维护，游戏更新器没有替换平台的权限。
 
-## 签名和批准一款游戏
+## 人工签名和批准一款游戏
 
 1. 核对[项目签名交付](game-updates.md#开发者主动同步)。在隔离库验收联机、最少及最多人数、真实动作、存档、升级和回退。初次登记先核对授权并使用 admin.js bind 绑定独立公钥。接收包和验证用的公钥必须由不同的可信渠道核对。不要执行候选内脚本。
 2. 从服务器 `node tools/admin.js plan my-game` 或线上状态获取当前版本及 revision，确认未处于维护或暂停。首次上架用 - 和 0。传入已审核的 SHA-256 及成功的 main Actions 运行 ID，精确检查提交、版本、项目未变化、产物名、签名与资源。审批会立即向公开发布分支推送，不要用于预览。
@@ -65,4 +89,4 @@ journalctl -u nan-table-delivery@poll -u nan-table-delivery@queue -u nan-table-c
 
 - staging 后校验媒体内容及入口、最小最大人数和投影恢复。waiting 期间不清退房间，待空闲重新核验。未完成任务重启后从数据库恢复。过期、版本倒退、修订变化、存档不兼容、密钥错误都需要核对，禁止自动使用 --reviewed。
 - 最终写事务再次检查 revision、绑定房间和未结束对局，维护与开放原子提交。重复任务按代次和请求号去重。切换后核对状态、契约、版本 HTML 和 JS。失败时只在旧版预检通过、空闲、修订和存档兼容时回退。首次上架无旧版、已有房间或无法安全回退时标记 manual 并由维护者处理。回退后同一代不重复上线。
-- 如需暂停自动化，停用两个 timer 并等待正在运行的 service 结束，停用 nan-table-cert.path，关闭 NAN_DELIVERY 后在平台维护窗口重新加载。日常单游戏维护按[维护手册](game-updates.md)执行，无需重启大厅。
+- 如需暂停自动化，停用 nan-table-wake.path 和两个 timer 并等待正在运行的 service 结束，停用 nan-table-cert.path，关闭 NAN_DELIVERY 后在平台维护窗口重新加载。日常单游戏维护按[维护手册](game-updates.md)执行，无需重启大厅。

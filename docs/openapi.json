@@ -9,7 +9,7 @@
     "/api/v1/games/sync": {
       "post": {
         "operationId": "games_sync",
-        "summary": "项目 Ed25519 签名请求检查已批准版本或读取上次任务，仅限本项目",
+        "summary": "项目签名请求 check/status，独立审批签名 notify 仅唤醒单游戏队列",
         "tags": [
           "games"
         ],
@@ -2008,7 +2008,8 @@
             "type": "string",
             "enum": [
               "check",
-              "status"
+              "status",
+              "notify"
             ]
           },
           "issuedAt": {

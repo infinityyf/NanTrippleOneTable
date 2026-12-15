@@ -13,7 +13,8 @@ import { verify } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 const queue = '/var/lib/nan-table-delivery/requests/'
-const pub = readFileSync('/etc/nan-table/delivery.pem')
+const keys = [readFileSync('/etc/nan-table/delivery.pem')]
+if (existsSync('/etc/nan-table/automatic.pem')) keys.push(readFileSync('/etc/nan-table/automatic.pem'))
 const { NAN_ORIGIN, NAN_GAME_ORIGIN, GAME_PORT } = process.env
 const domain = new URL(NAN_GAME_ORIGIN).hostname
 assert(/^[a-z0-9.-]+$/.test(domain) && GAME_PORT === '4311')
@@ -95,11 +96,13 @@ for (const filename of readdirSync(queue)) {
   const [, id, expires, token] = match
   if (
     Date.now() >= Number(expires) ||
-    !verify(
-      null,
-      Buffer.from(['nan-cert-v1', NAN_ORIGIN, id, expires].join('|')),
-      pub,
-      Buffer.from(token, 'base64url'),
+    !keys.some((pub) =>
+      verify(
+        null,
+        Buffer.from(['nan-cert-v1', NAN_ORIGIN, id, expires].join('|')),
+        pub,
+        Buffer.from(token, 'base64url'),
+      ),
     )
   )
     continue

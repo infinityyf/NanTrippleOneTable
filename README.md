@@ -19,13 +19,13 @@
 | 暗牌对决 | [projects/duel](projects/duel/) | duel |
 | 骰子工坊 | [projects/dice](projects/dice/) | dice |
 
-维护一款游戏时直接进入对应目录，执行 `npm ci`、`npm run build` 和 `npm test`。各工程保留自己的 SDK、锁文件和构建产物。单游戏 PR 只改一个目录，CI 在独立环境验证。源代码入库不会自动上线。实际可用版本以目标大厅的 `/api/v1/games/status` 为准。详见[单目录开发与交付](docs/projects.md)。
+维护一款游戏时直接进入对应目录，执行 `npm ci`、`npm run build` 和 `npm test`。各工程保留自己的 SDK、锁文件和构建产物。单游戏 PR 只改一个目录，CI 在独立环境验证。普通规则游戏经独立审核与 CI 后自动签发。实际可用版本以目标大厅的 `/api/v1/games/status` 为准。详见[单目录开发与交付](docs/projects.md)。
 
 支持[机器人协议](docs/bots.md)的版本可在等待室为指定空位添加或移除 AI。真人和机器人入座即就绪，由房主开始。
 
 ## 单款游戏更新
 
-正式站每 6 小时检查平台签名的 [nan-delivery 清单](https://github.com/infinityyf/NanTrippleOneTable/tree/nan-delivery)。已有绑定房间或未结束对局时自动等待。开发者用项目密钥签名请求立即检查自己的游戏。参阅 [CI 与审批](docs/delivery.md)、[签名与主动同步](docs/game-updates.md#开发者主动同步)。平台独立交付运行包，生产机器不检出源码。
+标准游戏由另一名有写权限的成员批准，非模板依赖及权限升级保留所有者审核。自动签发后服务器立即尝试热更新，六小时补偿可在提前十分钟通知后仅释放目标游戏的旧局。全站维护需平台所有者单独授权。详见 [CI 与审批](docs/delivery.md)、[更新手册](docs/game-updates.md)。
 
 [发布、维护和回退手册](docs/game-updates.md) 适用于所有游戏。审核通过后先暂存，预检成功再开放。升级只维护目标游戏，截止时玩家回原好友房，其他游戏继续运行。大厅自动刷新，无需改动平台工程。机器入口 `/.well-known/nan-platform.json` 的 updates 提供状态接口和事件约定。
 

@@ -93,6 +93,7 @@ export function platform({
 } = {}) {
   const db = openStore(path)
   const transact = createRuntime(db, runtime)
+  const automaticKey=delivery && process.env.NAN_AUTOMATIC_KEY ? readFileSync(process.env.NAN_AUTOMATIC_KEY) : null
   const discovery = JSON.parse(readFileSync(join(root, 'docs/discovery.json'), 'utf8'))
   const url = new URL(origin),
     front = new URL(gameOrigin)
@@ -248,7 +249,7 @@ export function platform({
       return json(res, 200, {
         ...discovery,
         voice: { ...discovery.voice, enabled: audio.enabled },
-        updates: { ...discovery.updates, enabled: delivery },
+        updates: { ...discovery.updates, enabled: delivery, automatic: Boolean(automaticKey) },
         drivers: templates(db).map(({ id, min, max }) => ({
           id,
           minPlayers: min,
@@ -271,7 +272,7 @@ export function platform({
       ensure(delivery, 'SYNC_DISABLED', '本站未配置更新服务', 503)
       limit('publisher:' + ip, 60)
       const input = spec.input.parse(await readBody(req, 1024))
-      return json(res, 200, spec.output.parse(publisherRequest(db, origin, input)))
+      return json(res, 200, spec.output.parse(publisherRequest(db, origin, input, Date.now(), automaticKey)))
     }
     if (!['public', 'optional'].includes(spec.access))
       ensure(principal(db, key), 'UNAUTHORIZED', '请先登录', 401)

@@ -1,7 +1,7 @@
 name: Platform
 on:
   push:
-    branches-ignore: ['nan-delivery']
+    branches-ignore: ['nan-delivery', 'nan-automatic']
   workflow_dispatch:
     inputs:
       game:
@@ -13,6 +13,9 @@ permissions:
   contents: read
 jobs:
   changes:
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     outputs:
       platform: ${{ steps.scope.outputs.platform }}
@@ -31,6 +34,11 @@ jobs:
           BEFORE: ${{ github.event.before }}
           REQUEST_GAME: ${{ inputs.game }}
         run: node .github/changed-projects.mjs
+      - name: Escalate nonstandard dependencies and privileges
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/game-risk.mjs
   verify:
     needs: changes
     if: needs.changes.outputs.platform == 'true'

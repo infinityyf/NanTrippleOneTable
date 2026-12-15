@@ -1,0 +1,62 @@
+import { readFileSync } from 'node:fs'
+import { api, repo, git, str, scope, approval } from './publish-policy.mjs'
+const e = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH)).workflow_run
+async function run() {
+  if (
+    process.env.GITHUB_REPOSITORY !== repo ||
+    e.conclusion !== 'success' ||
+    !(
+      (e.event === 'pull_request_review' && e.path === '.github/workflows/member-signal.yml') ||
+      (e.event === 'pull_request' && e.path === '.github/workflows/verify.yml')
+    )
+  )
+    return
+  const ids = e.pull_requests?.map((p) => p.number) ?? []
+  if (!ids.length)
+    for (const p of await api('commits/' + e.head_sha + '/pulls')) if (p.state === 'open') ids.push(p.number)
+  if (ids.length !== 1) return
+  const endpoint = 'pulls/' + Number(ids[0])
+  const p = await api(endpoint),
+    base = process.env.GITHUB_SHA,
+    head = p.head.sha
+  if (
+    p.state !== 'open' ||
+    p.draft ||
+    p.base.sha !== base ||
+    p.base.ref !== 'main' ||
+    !p.reviews_url ||
+    p.labels.some((l) => l.name === 'manual-review')
+  )
+    return
+  if (
+    !(await api(endpoint + '/reviews?per_page=100')).some(
+      (r) => r.state === 'APPROVED' && r.commit_id === head && r.user.type === 'User',
+    )
+  )
+    return
+  git(
+    'fetch',
+    '--no-tags',
+    '--depth=1',
+    'https://github.com/' + repo + '.git',
+    'refs/pull/' + p.number + '/head',
+  )
+  if (str('rev-parse', 'FETCH_HEAD') !== head) return
+  const s = scope(base, head)
+  if (!s || !str('ls-tree', head, '--', 'projects/' + s.id + '/package.json') || !(await approval(p, s)))
+    return
+  const checks = await api('actions/workflows/verify.yml/runs?event=pull_request&head_sha=' + head)
+  if (!checks.workflow_runs.some((r) => r.head_sha === head && r.conclusion === 'success')) return
+  const latest = await api(endpoint)
+  if (
+    latest.state !== 'open' ||
+    latest.head.sha !== head ||
+    latest.base.sha !== base ||
+    latest.mergeable_state !== 'clean' ||
+    latest.labels.some((l) => l.name === 'manual-review')
+  )
+    return
+  if ((await api(endpoint + '/merge', 'PUT', { sha: head, merge_method: 'squash' })).merged)
+    await api('actions/workflows/verify.yml/dispatches', 'POST', { ref: 'main', inputs: { game: s.id } })
+}
+await run()

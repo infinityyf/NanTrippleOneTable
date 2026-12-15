@@ -105,6 +105,8 @@ output(
         signature: 'nan-sync-v1',
         intervalHours: 6,
         policy: 'when-idle',
+        automatic: false,
+        scheduled: {channel: 'nan-automatic', noticeSeconds: 600, window: 'Asia/Hong_Kong 00,06,12,18', scope: 'approved-game-only', platform: 'owner-only'},
         enabled: false,
         status: '/api/v1/games/status',
         events: 'catalog',

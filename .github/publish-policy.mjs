@@ -1,0 +1,138 @@
+// Trusted policy. Read Git objects only. Never run the game's scripts or imports.
+import { execFileSync } from 'node:child_process'
+import { isDeepStrictEqual as same } from 'node:util'
+import { classify } from './review.mjs'
+export const repo = 'infinityyf/NanTrippleOneTable'
+export const git = (...args) => execFileSync('git', args, { maxBuffer: 20 * 1024 * 1024 })
+export const str = (...args) =>
+  git(...args)
+    .toString()
+    .trim()
+export const api = async (path, method = 'GET', body) => {
+  const r = await fetch('https://api.github.com/repos/' + repo + '/' + path, {
+    method,
+    headers: { Authorization: 'Bearer ' + process.env.GH_TOKEN, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    redirect: 'error',
+    signal: AbortSignal.timeout(25000),
+  })
+  if (!r.ok) throw Error(method + ' ' + path + ' ' + r.status)
+  return r.status === 204 ? null : r.json()
+}
+export function scope(base, head) {
+  const rows = git('diff', '--no-ext-diff', '--no-renames', '--raw', '-z', base, head).toString().split('\0')
+  const changes = []
+  let id
+  for (let i = 0; i < rows.length - 1; i += 2) {
+    const [, previousMode, mode] = /^:(\d+) (\d+) /.exec(rows[i])
+    const full = rows[i + 1],
+      m = /^projects\/([a-z][a-z0-9-]{1,39})\/(.+)$/.exec(full)
+    if (!m || (id && id !== m[1]) || !['000000', '100644', '100755'].includes(mode)) return null
+    id = m[1]
+    changes.push({
+      path: m[2],
+      previousMode,
+      mode,
+      read: (old) => git('cat-file', 'blob', (old ? base : head) + ':' + full),
+    })
+  }
+  if (!id) return null
+  const root = 'projects/' + id + '/'
+  const read = (sha, path) => JSON.parse(str('show', sha + ':' + root + path))
+  const before = str('ls-tree', base, '--', root + 'game.json') ? read(base, 'game.json') : null
+  return { id, changes, before, read, base, head }
+}
+const withoutVersion = (x) => {
+  const item = structuredClone(x)
+  delete item.version
+  if (item.packages?.['']) delete item.packages[''].version
+  return item
+}
+export function risk({ changes, read, base, head, before }, template) {
+  if (
+    changes.some(
+      ({ path, mode }) =>
+        mode === '100755' ||
+        /(^|\/)(?:\.npmrc|\.github|\.gitmodules|\.gitattributes|permissions?|capabilities|\.env)(\.|$|\/)/i.test(
+          path,
+        ),
+    )
+  )
+    return true
+  if (!before) {
+    // A new project using the audited starter dependency graph is routine.
+    for (const file of ['package.json', 'package-lock.json']) {
+      const item = withoutVersion(read(head, file)),
+        starter = withoutVersion(template(file))
+      for (const p of [item, starter]) {
+        delete p.name
+        if (p.packages?.['']) delete p.packages[''].name
+      }
+      if (!same(item, starter)) return true
+    }
+  } else {
+    for (const file of ['package.json', 'package-lock.json']) {
+      if (
+        changes.some((c) => c.path === file) &&
+        !same(withoutVersion(read(head, file)), withoutVersion(read(base, file)))
+      )
+        return true
+    }
+    const game = read(head, 'game.json')
+    for (const key of ['id', 'driver', 'sdk', 'entry', 'permissions', 'capabilities'])
+      if (!same(before[key], game[key])) return true
+  }
+  return false
+}
+export function highRisk(s) {
+  return risk(s, (file) =>
+    JSON.parse(str('show', s.base + ':.agents/skills/nan-tabletop-integration/assets/starter/' + file)),
+  )
+}
+export function decide(pr, reviews, permissions, ownerOnly, allowBot = false) {
+  if (
+    pr.draft ||
+    pr.base.ref !== 'main' ||
+    pr.labels.some((l) => l.name === 'manual-review') ||
+    reviews.length >= 100
+  )
+    return null
+  const last = new Map()
+  for (const r of reviews)
+    if (['CHANGES_REQUESTED', 'APPROVED', 'DISMISSED'].includes(r.state)) last.set(r.user.id, r)
+  if ([...last.values()].some((r) => r.state === 'CHANGES_REQUESTED')) return null
+  for (const r of last.values()) {
+    const u = r.user
+    if (r.state !== 'APPROVED' || r.commit_id !== pr.head.sha || u.id === pr.user.id) continue
+    if (
+      u.type === 'User' &&
+      ['write', 'admin', 'maintain'].includes(permissions.get(u.id)) &&
+      (!ownerOnly || u.id === pr.base.repo.owner.id)
+    )
+      return u.id
+    if (allowBot && !ownerOnly && u.type === 'Bot' && u.login === 'github-actions[bot]' && u.id === 41898282)
+      return u.id
+  }
+  return null
+}
+export async function approval(pr, s, escalate = false) {
+  if (!s || s.changes.length !== pr.changed_files || pr.base.repo.full_name !== repo) return null
+  const reviews = await api('pulls/' + pr.number + '/reviews?per_page=100')
+  const permissions = new Map()
+  for (const r of reviews) {
+    const user = r.user
+    if (
+      user?.type !== 'User' ||
+      r.state !== 'APPROVED' ||
+      r.commit_id !== pr.head.sha ||
+      permissions.has(user.id)
+    )
+      continue
+    const who = await api('collaborators/' + encodeURIComponent(user.login) + '/permission')
+    if (who.user?.id === user.id) permissions.set(user.id, who.permission)
+  }
+  const authors = JSON.parse(str('show', s.base + ':.github/game-authors.json'))
+  const assigned = pr.user.id === pr.base.repo.owner.id || authors[s.id]?.includes(pr.user.id)
+  const auto = classify(s.changes, s.before, assigned) === 'auto'
+  return decide(pr, reviews, permissions, escalate || highRisk(s), auto)
+}

@@ -1,5 +1,11 @@
 # 本地验收
 
+## 成员审核和两类维护窗口
+
+在独立 NAN_DB 运行 `node --test --test-concurrency=1 tests/review.test.js tests/delivery.test.js tests/updates.test.js`。测试用临时 Ed25519 密钥和受控时钟，不读取正式数据库。覆核作者自批、过期与撤销票、非成员、变更请求、依赖升级、错误签名、重放、新游戏首次绑定、旧公钥保留、即时等待、六小时补偿触发的通知期、截止切换、取消、预检结果变更、跨项目隔离和全站维护授权。另运行全套 `npm test`。
+
+GitHub 验收使用 Publish approved game 的只读 inspect，选中已经在线且内容一致的成功 Platform 主分支构建。新版本真实上架须经正常的成员评审。查看服务器 systemd 发布任务和公开版本目录，不为测试清退真实玩家或发布虚构游戏。
+
 ## 2026-12-16 实时帧开销
 
 在独立本机数据库运行 `npm run build`、`npm run contracts`、`npm run test:core` 和 `npm test`，35 个端点，核心 26 项及完整 47 项均通过。补充验收可执行 `node tests/frame-load.js`。基准使用内存 SQLite、约 500 KB 的合成规则、四席位、每两帧各一次输入、四路投影，预热 30 帧后统计 300 帧。未载入已安装游戏。耗时包含宿主准入、事务、进程往返和视图读取，未计入公网、物理磁盘或 50 ms 时间间隔。

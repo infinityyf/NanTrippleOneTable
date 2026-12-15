@@ -170,7 +170,7 @@ async function run() {
     await api(endpoint + '/reviews', 'POST', {
       event: 'APPROVE',
       commit_id: head,
-      body: '单项目范围、作者、文件类型和版本检查通过，Platform CI 已通过。仅合并源码，正式发布需单独审批。',
+      body: '单项目范围、作者、文件类型和版本检查通过，Platform CI 已通过。合并后由隔离发布流程重新核对权限、候选与签名。',
     })
   let merged = false
   for (let i = 0; i < 6; i++) {
