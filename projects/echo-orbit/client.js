@@ -464,14 +464,14 @@ function council() {
     right = el('div', 'chat')
   add(
     left,
-    el('h2', '', g.found ? '发现失联信标' : '紧急会议'),
+    el('h2', '', g.found ? '发现尸体' : '紧急会议'),
     el(
       'p',
       '',
       g.caller +
         ' 号' +
         (g.found
-          ? ' 在' + (m.rooms[g.room]?.label || '通道') + '报告了 ' + g.found + ' 号'
+          ? ' 在' + (m.rooms[g.room]?.label || '通道') + '发现了 ' + g.found + ' 号的尸体'
           : ' 在中央台召集了全员'),
     ),
     el('b', 'voteStatus'),

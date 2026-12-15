@@ -830,3 +830,33 @@ test('ejected player remains listen-only on results, reload, next round and meet
   assert.equal(s.phase,'end')
   assert.equal(audio(s).rows[a.id-1][b.id-1],100)
 })
+
+test('a visible body stays at the fall position through ghost movement and is cleared next round', () => {
+  const s = create()
+  const enemy = bad(s), [victim, witness] = crew(s)
+  for (const p of [enemy, victim, witness]) go(s, p, 0)
+  wait(s, 14000)
+  const body = { id: victim.id, x: victim.x, y: victim.y }
+  step(s, 0, cmd(enemy.id, 'disable', { target: victim.id }))
+  step(s, 0, cmd(victim.id, 'move', { x: 0, y: 1 }))
+  wait(s, 300)
+  assert.ok(dist(victim, body) > 60)
+  assert.deepEqual(view(restore(s), witness.id).lost, [body])
+  assert.deepEqual(view(s).lost, [])
+  const report = button(s, witness, 'report')
+  assert.equal(report.label, '报告尸体')
+  assert.equal(report.hint, victim.id + ' 号')
+  assert.ok(report.enabled)
+  witness.x = 120
+  assert.equal(button(s, witness, 'report').hint, '靠近尸体')
+  step(s, 0, cmd(witness.id, 'report'), cmd(victim.id, 'report'))
+  assert.equal(s.phase, 'run')
+  witness.x = 80
+  step(s, 0, cmd(witness.id, 'report'))
+  assert.equal(s.meeting.found, victim.id)
+  assert.equal(s.meeting.room, 0)
+  wait(s, 57000)
+  assert.equal(s.phase, 'run')
+  assert.deepEqual(s.lost, [])
+  assert.equal(button(s, witness, 'report').hint, '附近无尸体')
+})

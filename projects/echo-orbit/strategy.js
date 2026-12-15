@@ -16,7 +16,9 @@ export function decide(v, id, seats, work, destination) {
         : suspect
           ? '我怀疑 ' + suspect + ' 号，报告得太快了。'
           : g.caller === id
-            ? '我发现了信标，附近还有谁？'
+            ? g.found
+              ? '我发现了 ' + g.found + ' 号的尸体，附近还有谁？'
+              : '大家说说刚才在哪个舱室吧。'
             : id % 2
               ? '我没看清，先听大家说。'
               : '刚才有人经过' + m.rooms[me.jobs[0].id].label + '吗？'

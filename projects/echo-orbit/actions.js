@@ -73,18 +73,18 @@ export function controls(v, id) {
         'warn',
       ).target = target?.id
     }
-    const beacon = v.lost.some((p) => dist(self, p) < reach.report)
+    const body = v.lost.find((p) => dist(self, p) < reach.report)
     add(
       separate,
       'report',
-      '报告信标',
-      '发起会议',
-      beacon ? '' : v.lost.length ? '靠近信标' : '附近无信标',
+      '报告尸体',
+      body ? body.id + ' 号' : '',
+      body ? '' : v.lost.length ? '靠近尸体' : '附近无尸体',
       'warn',
     ).key = 'R'
   }
   if (!local.length) add(local, 'interact', '交互', '', me.ghost ? '靠近任务终端' : '靠近设备')
-  // E never fires a role power or reports a beacon. Those have dedicated controls.
+  // E never fires a role power or reports a body. Those have dedicated controls.
   const first = local.find((o) => o.enabled) || local[0]
   if (first.type !== 'call') first.key = 'E'
   if (!first.kind) first.kind = 'primary'

@@ -381,8 +381,8 @@ function command(s, a, c) {
   if (a.ghost) return
   switch (c.type) {
     case 'report': {
-      const beacon = s.lost.find((p) => dist(a, p) < reach.report && canSee(s, a, p))
-      if (beacon) council(s, a, beacon)
+      const body = s.lost.find((p) => dist(a, p) < reach.report && canSee(s, a, p))
+      if (body) council(s, a, body)
       break
     }
     case 'call':
@@ -550,7 +550,7 @@ function timeStep(s, dt) {
     for (const a of s.actors) move(s, a, dt)
     if (s.bridge && s.bridge <= s.elapsed) {
       const base = maps[s.map]
-      // Never strand a player or a reportable beacon on a retracting span.
+      // Never strand a player or a reportable body on a retracting span.
       if ([...s.actors, ...s.lost].some((p) => !walkable(base, p))) s.bridge = s.elapsed + 1000
       else {
         s.bridge = 0

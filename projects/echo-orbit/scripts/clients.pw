@@ -63,8 +63,35 @@ async (page) => {
     )
     const reporter = team.find((x) => x !== villain && x !== victim)
     await reporter.frame.locator('[data-action="report"]:enabled').waitFor(wait)
+    await shot(reporter, 'crowded-body')
+    const report = reporter.button('报告尸体')
+    if (!(await report.innerText()).includes(victim.seat + ' 号')) throw Error('wrong body')
+    // Walk away from the point of death to check the resting pose and its report target.
+    const other = team.find((x) => x !== victim && x !== villain && x !== reporter)
+    await Promise.all(
+      [
+        [villain, 'a', 620],
+        [reporter, 'd', 355],
+        [other, 'w', 580],
+        [victim, 's', 600],
+      ].map(async ([x, key, ms]) => {
+        await x.p.keyboard.down(key)
+        await x.p.waitForTimeout(ms)
+        await x.p.keyboard.up(key)
+      }),
+    )
+    await reporter.p.waitForTimeout(500)
+    if (!(await report.isEnabled())) throw Error('body followed the ghost')
+    await reporter.p.setViewportSize({ width: 1200, height: 740 })
     await shot(reporter, 'report')
+    await reporter.p.setViewportSize({ width: 390, height: 844 })
+    await shot(reporter, 'report-phone')
+    await reporter.p.setViewportSize(
+      reporter.seat === 2 ? { width: 390, height: 844 } : { width: 1200, height: 740 },
+    )
     await reporter.p.keyboard.press('r')
+    await reporter.frame.getByRole('heading', { name: '发现尸体' }).waitFor(wait)
+    await reporter.frame.getByText(victim.seat + ' 号的尸体').waitFor(wait)
     await reporter.frame.locator('input').fill('我在调度厅看到 ' + villain.seat + ' 号。')
     await reporter.button('发送').click()
     await watch.frame.getByText(/我在调度厅看到/).waitFor(wait)
@@ -87,6 +114,7 @@ async (page) => {
     return {
       success: true,
       players: 4,
+      body: victim.seat,
       spectator: true,
       reloaded: true,
       controlLost: true,

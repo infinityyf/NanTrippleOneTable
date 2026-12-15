@@ -252,7 +252,7 @@ export const colors = [
 export const roles = { tech: '跃迁师', pilot: '巡航员', scan: '观测员', rift: '潜伏者' }
 export const roleNotes = {
   tech: '可从三座跃迁井穿行。与队友完成任务，表决移除潜伏者。',
-  pilot: '前往标记舱室完成检修。留意同伴行踪，报告失联信标。',
+  pilot: '前往标记舱室完成检修。留意同伴行踪，发现尸体及时报告。',
   scan: '可远程扫描各舱人数。比对证词，完成全队任务。',
   rift: '制造故障、穿行跃迁井。隐蔽地使对手失联，拖到人数持平。',
 }
