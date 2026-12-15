@@ -292,9 +292,11 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute, pr
   }
   if (op === 'matches/claim') {
     ensure(!m.ended, 'ENDED', '对局已结束')
+    // Automatic entry must never displace another tab, even in the same session.
+    if (b.ifFree && (!p || p.controller)) return { controller: null }
     const controller = p ? uid() : null
     if (p) {
-      recordActivity(db, m.room, now)
+      if (!b.ifFree) recordActivity(db, m.room, now)
       db.run(
         'UPDATE participants SET controller=?,session=? WHERE match=? AND uid=?',
         controller,

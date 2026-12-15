@@ -1,4 +1,5 @@
 import { admit, catalogStatus } from './operations.js'
+import { seatChanges } from './seating.js'
 import { randomInt } from 'node:crypto'
 import { ensure, uid, secret, hash } from './security.js'
 import { release } from './catalog.js'
@@ -307,21 +308,37 @@ export function dispatch(c) {
     return ok
   }
   const playing = active(db, id)
+  if (op === 'rooms/select') {
+    hostOnly(room, user)
+    ensure(!playing || b.abortMatchId, 'PLAYING', '请先确认中止本局')
+    ensure((b.abortMatchId ?? null) === playing, 'STALE_ROOM', '对局已变化，请重新确认')
+    const g = release(db, b.game.id, b.game.version, true)
+    const same = room.game === g.id && room.version === g.version
+    ensure(!playing || !same, 'PLAYING', '当前已选择这款游戏')
+    if (same && !db.one('SELECT 1 FROM room_bots WHERE room=?', id)) return ok
+    // One transaction: a rejected destination can never cost the room its live match.
+    if (playing) {
+      finish(db, { id: playing, room: id }, 'aborted', now)
+      notify.voice?.(playing)
+    } else touch(db, id, now)
+    recordActivity(db, id, now)
+    if (room.game && db.one('SELECT mode FROM game_ops WHERE game=?', room.game)?.mode !== 'online') {
+      db.run('DELETE FROM invites WHERE room=?', id)
+      db.run('DELETE FROM requests WHERE room=?', id)
+    }
+    // Migration 007 clears the previous game's bots on this update.
+    db.run('UPDATE rooms SET game=?,version=? WHERE id=?', g.id, g.version, id)
+    if (!room.game) db.run('UPDATE members SET seat=1,ready=1 WHERE uid=?', user)
+    for (const { id: uid, to } of seatChanges(all, g.maxPlayers))
+      db.run('UPDATE members SET seat=?,ready=? WHERE uid=?', to, Number(to !== null), uid)
+    return ok
+  }
   ensure(!playing || (op === 'rooms/leave' && me.seat === null), 'PLAYING', '对局进行中')
   if (op === 'rooms/ready') {
     ensure(me.seat, 'NO_SEAT', '请先入座')
     return ok
   }
   if (op === 'rooms/seat' && me.seat === b.seat) return ok
-  if (
-    op === 'rooms/select' && room.game === b.game.id && room.version === b.game.version &&
-    me.seat === 1 && !all.some((p) => p.id !== user && p.seat) &&
-    !db.one('SELECT 1 FROM room_bots WHERE room=?', id)
-  ) {
-    hostOnly(room, user)
-    admit(db, room.game, { now })
-    return ok
-  }
   touch(db, id, now)
   recordActivity(db, id, now)
   switch (op) {
@@ -338,18 +355,6 @@ export function dispatch(c) {
         closeRoom(db, id, now, notify)
       } else if (user === room.host)
         db.run('UPDATE rooms SET host=? WHERE id=?', (rest.find((p) => online(p.id)) ?? rest[0]).id, id)
-      break
-    }
-    case 'rooms/select': {
-      hostOnly(room, user)
-      const g = release(db, b.game.id, b.game.version, true)
-      if (room.game && db.one('SELECT mode FROM game_ops WHERE game=?', room.game)?.mode !== 'online') {
-        db.run('DELETE FROM invites WHERE room=?', id)
-        db.run('DELETE FROM requests WHERE room=?', id)
-      }
-      db.run('UPDATE rooms SET game=?,version=? WHERE id=?', g.id, g.version, id)
-      db.run('UPDATE members SET ready=0,seat=NULL WHERE room=?', id)
-      db.run('UPDATE members SET seat=1,ready=1 WHERE uid=?', user)
       break
     }
     case 'rooms/bot':

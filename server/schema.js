@@ -177,7 +177,12 @@ export const api = {
   ),
   'invites/accept': spec('兑换邀请进入房间', ticket),
   'invites/revoke': spec('撤销或拒绝邀请', obj({ inviteId: id })),
-  'rooms/select': spec('更换游戏并重置座位', obj({ ...guarded, game: choice }), ok, 'host'),
+  'rooms/select': spec(
+    '保留真人座位并移除机器人，局中换游戏须确认当前局号',
+    obj({ ...guarded, game: choice, abortMatchId: id.optional() }),
+    ok,
+    'host',
+  ),
   'rooms/seat': spec('选择空位或切换为旁观', obj({ ...guarded, seat: int.positive().nullable() })),
   'rooms/bot': spec('在指定空席加入或移除机器人', obj({ ...guarded, seat: int.min(1).max(12), add: bool })),
   'rooms/ready': spec('兼容旧版，入座自动就绪，此请求不改变状态', obj({ ...guarded, ready: bool })),
@@ -187,7 +192,11 @@ export const api = {
   'rooms/close': spec('解散等待室', obj(guarded), ok, 'host'),
   'rooms/start': spec('冻结版本和座次，创建唯一活动对局', obj(guarded), obj(session), 'host'),
   'matches/abort': spec('中止本房当前对局', obj(session), ok, 'host'),
-  'matches/claim': spec('确认取得本席控制权，旧控制失效', obj(session), obj({ controller: id.nullable() })),
+  'matches/claim': spec(
+    '取得本席控制权，自动进入仅可领取未被控制的座位',
+    obj({ ...session, ifFree: z.literal(true).optional() }),
+    obj({ controller: id.nullable() }),
+  ),
   'matches/view': spec(
     '按访问者权限恢复个人视图',
     obj({ ...session, controller: id.nullable().optional() }),

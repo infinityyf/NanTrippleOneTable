@@ -193,6 +193,8 @@ test('跨站桌游平台 · HTTP 和 SQLite 集成', {skip: !existsSync('samples
     assert.equal((await a('matches/view', ma)).data.pick, 5)
     const device = client()
     await device('login', credentials('alice'))
+    assert.deepEqual(await device('matches/claim', { matchId, ifFree: true }), { controller: null })
+    assert.equal((await a('matches/view', ma)).canAct, true)
     const newSeat = { matchId, ...(await device('matches/claim', { matchId })) }
     await a('matches/act', first, 403)
     assert.equal((await device('matches/view', newSeat)).canAct, true)
@@ -213,6 +215,8 @@ test('跨站桌游平台 · HTTP 和 SQLite 集成', {skip: !existsSync('samples
   })
   await t.test('原房换游戏，保留聊天，隔离存档与旧操作', async () => {
     await a.select('gomoku')
+    assert.equal((await b.room()).members.find((m) => m.id === bob.id).seat, 2)
+    await b('rooms/seat', { ...(await b.guards()), seat: null })
     assert.equal((await a.room()).messages[0].text, '原房继续')
     await c('rooms/seat', { ...(await c.guards()), seat: 2 })
     const m = await a('rooms/start', await a.guards())
@@ -232,6 +236,7 @@ test('跨站桌游平台 · HTTP 和 SQLite 集成', {skip: !existsSync('samples
     }
     assert.equal((await b('matches/view', m)).results[0].score, 1)
     await a.select('dice')
+    await c('rooms/seat', { ...(await c.guards()), seat: null })
     const solo = await a('rooms/start', await a.guards())
     const seat = await a('matches/claim', solo)
     await a('matches/act', {

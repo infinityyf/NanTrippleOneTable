@@ -1,6 +1,7 @@
 import { render } from 'preact'
 import { useState, useEffect, useRef } from 'preact/hooks'
 import { call, subscribe } from './api.js'
+import { seatChanges } from '../server/seating.js'
 import { Art } from './art.jsx'
 import { Play } from './play.jsx'
 import './app.css'
@@ -86,10 +87,22 @@ const tabs = [
   ['room', '我的房间', 'armchair'],
   ['friends', '好友', 'users-three'],
 ]
-const joinGame = async (matchId) => {
-  const data = await call('matches/claim', { matchId })
-  if (data.controller) sessionStorage.setItem(matchId, data.controller)
-  location.assign('/play/' + matchId)
+function switchMessage(room, game) {
+  const lines = [
+    room.matchId
+      ? '中止当前对局并换到「' + game.name + '」？本局不计分，所有人将返回原房间。'
+      : '将房间游戏设为「' + game.name + '」？',
+  ]
+  if (!room.game) lines.push('房主将坐在 1 号位。')
+  else {
+    const moves = seatChanges(room.members, game.maxPlayers)
+    if (moves.length) {
+      for (const p of moves)
+        lines.push(p.name + '（' + p.from + ' 号）' + (p.to ? '改坐 ' + p.to + ' 号位。' : '转为旁观。'))
+    } else lines.push('保留所有真人座位。')
+    if (room.bots.length) lines.push('移除 ' + room.bots.length + ' 名 AI。')
+  }
+  return lines.join(' ')
 }
 
 function App() {
@@ -108,6 +121,42 @@ function App() {
   const roomId = r?.id,
     guard = { roomId, revision: r?.revision }
   const owner = r && me?.id === r.host
+  const entering = useRef(null)
+  const assigned = r?.matchId && r.members.some((p) => p.id === me.id && p.seat) ? r.matchId : null
+  async function joinGame(id, automatic = false) {
+    // Manual entry can take over another device. Automatic entry never may.
+    if (entering.current === id || (automatic && sessionStorage.getItem(id))) return
+    entering.current = id
+    try {
+      const grant = await call('matches/claim', { matchId: id, ...(automatic ? { ifFree: true } : {}) })
+      if (automatic && !grant.controller) return
+      if (entering.current !== id) return
+      if (grant.controller) sessionStorage.setItem(id, grant.controller)
+      location.assign('/play/' + id)
+      return true
+    } finally {
+      if (entering.current === id) entering.current = null
+    }
+  }
+  useEffect(() => {
+    if (!assigned) return
+    const follow = () => {
+      if (document.hidden || !navigator.onLine) return
+      document.removeEventListener('visibilitychange', follow)
+      window.removeEventListener('online', follow)
+      joinGame(assigned, true).catch(() => {
+        note('自动进入未完成，可在房间点「进入对局」重试')
+        refresh()
+      })
+    }
+    document.addEventListener('visibilitychange', follow)
+    window.addEventListener('online', follow)
+    follow()
+    return () => {
+      document.removeEventListener('visibilitychange', follow)
+      window.removeEventListener('online', follow)
+    }
+  }, [assigned])
   function note(text) {
     setToast(text)
     clearTimeout(toastTimer.current)
@@ -116,7 +165,11 @@ function App() {
   async function refresh() {
     const n = ++request.current
     try {
-      const [state,catalog] = await Promise.all([call('state'),call('games/status').catch(() => null)])
+      // Opening a match only depends on authenticated room state. The optional
+      // catalog may arrive several seconds later on a slow link.
+      const pending = call('state')
+      const catalog = call('games/status').catch(() => null)
+      const state = await pending
       if (n !== request.current) return
       const previous = sessionStorage.getItem('nanRoomId')
       if (state.room) {
@@ -134,7 +187,10 @@ function App() {
         sessionStorage.removeItem('nanRoomId')
         sessionStorage.removeItem('nanMatchId')
       }
-      setData({ ...state, catalog: catalog?.games })
+      setData((prev) => ({ ...state, catalog: prev?.catalog }))
+      catalog.then((info) => {
+        if (n === request.current) setData((prev) => ({ ...prev, catalog: info?.games }))
+      })
     } catch {
       if (n === request.current) setError('连接失败，请检查网络后重试')
     }
@@ -232,13 +288,20 @@ function App() {
       open('create', { game: g })
       return
     }
-    if (!owner || r.matchId) {
+    if (!owner || (r.game?.id === g.id && r.game.version === g.version)) {
+      close()
       go('room')
       return
     }
-    mutate('rooms/select', { ...guard, game: pick(g) }, () => {
-      setModal(null)
-      go('room')
+    const body = { ...guard, game: pick(g), ...(r.matchId ? { abortMatchId: r.matchId } : {}) }
+    open('confirm', {
+      message: switchMessage(r, g),
+      label: r.matchId ? '中止本局并更换' : '确认',
+      action: () =>
+        mutate('rooms/select', body, () => {
+          close()
+          go('room')
+        }),
     })
   }
   function auth(e) {
@@ -261,7 +324,7 @@ function App() {
   }
   const notices = data.invitations.length + data.friends.filter((f) => f.status === 'incoming').length
   const maintenance = data.catalog?.find((g) => g.id === r?.game?.id && g.mode !== 'online')
-  const common = { maintenance, data, r, me, owner, guard, roomId, mutate, open, run, note, choose, protect }
+  const common = { maintenance, data, r, me, owner, guard, roomId, mutate, open, run, note, choose, protect, joinGame }
   const home = !me || !['room', 'friends', 'account'].includes(tab)
   return (
     <>
@@ -417,9 +480,14 @@ function App() {
           )}
           {modal.type === 'switch' && (
             <>
-              <p>换桌后移除机器人，其他成员需重新选座。</p>
+              <p>保留房间、聊天和真人座位。人数超出上限的玩家转为旁观，AI 将移除。</p>
               {data.games.map((g) => (
-                <button class="wide" onClick={() => choose(g)}>
+                <button
+                  key={g.id}
+                  class="wide"
+                  disabled={r?.game?.id === g.id && r.game.version === g.version}
+                  onClick={() => choose(g)}
+                >
                   {g.name} · {count(g)}
                 </button>
               ))}
@@ -435,7 +503,7 @@ function App() {
                   modal.action()
                 }}
               >
-                确认
+                {modal.label ?? '确认'}
               </button>
             </>
           )}
@@ -470,7 +538,7 @@ function App() {
     </>
   )
 }
-function Home({ maintenance, r, owner, data, open, protect, choose, run }) {
+function Home({ maintenance, r, data, open, protect, choose, run, joinGame }) {
   const [query, setQuery] = useState(''),
     [players, setPlayers] = useState('')
   const games = (
@@ -554,14 +622,7 @@ function Home({ maintenance, r, owner, data, open, protect, choose, run }) {
           <button
             class="game"
             disabled={!!g.maintenance}
-            onClick={() =>
-              r && owner && !r.matchId
-                ? open('confirm', {
-                    message: '将房间游戏设为' + g.name + '，移除机器人并重新选座？',
-                    action: () => choose(g),
-                  })
-                : choose(g)
-            }
+            onClick={() => choose(g)}
           >
             <GameCover key={g.id + ':' + (g.cover ?? '')} game={g} />
             <div class="info">
@@ -593,7 +654,7 @@ function Home({ maintenance, r, owner, data, open, protect, choose, run }) {
   )
 }
 
-function Room({ maintenance, r, me, owner, roomId, guard, open, run, mutate }) {
+function Room({ maintenance, r, me, owner, roomId, guard, open, run, mutate, joinGame }) {
   if (!r)
     return (
       <section class="pane empty">
@@ -647,7 +708,7 @@ function Room({ maintenance, r, me, owner, roomId, guard, open, run, mutate }) {
                 {r.game ? count(r.game) + ' · ' + r.game.description : '选定游戏后，成员可以自由选座。'}
               </small>
             </div>
-            {owner && !r.matchId && (
+            {owner && (
               <button onClick={() => open('switch')}>{r.game ? '更换游戏' : '选择游戏'}</button>
             )}
           </div>
@@ -752,7 +813,12 @@ function Room({ maintenance, r, me, owner, roomId, guard, open, run, mutate }) {
                   <button
                     disabled={seated < r.game.minPlayers}
                     class="primary"
-                    onClick={() => mutate('rooms/start', guard, ({ matchId }) => joinGame(matchId))}
+                    onClick={() =>
+                      run(async () => {
+                        const { matchId } = await call('rooms/start', guard)
+                        if (!(await joinGame(matchId, !!self.seat))) await refresh()
+                      })
+                    }
                   >
                     开始游戏
                   </button>
@@ -762,7 +828,7 @@ function Room({ maintenance, r, me, owner, roomId, guard, open, run, mutate }) {
           )}
           {r.game && !maintenance && !r.matchId && (
             <small>
-              已入座 {seated} / {r.game.maxPlayers} · 至少 {r.game.minPlayers} 人，入座即就绪，由房主开始。
+              已入座 {seated} / {r.game.maxPlayers} · 至少 {r.game.minPlayers} 人。房主开局后，已入座玩家自动进入。
             </small>
           )}
           {r.game?.entry && (

@@ -42,6 +42,27 @@ export function Play({ matchId }) {
     if (port.current) setStatus('')
     port.current?.postMessage({ type: 'view', view: data })
   }
+  // Preserve the score screen until the room moves on. Hosts can end a
+  // match from another tab while the remaining players are still inside it.
+  useEffect(() => {
+    if (view?.status === 'aborted') {
+      sessionStorage.removeItem(matchId)
+      sessionStorage.setItem('nanReleaseNote', '房主已中止本局，已返回房间')
+      back()
+      return
+    }
+    if (view?.status !== 'finished') return
+    let stale = false
+    call('state')
+      .then(({ room }) => {
+        if (stale || room?.id !== view.roomId) return
+        if (room.matchId || room.game?.id !== view.gameId || room.game?.version !== view.version) back()
+      })
+      .catch(() => {}) // A later sync or visibility change will check again.
+    return () => {
+      stale = true
+    }
+  }, [view])
   async function claim() {
     const grant = await call('matches/claim', { matchId })
     controller.current = grant.controller

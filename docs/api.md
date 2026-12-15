@@ -21,7 +21,7 @@
 | POST | invites/preview | member | 预览有效邀请 | inviteId 或 token | roomId, code, sender, count, game, expires |
 | POST | invites/accept | member | 兑换邀请进入房间 | inviteId 或 token | ok |
 | POST | invites/revoke | member | 撤销或拒绝邀请 | inviteId | ok |
-| POST | rooms/select | host | 更换游戏并重置座位 | roomId, revision, game | ok |
+| POST | rooms/select | host | 保留真人座位并移除机器人，局中换游戏须确认当前局号 | roomId, revision, game, abortMatchId? | ok |
 | POST | rooms/seat | member | 选择空位或切换为旁观 | roomId, revision, seat | ok |
 | POST | rooms/bot | member | 在指定空席加入或移除机器人 | roomId, revision, seat, add | ok |
 | POST | rooms/ready | member | 兼容旧版，入座自动就绪，此请求不改变状态 | roomId, revision, ready | ok |
@@ -31,7 +31,7 @@
 | POST | rooms/close | host | 解散等待室 | roomId, revision | ok |
 | POST | rooms/start | host | 冻结版本和座次，创建唯一活动对局 | roomId, revision | matchId |
 | POST | matches/abort | host | 中止本房当前对局 | matchId | ok |
-| POST | matches/claim | member | 确认取得本席控制权，旧控制失效 | matchId | controller |
+| POST | matches/claim | member | 取得本席控制权，自动进入仅可领取未被控制的座位 | matchId, ifFree? | controller |
 | POST | matches/view | member | 按访问者权限恢复个人视图 | matchId, controller? | matchId, roomId, gameId, version, game, window, me, players, status, canAct, data, results |
 | POST | matches/act | player | 提交局内动作，同命令 ID 幂等 | matchId, controller, commandId, window, action | commandId, window, finished |
 | POST | matches/receipt | player | 查询本人动作回执 | matchId, commandId | commandId, window, finished |

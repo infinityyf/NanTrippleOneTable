@@ -778,7 +778,7 @@
     "/api/v1/rooms/select": {
       "post": {
         "operationId": "rooms_select",
-        "summary": "更换游戏并重置座位",
+        "summary": "保留真人座位并移除机器人，局中换游戏须确认当前局号",
         "tags": [
           "rooms"
         ],
@@ -1248,7 +1248,7 @@
     "/api/v1/matches/claim": {
       "post": {
         "operationId": "matches_claim",
-        "summary": "确认取得本席控制权，旧控制失效",
+        "summary": "取得本席控制权，自动进入仅可领取未被控制的座位",
         "tags": [
           "matches"
         ],
@@ -3416,6 +3416,11 @@
               "version"
             ],
             "additionalProperties": false
+          },
+          "abortMatchId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           }
         },
         "required": [
@@ -3771,6 +3776,10 @@
             "type": "string",
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "ifFree": {
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [
