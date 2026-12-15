@@ -64,14 +64,16 @@ export function controls(v, id) {
         .filter((p) => p.id !== id && !p.ghost && !me.allies.includes(p.id) && dist(self, p) <= reach.pulse)
         .sort((a, b) => dist(self, a) - dist(self, b))[0]
       add(separate, 'jam', '制造故障', '干扰通讯', v.jam ? '故障中' : cooldown(v.jamCD), 'warn')
-      add(
+      const knife = add(
         separate,
         'disable',
-        target ? '脉冲 · ' + target.id + ' 号' : '脉冲',
-        '释放脉冲',
+        '击杀',
+        target ? target.id + ' 号' : '',
         cooldown(me.cd) || (target ? '' : '靠近目标'),
-        'warn',
-      ).target = target?.id
+        'knife',
+      )
+      knife.key = 'Q'
+      knife.target = target?.id
     }
     const body = v.lost.find((p) => dist(self, p) < reach.report)
     add(
@@ -88,10 +90,6 @@ export function controls(v, id) {
   const first = local.find((o) => o.enabled) || local[0]
   if (first.type !== 'call') first.key = 'E'
   if (!first.kind) first.kind = 'primary'
-  return [
-    ...separate.filter((o) => o.type !== 'report'),
-    ...local.filter((o) => o !== first),
-    ...separate.filter((o) => o.type === 'report'),
-    first,
-  ]
+  // Extra room actions grow upward. Keep the knife above E and report beside E.
+  return [...local.filter((o) => o !== first), ...separate, first]
 }

@@ -378,6 +378,9 @@ function actionRow() {
       b.querySelector('kbd').hidden = !o.key
       b.querySelector('kbd').textContent = o.key || ''
       b.dataset.key = o.key || ''
+      if (o.key) b.setAttribute('aria-keyshortcuts', o.key)
+      else b.removeAttribute('aria-keyshortcuts')
+      if (o.kind === 'knife') b.setAttribute('aria-label', o.label + ' ' + o.hint)
       b.disabled = disabled
       b.onclick = () => perform(o)
     }
@@ -438,14 +441,13 @@ function updateHud() {
   $('.info').textContent = me.ghost
     ? '回声状态 · 仍可检修'
     : me.clue
-      ? '你目击了 ' + me.clue + ' 号的脉冲'
+      ? '你看到 ' + me.clue + ' 号出刀了'
       : fog === -2
         ? '离子风暴'
         : fog > 0
           ? '孢子雾 · ' + m.rooms[fog].label
           : me.role === 'rift'
-            ? '脉冲 ' +
-              (me.cd ? seconds(me.cd) + 's' : '就绪') +
+            ? (me.cd ? '击杀冷却 ' + seconds(me.cd) + 's' : '靠近目标点刀键') +
               (me.allies.length ? ' · 同伴 ' + me.allies[0] + ' 号' : '')
             : '点任务看位置 · 靠近后交互'
   actionRow()
@@ -491,7 +493,7 @@ function council() {
   input.onkeydown = (e) => {
     if (e.key === 'Enter' && !e.isComposing) send()
   }
-  const quick = btn('', 'quick', () => act('say', { text: '我目击了 ' + me.clue + ' 号释放脉冲。' }))
+  const quick = btn('', 'quick', () => act('say', { text: '我看到 ' + me.clue + ' 号出刀了。' }))
   if (me?.clue) quick.textContent = '报告目击 · ' + me.clue + ' 号'
   quick.hidden = !me?.clue
   add(
@@ -607,14 +609,15 @@ window.addEventListener('keydown', (e) => {
     close()
     return
   }
-  if (e.target.tagName === 'INPUT' || v?.phase !== 'run' || !me || me.transit || !can() || e.repeat) return
+  if (e.target.tagName === 'INPUT' || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return
+  if (v?.phase !== 'run' || !me || me.transit || !can() || e.repeat) return
   const key = e.key.toLowerCase()
   if (key === 'm' && (!modalType || modalType === 'map')) {
     mapPanel()
     return
   }
   if (modalType) return
-  if (key === 'e' || key === 'r') {
+  if (key === 'e' || key === 'r' || key === 'q') {
     $('.op[data-key="' + key.toUpperCase() + '"]:enabled')?.click()
     return
   }

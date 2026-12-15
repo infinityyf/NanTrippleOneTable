@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { build } from 'esbuild'
 import driver from './rules.js'
 import { controls } from './actions.js'
+import { decide } from './strategy.js'
 import { run } from './runtime.js'
 import { equipment, inReach, station, allocate } from './missions.js'
 import { maps, botPath, floor, clear, walkable, roomOf, jobCode, dist, weather } from './maps.js'
@@ -745,19 +746,72 @@ test('all five maps expose usable local facilities without leaking a hatch desti
     assert.match(button(s, p, 'tunnel').hint, /冷却/)
   }
 })
-test('pulse, disruption and report have separate controls and only a local repair takes E', () => {
+test('Q selects only the closest visible opponent and stays separate from local actions', () => {
+  const s = create(0, range(8))
+  const [enemy, ally] = s.actors.filter((a) => a.role === 'rift')
+  const [near, far] = crew(s)
+  for (const a of s.actors) go(s, a, 1)
+  go(s, enemy, 0)
+  go(s, ally, 0)
+  const knife = () => button(s, enemy, 'disable')
+  assert.match(knife().hint, /冷却/)
+  assert.equal(knife().enabled, false)
+  wait(s, 13000)
+  assert.equal(knife().hint, '靠近目标')
+  assert.equal(knife().target, undefined)
+  assert.equal(knife().enabled, false)
+  go(s, near, 0).x += 24
+  go(s, far, 0).x += 50
+  assert.equal(knife().target, near.id)
+  assert.equal(knife().hint, near.id + ' 号')
+  assert.deepEqual(buttons(s, enemy).slice(-3).map((b) => b.type), ['disable', 'report', 'bridge'])
+  assert.deepEqual(buttons(s, enemy).filter((b) => b.key === 'Q').map((b) => b.type), ['disable'])
+  near.ghost = true
+  assert.equal(knife().target, far.id)
+  far.x += 50
+  assert.equal(knife().enabled, false)
+  enemy.ghost = true
+  assert.equal(knife(), undefined)
+})
+
+test('a witness bot reports the seat shown by the knife action and other bots understand the report', () => {
+  const s = create()
+  const enemy = bad(s)
+  const listener = crew(s).find((p) => p.id % 3 !== 0)
+  const [victim, witness] = crew(s).filter((p) => p !== listener)
+  for (const p of s.actors) go(s, p, 1)
+  for (const p of [enemy, victim, witness]) go(s, p, 0)
+  witness.x += 45
+  wait(s, 14000)
+  const target = button(s, enemy, 'disable').target
+  assert.equal(target, victim.id)
+  step(s, 0, cmd(enemy.id, 'disable', { target }), cmd(witness.id, 'report'))
+  const say = decide(view(s, witness.id), witness.id, s.seats).action
+  assert.deepEqual(say, { type: 'say', text: '我看到 ' + enemy.id + ' 号出刀了。' })
+  assert.equal(view(s, listener.id).me.clue, 0)
+  step(s, 0, { seat: witness.id, action: say }, cmd(listener.id, 'say', { text: '我没看到。' }))
+  wait(s, 12000)
+  const vote = decide(view(s, listener.id), listener.id, s.seats).action
+  assert.deepEqual(vote, { type: 'vote', target: enemy.id })
+})
+
+test('knife, disruption and report have separate controls and only a local repair takes E', () => {
   const s = create(),
     enemy = bad(s),
     [victim, witness] = crew(s)
   wait(s, 21000)
   for (const a of [enemy, victim, witness]) go(s, a, 0)
-  const pulse = button(s, enemy, 'disable')
-  assert.ok(pulse.enabled)
-  assert.equal(pulse.key, undefined)
+  const knife = button(s, enemy, 'disable')
+  assert.ok(knife.enabled)
+  assert.equal(knife.key, 'Q')
+  assert.equal(knife.kind, 'knife')
   assert.ok(button(s, enemy, 'jam').enabled)
   assert.equal(button(s, enemy, 'jam').key, undefined)
   assert.equal(button(s, witness, 'disable'), undefined)
   step(s, 0, cmd(enemy.id, 'disable', { target: victim.id }), cmd(enemy.id, 'jam'))
+  assert.equal(button(s, enemy, 'disable').enabled, false)
+  assert.match(button(s, enemy, 'disable').hint, /冷却/)
+  assert.equal(audio(s).rows[victim.id - 1], null)
   assert.ok(button(s, witness, 'report').enabled)
   assert.equal(button(s, witness, 'call').enabled, false)
   assert.equal(button(s, victim, 'report'), undefined)

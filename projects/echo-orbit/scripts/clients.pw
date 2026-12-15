@@ -1,5 +1,6 @@
 async (page) => {
-  const origin = 'http://127.0.0.1:35252/'
+  const origin = page.url().match(/^http:\/\/127\.0\.0\.1:\d+\//)?.[0] || 'http://127.0.0.1:35252/'
+  const mode = page.url().endsWith('#keyboard') ? 'Q' : page.url().endsWith('#touch') ? 'tap' : 'click'
   const room = 'crew' + Date.now(),
     errors = [],
     all = []
@@ -8,7 +9,10 @@ async (page) => {
     const ctx = await page
       .context()
       .browser()
-      .newContext({ viewport: seat === 2 ? { width: 390, height: 844 } : { width: 1200, height: 740 } })
+      .newContext({
+        hasTouch: mode === 'tap',
+        viewport: seat === 2 ? { width: 390, height: 844 } : { width: 1200, height: 740 },
+      })
     const p = await ctx.newPage()
     p.on('pageerror', (e) => errors.push(e.message))
     const frame = p.frameLocator('iframe')
@@ -32,11 +36,16 @@ async (page) => {
     await old.p.reload()
     await old.frame.locator('.jobs').waitFor(wait)
     if ((await old.frame.locator('.role').innerText()) !== roles[1]) throw Error('restore')
-    const prev = team[2]
-    team[2] = await join(3)
+    const prev = bad
+    team[prev.seat - 1] = await join(prev.seat)
     await prev.frame.getByText(/只读/).waitFor(wait)
     if (!(await prev.frame.locator('.job').first().isDisabled())) throw Error('takeover')
     const villain = team[roles.indexOf('潜伏者')]
+    const knife = villain.frame.locator('[data-action="disable"][data-key="Q"]')
+    await knife.waitFor(wait)
+    for (const x of [...team.filter((x) => x !== villain), watch]) {
+      if (await x.frame.locator('[data-action="disable"]').count()) throw Error('knife leaked')
+    }
     await shot(team[0], 'crew')
     await Promise.all(
       team.map(async (x) => {
@@ -53,14 +62,35 @@ async (page) => {
     )
     await shot(villain, 'abilities')
     await shot(team[1], 'controls-phone')
-    const pulse = villain.button(/脉冲 · /)
-    await pulse.click(wait)
+    await villain.frame.locator('[data-action="disable"]:enabled').waitFor(wait)
+    if (!(await prev.frame.locator('[data-action="disable"]').isDisabled())) throw Error('old knife')
+    if (!(await knife.locator('svg').isVisible())) throw Error('knife icon')
+    const target = Number((await knife.locator('small').innerText()).split(' ')[0])
+    await villain.p.setViewportSize({ width: 1200, height: 740 })
+    await shot(villain, 'knife-ready')
+    await villain.p.setViewportSize({ width: 320, height: 640 })
+    if (!(await knife.locator('svg').isVisible())) throw Error('small screen icon')
+    await shot(villain, 'knife-small')
+    await villain.p.setViewportSize({ width: 844, height: 390 })
+    await shot(villain, 'knife-landscape')
+    await villain.p.setViewportSize({ width: 390, height: 844 })
+    await shot(villain, 'knife-phone')
+    await villain.button('地图 M').click()
+    await villain.p.keyboard.press('q')
+    await villain.p.waitForTimeout(350)
+    if (!(await knife.isEnabled())) throw Error('knife through map')
+    await villain.button('关闭').click()
+    if (mode === 'Q') await villain.p.keyboard.press('q')
+    else if (mode === 'tap') await knife.tap(wait)
+    else await knife.click(wait)
     const victim = await Promise.any(
       team.map(async (x) => {
         await x.frame.locator('.role').getByText('失联回声').waitFor(wait)
         return x
       }),
     )
+    if (target !== victim.seat || !(await knife.isDisabled())) throw Error('target or cooldown')
+    await shot(villain, 'knife-cooldown')
     const reporter = team.find((x) => x !== villain && x !== victim)
     await reporter.frame.locator('[data-action="report"]:enabled').waitFor(wait)
     await shot(reporter, 'crowded-body')
@@ -92,6 +122,9 @@ async (page) => {
     await reporter.p.keyboard.press('r')
     await reporter.frame.getByRole('heading', { name: '发现尸体' }).waitFor(wait)
     await reporter.frame.getByText(victim.seat + ' 号的尸体').waitFor(wait)
+    await reporter.button('报告目击').click(wait)
+    await watch.frame.getByText('我看到 ' + villain.seat + ' 号出刀了。').waitFor(wait)
+    await reporter.p.waitForTimeout(900) // Meeting chat has an 800 ms per-seat limit.
     await reporter.frame.locator('input').fill('我在调度厅看到 ' + villain.seat + ' 号。')
     await reporter.button('发送').click()
     await watch.frame.getByText(/我在调度厅看到/).waitFor(wait)
@@ -113,6 +146,7 @@ async (page) => {
     if (errors.length) throw Error(errors.join())
     return {
       success: true,
+      knife: mode,
       players: 4,
       body: victim.seat,
       spectator: true,

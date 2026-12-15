@@ -663,7 +663,7 @@ progress::-webkit-progress-value {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
-/* Keep report and local interaction under the same thumb positions. */
+/* Right-align the last column so the knife stays above the local action. */
 .actions > :first-child:nth-last-child(odd) {
   grid-column: 2;
 }
@@ -1498,6 +1498,69 @@ input {
   }
   .op span {
     text-align: center;
+  }
+}
+
+.op[data-action='jam'] {
+  align-self: center;
+}
+.op.knife {
+  position: relative;
+  justify-self: center;
+  flex-direction: column;
+  width: min(88px, 100%);
+  aspect-ratio: 1;
+  padding: 0 0 4px;
+  gap: 0;
+  border: 3px solid #ffd3b1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 46% 25%, #ff7964, #db2343 55%, #8e112e);
+  color: #fff;
+  box-shadow: 0 0 0 3px #370c24, 0 4px 0 2px #210923, 0 0 24px #ff35498c;
+}
+.op.knife:disabled {
+  border-color: #bf8093;
+  background: radial-gradient(circle at 46% 25%, #67384d, #271a33 75%);
+  box-shadow: 0 0 0 3px #140c20, 0 4px 0 2px #0b1024;
+}
+.op.knife svg {
+  display: block;
+  width: 56%;
+  height: 56%;
+  filter: drop-shadow(0 2px 0 #39122a80);
+}
+.op.knife:disabled svg {
+  opacity: 0.67;
+}
+.op.knife span {
+  display: flex;
+  gap: 3px;
+  font-size: 13px;
+  text-shadow: 0 1px 2px #310b24;
+}
+.op.knife small {
+  color: inherit;
+  font: inherit;
+}
+.op.knife:disabled b {
+  display: none;
+}
+.op.knife kbd {
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  background: #160e22;
+  color: white;
+  font-size: 13px;
+}
+@media (max-width: 900px), (max-height: 530px) {
+  .op.knife {
+    width: min(68px, 100%);
+    border-width: 2px;
+  }
+  .op.knife span {
+    font-size: 11px;
+    gap: 2px;
   }
 }
 
