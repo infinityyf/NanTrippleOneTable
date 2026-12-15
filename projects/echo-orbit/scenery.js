@@ -63,24 +63,6 @@ export function furnish(c, r, m, { box, orb, line, glow, words, prop }) {
     c.rotate(angle)
     for (const side of [-1, 1]) {
       const y = side * 68
-      line(
-        c,
-        [
-          [86, y],
-          [reach, y],
-        ],
-        '#1022417a',
-        9,
-      )
-      line(
-        c,
-        [
-          [86, y],
-          [reach, y],
-        ],
-        light + '66',
-        2,
-      )
       for (let j = 0; j < 6; j++)
         line(
           c,
