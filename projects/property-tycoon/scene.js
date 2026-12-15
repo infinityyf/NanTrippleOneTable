@@ -1,3 +1,4 @@
+import {advanceHop} from './playback.js'
 import {board,player,living,money,settings,activeSeat} from './table.js'
 import {selectedRole,paints} from './characters.js'
 import {doll} from './dolls.js'
@@ -8,7 +9,6 @@ import {reduce,cue} from './motion.js'
 import {make,button,$} from './ui.js'
 const {sin,cos,PI}=Math
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v))
-export const hopTime=375
 const atPoint=([x,z])=>[x,0,z]
 export function scene(panel,portraits){
   const canvas=$('#world'),fx=$('#sparkle'),stage=$('#board'),markers=$('#markers')
@@ -82,6 +82,7 @@ export function scene(panel,portraits){
         parent.hidden=false
         const id=make('span','flatBadge',p.seat+' · '+role(p).name)
         id.classList.add('pawn')
+        id.dataset.seat=stat.seat
         id.style.backgroundColor=paint(p)
         parent.append(id)
         continue
@@ -128,9 +129,10 @@ export function scene(panel,portraits){
     $('#recenter').hidden=false
   }
   stage.onpointercancel=stage.onpointerup=()=>{drag=null;setTimeout(()=>ignore=false,100)}
-  function move(steps,seat,begin,done){
+  function move(steps,seat,begin,done,backlog){
     focus()
-    trip={steps,seat,begin,done,last:-1}
+    flatStep(seat,steps[0])
+    trip={steps,seat,begin,done,backlog,time:begin,progress:0,last:-1}
   }
   function setMood(kind,duration=1650){
     if(kind==='hello')hello=performance.now()+duration
@@ -138,36 +140,59 @@ export function scene(panel,portraits){
     emotionEnd=performance.now()+duration
   }
   function burst(index,type){particle.burst(atPoint(positions[index]),type)}
+  function flatStep(seat,index){
+    if(gl)return
+    const badge=stage.querySelector('.flatBadge[data-seat="'+seat+'"]')
+    if(!badge)return
+    stage.querySelector('.space.here')?.classList.remove('here')
+    spaces[index].classList.add('here')
+    spaces[index].append(badge)
+  }
   function movement(now){
     if(!trip)return
     const {steps,begin,seat,done}=trip,n=steps.length-1
-    if(!n&&!reduce()&&!trip.skip&&now<begin)return
-    const elapsed=reduce()||trip.skip?n:clamp((now-begin)/hopTime,0,n),k=Math.floor(elapsed),f=elapsed-k
-    if(k>trip.last&&now>=begin){
+    if(!trip.skip&&now<begin&&!n)return
+    const quiet=reduce()
+    if(now>=begin){
+      trip.progress=advanceHop(trip.progress,now-trip.time,trip.backlog(),quiet)
+      trip.time=now
+    }
+    const elapsed=trip.skip?n:Math.min(n,trip.progress),k=Math.floor(elapsed),f=elapsed-k
+    if(k>trip.last&&(now>=begin||trip.skip)){
+      flatStep(seat,steps[k])
       if(k>0&&k<n){burst(steps[k],'step');cue('step')}
       if(k<n){
         document.body.classList.remove('rolling')
+        $('#skipMove').hidden=false
         $('#decision').textContent=person(seat).name+' 出发啦'
         const dice=v.data.dice
         if(dice)$('#points').textContent='合计 '+(dice[0]+dice[1])+' 点'
         $('#message').textContent='第 '+(k+1)+' / '+n+' 步　'+board[steps[k+1]].name
         cue('hop',k)
+      }else if(n){
+        $('#skipMove').hidden=true
+        $('#message').textContent='到达'+board[steps[n]].name
+        burst(steps[n],'land');cue('land')
+        trip.landed=now
       }
       trip.last=k
     }
     if(k===n){
+      // Give the last landing a visible frame before focusing the next turn.
+      if(n&&!trip.skip&&now-trip.landed<200)return
       trip=null
-      if(n){burst(steps[n],'land');cue('land')}
       done()
-      return
+      // Finishing can synchronously start another queued roll. Draw that
+      // pawn at its origin, never a single frame at the new destination.
+      return movement(now)
     }
     const from=positions[steps[k]],to=positions[steps[k+1]]
-    const h=clamp((f-.1)/.78,0,1),mix=h*h*(3-2*h),arc=4*h*(1-h)
+    const h=quiet?0:clamp((f-.1)/.78,0,1),mix=h*h*(3-2*h),arc=4*h*(1-h)
     const [dx,dz]=to.map((a,i)=>a-from[i])
     return {seat,index:steps[k],x:from[0]+dx*mix,z:from[1]+dz*mix,
       jump:arc,lift:arc*(Math.hypot(dx,dz)>1.5?1.29:.52),lean:Math.sign(dx*c.cos-dz*c.sin)*arc,
-      squash:f<.1?sin(f*10*PI):f>.88?sin((1-f)*PI/.12):0,
-      aim:[from[0]+dx*f,from[1]+dz*f]}
+      squash:quiet?0:f<.1?sin(f*10*PI):f>.88?sin((1-f)*PI/.12):0,
+      aim:quiet?from:[from[0]+dx*f,from[1]+dz*f]}
   }
   function camera(m,dt){
     const w=innerWidth,h=innerHeight,portrait=w<=680&&h>=w,short=h<=540||w<=850&&w>h
@@ -260,8 +285,5 @@ export function scene(panel,portraits){
       lastHero=now
     }
   }
-  document.addEventListener('visibilitychange',()=>{
-    if(document.hidden&&trip)trip.skip=true
-  })
   return {spaces,sync,move,burst,setMood,greet,focus,skip:()=>{if(trip)trip.skip=true},cancel:()=>{trip=null}}
 }

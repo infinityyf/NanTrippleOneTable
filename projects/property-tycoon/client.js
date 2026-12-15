@@ -7,6 +7,7 @@ import {needsControl} from './seat.js'
 import {selectedRole,roles,paints} from './characters.js'
 import {portraits} from './dolls.js'
 import {scene} from './scene.js'
+import {playback} from './playback.js'
 let v,animating=false
 const me=()=>v?.me.seat,get=()=>v,name=seat=>nameOf(v,seat)
 const can=()=>!!(v&&link.active()&&!player(v.data,me())?.out&&!animating)
@@ -190,7 +191,6 @@ function locks(){
   if(link.status()){msg.dataset.notice='1';msg.textContent=link.status()}
   else if(msg.dataset.notice&&!animating){delete msg.dataset.notice;prompt()}
   for(const control of document.querySelectorAll('#actions button,#actions input')){
-    if(control.dataset.skip)continue
     if(control.dataset.recovery){
       control.disabled=control.dataset.recovery==='sync'&&link.syncing()
       continue
@@ -257,7 +257,6 @@ function reaction(old){
 function render(next,old){
   const same=old?.matchId===next.matchId
   const stable=same&&next.me.id===old.me.id&&next.me.seat===old.me.seat&&old.status===next.status&&old.canAct===next.canAct&&JSON.stringify(old.players)===JSON.stringify(next.players)
-  if(stable&&old.window===next.window)return
   v=next
   const s=v.data,changed=same&&old.data.serial+1===s.serial
   const costume=stable&&old.data.serial===s.serial
@@ -277,7 +276,8 @@ function render(next,old){
     return
   }
   say('')
-  city.cancel()
+  if(!old)city.cancel()
+  $('#skipMove').hidden=true
   animating=false
   panel.close()
   const rolling=changed&&!!s.dice&&(
@@ -291,18 +291,21 @@ function render(next,old){
     prompt();locks()
     if(changed)reaction(old.data)
   }
-  if(changed&&(s.track.length||rolling)&&!reduce()&&!document.hidden){
+  if(changed&&(s.track.length||rolling&&!reduce())&&!document.hidden){
     animating=true
     document.body.classList.toggle('rolling',rolling)
     $('#decision').textContent=name(s.turn)+(rolling?' 掷骰中':' 出发啦')
     $('#message').textContent=''
     $('#points').textContent=rolling?'掷骰中':'移动中'
     $('#detail').hidden=true
-    const skip=button('跳过动画',city.skip)
-    skip.dataset.skip='1'
-    $('#actions').replaceChildren(skip)
+    $('#actions').replaceChildren()
     const route=[player(old.data,s.turn).at,...s.track]
-    city.move(route,s.turn,performance.now()+(rolling?540:0),ready)
+    city.move(route,s.turn,performance.now()+(rolling&&!reduce()?540:0),()=>{
+      $('#skipMove').hidden=true
+      ready()
+      timeline.finish()
+    },timeline.backlog)
+    return true
   }else{
     if(changed&&s.track.length)city.burst(s.track.at(-1),'land')
     ready()
@@ -311,7 +314,10 @@ function render(next,old){
 new ResizeObserver(([entry])=>{
   document.documentElement.style.setProperty('--promptHeight',entry.target.offsetHeight+'px')
 }).observe($('.prompt'))
-const link=bridge(render,locks)
+const timeline=playback(render)
+const link=bridge(timeline.push,locks,timeline.seek)
+$('#skipMove').onclick=city.skip
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&animating)timeline.seek()})
 $('#manage').onclick=()=>panel.book(me())
 $('#help').onclick=panel.rules
 $('#menu').onclick=panel.options

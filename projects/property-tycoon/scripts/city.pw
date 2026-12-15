@@ -56,7 +56,7 @@ try{
  await field(page,'#message').getByText(/第 .* 步/).waitFor({timeout:7500})
  await wait(180)
  await snap('jump')
- await field(page,'#actions button:not([data-skip])').first().waitFor({timeout:15000})
+ await field(page,'#actions button').first().waitFor({timeout:15000})
  await wait(360)
  await snap('arrival')
  check(!errors.length,errors.join(' / '))

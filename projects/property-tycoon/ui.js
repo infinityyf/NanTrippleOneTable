@@ -24,7 +24,8 @@ export function toast(message){
   clearTimeout(timer)
   timer=setTimeout(()=>{node.hidden=true},2800)
 }
-export function bridge(render,locks){
+export function bridge(render,locks,reset){
+  let recovering=false
   let v, online=true, busy=false, unresolved=null, invalid=''
   const active=()=>!!(online&&!invalid&&v?.me.seat!=null&&v?.canAct&&v.status==='active'&&!busy&&!unresolved)
   const update=view=>{
@@ -33,7 +34,8 @@ export function bridge(render,locks){
     if(invalid){locks();toast(invalid);return}
     const last=v
     v=view
-    render(v,last)
+    render(v,recovering||document.hidden)
+    recovering=false
     locks()
     // Recheck once on entering a decision without control. Reading a view
     // must never claim the seat from another page or trigger a read loop.
@@ -99,6 +101,7 @@ export function bridge(render,locks){
     host,onView:stream.push,
     onStatus(value){
       online=value
+      if(!online){recovering=true;reset()}
       locks()
       if(online)void sync()
     }

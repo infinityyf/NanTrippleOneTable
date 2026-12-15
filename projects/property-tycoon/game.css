@@ -270,7 +270,7 @@ output,#tip{position:fixed;top:15%;left:50%;transform:translateX(-50%);backgroun
 .prompt .heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #detail{font-size:13px;color:#ffed89;border-bottom:1px dashed #fff8a3;white-space:nowrap}
 #points{white-space:nowrap}
-#actions button[data-skip]{font-size:13px;min-height:34px;background:#0c4371;color:#c1f1ff;border:1px solid #84d4ff;box-shadow:none}
+#skipMove{font-size:13px;min-height:34px;padding:5px 12px;border-radius:14px;white-space:nowrap;background:#0c4371;color:#c1f1ff;border:1px solid #84d4ff;box-shadow:none}
 #actions input:focus,#sheet input:focus{outline:3px solid #ffbb3d}
 #actions small{overflow-wrap:anywhere}
 #actions button.primary:enabled{animation:ready .52s ease-out 1}

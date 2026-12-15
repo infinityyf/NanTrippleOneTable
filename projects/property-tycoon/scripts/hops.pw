@@ -1,0 +1,79 @@
+async page=>{
+ // Isolated preview only. Reproduce a purchase arriving just as the dice settle.
+ const {origin,hostname}=new URL(page.url())
+ if(hostname!=='127.0.0.1')throw Error('local preview only')
+ const p=await page.context().newPage()
+ const fx=p.frameLocator('iframe')
+ const errors=[],out=[]
+ p.on('pageerror',e=>errors.push(e.message))
+ try {
+ await p.goto(page.url())
+ await fx.locator('.player.selected').waitFor()
+ const cases=await p.evaluate(async()=>{
+   const run=async req=>(await (await fetch('/step',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(req)})).json()).view
+   let prev=await run({method:'view',seat:1})
+   for(let i=0;i<45;i++){
+    const next=await run({method:'restart',seat:1,match:prev.matchId,body:{count:4}})
+    const seat=next.data.actor
+    const before=await run({method:'view',seat})
+    const roll=await run({method:'act',seat,match:next.matchId,body:{action:{type:'roll'},window:before.window,commandId:crypto.randomUUID()}})
+    prev=roll
+    if(roll.data.phase!=='purchase'||roll.data.track.length>8||roll.data.track.length<4)continue
+    const buy=await run({method:'act',seat,match:next.matchId,body:{action:{type:'buy'},window:roll.window,commandId:crypto.randomUUID()}})
+    return [before,roll,buy]
+   }
+   throw Error('no suitable roll')
+ })
+ const count=cases[1].data.track.length
+ for(const quiet of [false,true]){
+   const a=await page.context().newPage()
+   try{
+     a.setDefaultTimeout(7500)
+     await a.setViewportSize(quiet?{width:390,height:844}:{width:1280,height:775})
+     await a.emulateMedia({reducedMotion:quiet?'reduce':'no-preference'})
+     a.on('pageerror',e=>errors.push(e.message))
+     await a.route(origin+'/lab.js',r=>r.fulfill({contentType:'text/javascript',body:`
+       addEventListener('message',e=>{
+         if(e.origin!==location.origin||e.data?.type!=='nan.ready')return
+         const ch=new MessageChannel()
+         e.source.postMessage({type:'nan.connect',sdk:1},location.origin,[ch.port2])
+         window.sendView=view=>ch.port1.postMessage({type:'view',view})
+       })
+     `}))
+     await a.goto(origin)
+     await a.waitForFunction(()=>!!window.sendView)
+     await a.evaluate(s=>window.sendView(s),cases[0])
+     const g=a.frameLocator('iframe')
+     const box=await g.getByRole('button',{name:'掷骰子',exact:true}).boundingBox()
+     const body=g.locator('body')
+     await body.evaluate(el=>{
+       const events=el.events=[],positions=new Set()
+       const tick=()=>{
+         const label=document.querySelector('#message').textContent
+         const pawn=document.querySelector('.pawn.acting')
+         if(pawn)positions.add(pawn.style.transform)
+         el.positions=positions.size
+         if(events.at(-1)!==label)events.push(label)
+         requestAnimationFrame(tick)
+       }
+       tick()
+     })
+     await a.evaluate(r=>window.sendView(r),cases[1])
+     await a.waitForTimeout(180)
+     // A second tap at the old roll position must not skip the trip.
+     if(!quiet&&await g.locator('#skipMove').isVisible())throw Error('early skip')
+     await a.mouse.click(box.x+box.width/2,box.y+box.height/2)
+     if(!quiet)await a.waitForTimeout(390)
+     await a.evaluate(([r,b])=>{window.sendView(r);window.sendView(b);window.sendView(b)},cases.slice(1))
+     await g.locator('#message').filter({hasText:'购得'}).waitFor()
+     const {events,positions}=await body.evaluate(el=>({events:el.events,positions:el.positions}))
+     const seen=events.map(x=>/^第 (\d+) \/ (\d+) 步/.exec(x)).filter(Boolean)
+     if(seen.length!==count||seen.some((m,i)=>Number(m[1])!==i+1||Number(m[2])!==count)||
+       !events.some(x=>x.startsWith('到达'))||!quiet&&positions<count*2)throw Error(JSON.stringify({events,positions}))
+     out.push({quiet,steps:seen.length,positions})
+   }finally{await a.close()}
+ }
+ if(errors.length)throw Error(errors.join(' / '))
+ return {steps:cases[1].data.track,results:out}
+ }finally{await p.close();await page.reload()}
+}

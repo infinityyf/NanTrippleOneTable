@@ -3,6 +3,7 @@ import {streetscape} from './buildings.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {needsControl,viewStream} from './seat.js'
+import {playback,advanceHop,hopTime} from './playback.js'
 import {visibleFaces} from './dice.js'
 import {roles,selectedRole} from './characters.js'
 
@@ -151,4 +152,64 @@ test('非连续席位的机器人按座次显示不同角色，真人换装与�
   }
   const six=[1,2,3,4,5,6]
   assert.equal(new Set(ids(driver.setup({seats:six,bots:six}))).size,6)
+})
+
+test('移动中先收下购买、结束回合与下一掷，落地后按顺序显示，重复推送不重播',()=>{
+  const events=[],t=playback((v,old)=>{
+    events.push([v.data.serial,old?.data.serial])
+    return !!old&&!!v.data.track.length&&old.data.serial!==v.data.serial
+  })
+  const view=(serial,track=[])=>({...table(),window:serial+1,data:{serial,track}})
+  t.push(view(0))
+  t.push(view(1,[6,7,8,9]))
+  t.push(view(1,[6,7,8,9]))
+  t.push(view(2));t.push(view(3));t.push(view(4,[6,7]))
+  t.push(view(2))
+  t.push(view(5))
+  assert.deepEqual(events,[[0,undefined],[1,0]])
+  assert.equal(t.backlog(),1)
+  t.finish()
+  assert.deepEqual(events.slice(2),[[2,1],[3,2],[4,3]])
+  assert.equal(t.backlog(),0)
+  t.finish()
+  assert.deepEqual(events.at(-1),[5,4])
+})
+
+test('接管和换装不打断当前移动，中止、重连和换桌取消旧动画与待播消息',()=>{
+  for(const mode of ['abort','reconnect','new','hide']){
+    const seen=[],t=playback((v,old)=>{
+      seen.push([v.window,old?.window])
+      return !!old&&!!v.data.track.length
+    })
+    const first=table(),roll={...first,window:5,data:{serial:4,track:[1,2,3]}}
+    t.push(first)
+    t.push(roll)
+    t.push({...roll,canAct:false})
+    t.push({...roll,window:6,canAct:false})
+    assert.equal(seen.length,2)
+    const last={...roll,window:7,data:{serial:5,track:[]}}
+    if(mode==='hide'){t.push(last);t.seek()}
+    if(mode==='reconnect')t.push(last,true)
+    if(mode==='abort')t.push({...last,status:'aborted'})
+    if(mode==='new')t.push({...last,matchId:'new',window:1})
+    assert.deepEqual(seen.at(-1),[mode==='new'?1:7,undefined])
+    t.finish()
+    assert.equal(seen.length,3)
+  }
+})
+
+test('低帧率、卡帧、追赶连续机器人和减弱动态时，每一格都有中间画面',()=>{
+  assert.equal(hopTime,375)
+  for(const backlog of [0,1,2,6]){
+    for(const quiet of [false,true]){
+      let progress=0
+      const seen=new Set()
+      for(let i=0;progress<12&&i<1000;i++){
+        seen.add(Math.floor(progress))
+        progress=advanceHop(progress,i%3===1?2500:16,backlog,quiet)
+      }
+      assert.equal(seen.size,12)
+      assert.ok(progress>=12)
+    }
+  }
 })
