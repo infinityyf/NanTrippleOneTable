@@ -161,7 +161,7 @@ function update(next){
 const sdk=connect({host,onView:update,onStatus:status=>{
   if(online===status)return
   online=status
-  if(!status){selected=null;close();notify('连接中断，恢复后将自动同步')}
+  if(!status){armed=false;selected=null;close();notify('连接中断，恢复后将自动同步')}
   if(view)render()
   if(status)sdk.refresh().then(next=>{update(next);if(can()&&mine()&&next.data.pending)respond()}).catch(()=>{})
 }})
@@ -198,14 +198,14 @@ function header(){
   $('#brand button').innerHTML=ico('room')
   $('#tools').innerHTML=icon('volume',sound?'关闭音效':'打开音效',sound?'volume':'mute')+icon('history','出牌记录','log')+icon('help','操作说明','book')+icon('options','桌面设置','settings')
 }
+const canArm=()=>canPlay()&&view.data.hand.length===2&&view.data.legal.length>0
+const canCatch=()=>can()&&view.data.loose!==null&&view.data.loose!==view.me.seat
 function signalButton(){
-  const d=view.data
-  const ready=canPlay()&&d.hand.length===2&&d.legal.length
-  const arm=btn('arm',ico('bell')+(armed?'已选':'报单'),armed?'alert':'',!ready)
-  if(d.loose===null)return arm
-  if(d.loose===view.me.seat)return btn('signal','补报单','alert',!can())
-  return btn('catch','抓漏报','alert',!can())+(ready?arm:'')
+  if(can()&&view.data.loose===view.me.seat)return btn('signal',ico('bell')+'补报单','declare')
+  if(!canArm())return ''
+  return '<button class="declare" data-do="arm" aria-pressed="'+armed+'">'+armLabel()+'</button>'
 }
+const armLabel=()=>armed?ico('check')+'已选报单':ico('bell')+'报单'
 function primary(){
   const d=view.data
   if(d.result)return btn('scores','查看结果','gold')
@@ -235,6 +235,7 @@ function render(){
   const info=!online?'正在重连':view.status==='aborted'?'本桌已中止':d.result?'本局已结束':me.seat===null?'旁观中':!view.canAct?'其他设备正在操作':
     !mine()?esc(person(d.turn).name)+(d.pending?' 正在回应':' 的回合'):
     d.pending?'请你回应':d.phase==='drawn'?'新牌可以出':again?'再次轮到你':d.legal.length?'轮到你了':'没有能接的牌'
+  const signal=signalButton()
   const self=idx<0?'':badge(me,item(me),!d.result&&mine())
   const head=btn('help','第 '+d.round+' 局 <span>◆</span> '+(d.set?.extended?'扩展':'基础')+' · '+(d.set?.target?d.set.target+' 分赛':'单局')+' '+ico('down'),'meta')
   const draw=canPlay()&&d.phase==='turn'&&(d.stock>0||d.discard>1||!d.legal.length)
@@ -244,9 +245,10 @@ function render(){
     btn('draw','摸牌 <strong>'+d.stock+'</strong>','caption',!draw)+'</div>'+
     '<div class="stack"><button id="pile" aria-label="明牌堆" data-do="pile">'+front(d.top)+'</button>'+
     btn('pile',pip(d.color)+names[d.color]+'色 '+ico('down'),'caption')+'</div></div></section>'+
-    '<div class="prompt '+(mine()&&!d.result?'active':'')+'" role="status"><span>'+info+'</span><small id="hint"></small></div>'+
+    '<div class="prompt '+(mine()&&!d.result?'active ':'')+(signal?'calling':'')+'">'+
+      '<div role="status"><span>'+info+'</span><small id="hint"></small></div>'+signal+'</div>'+
     '<div class="self">'+self+'</div><div class="hand"></div>'+
-    '<div class="actions">'+primary()+(idx<0?'':'<div>'+(d.loose!==null&&canPlay()&&d.hand.length===2?'':btn('sort',ico('sort')+'理牌','',!d.hand.length))+signalButton()+btn('more',ico('more')+'<span class="sr">更多操作</span>')+'</div>')+'</div>'
+    '<div class="actions">'+primary()+(idx<0?'':'<div>'+btn('sort',ico('sort')+'理牌','',!d.hand.length)+(canCatch()?btn('catch','抓漏报','alert'):'')+btn('more',ico('more')+'<span class="sr">更多操作</span>')+'</div>')+'</div>'
     :'<div class="loading">'+(first()&&can()?btn('setup','选择模式并发牌','gold'):'等待首席发牌…')+'</div>')
   if(d.set)drawHand()
   layout()
@@ -263,10 +265,12 @@ function hint(){
   const d=view.data,e=event()
   if(!d.set)return
   const c=card(selected)
-  $('#hint').textContent=d.result?'打开记分查看结果':c?(c.kind==='note'?label(c,d.set):effects[c.kind]??title(c))+' · 再点一次或点明牌打出':
-    armed?'本次出牌将同时报单':d.loose!==null?(d.loose===view.me.seat?'你只剩一张，快补报单！':person(d.loose).name+' 漏报，可在下一步前指出'):
+  $('#hint').textContent=d.result?'打开记分查看结果':
+    can()&&d.loose===view.me.seat?'只剩 1 张，快补报！':
+    canArm()?(armed?'出牌时一起报单，再点可取消':'还剩 2 张，出牌前记得报单'):
+    canCatch()?person(d.loose).name+' 漏报，可在下一步前指出':
+    c?(c.kind==='note'?label(c,d.set):effects[c.kind]??title(c))+' · 再点一次或点明牌打出':
     d.pending&&mine()?'点右下角继续处理':mine()&&d.phase==='drawn'?'仅可出这张新牌，或选择保留':
-    canPlay()&&d.hand.length===2&&d.legal.length?'出牌前可先点「报单」':
     canPlay()&&!d.legal.length?'点左侧牌背摸一张':e?.type==='deal'&&mine()?'选择亮起的牌，再点一次或拖到明牌上':
     e?describe(e,view.players):''
 }
@@ -288,7 +292,7 @@ function play(){
   const c=card(selected)
   if(!c||!allowed(c.id)||busy)return
   const a={type:'play',id:c.id}
-  if(armed)a.signal=true
+  if(armed&&canArm())a.signal=true
   const submit=()=>{
     if(c.color!=='x')return act(a)
     choose(color=>act({...a,color}),c)
@@ -314,14 +318,14 @@ function choose(fn,c){
 }
 function playerInfo(seat){
   const p=person(seat),state=view.data.players.find(i=>i.seat===seat)
-  panel('玩家信息','<div class="person">'+avatar(p)+'<div><b>'+esc(p.name)+'</b> · '+seat+' 号位<p>玩家 ID　<bdi class="player-id">'+esc(p.id)+'</bdi></p><small>头像编号 '+esc(p.avatar)+' · 牌桌插画</small></div></div><p>手牌 '+state.count+' 张　累计 '+state.score+' 分</p>'+btn('room','回到房间','wide'))
+  panel('玩家信息','<div class="person">'+avatar(p)+'<div><b>'+esc(p.name)+'</b> · '+seat+' 号位<p>玩家 ID　<bdi class="player-id">'+esc(p.id)+'</bdi></p><small>头像编号 '+esc(p.avatar)+' · 平台头像</small></div></div><p>手牌 '+state.count+' 张　累计 '+state.score+' 分</p>'+btn('room','回到房间','wide'))
 }
 function respond(){
   const d=view.data
   if(!d.pending||!can()||!mine())return
   const {from,prior}=d.pending
   const name=esc(person(from).name)
-  const report=d.loose!==null?btn('catch','先指出 '+esc(person(d.loose).name)+' 漏报','wide'):''
+  const report=d.loose!==null?btn('catch','先指出 '+esc(person(d.loose).name)+' 漏报','wide alert'):''
   if(d.phase==='challenge'){
     panel('接受还是质疑？','<p>'+name+' 打出 +4，选了'+names[d.color]+'色。接受就摸 4 张并跳过。</p>'+
       '<p>如果对方出牌时有'+pip(prior)+names[prior]+'色牌，质疑成功，对方摸 4 张，你继续行动。否则你摸 6 张并跳过。</p>'+
@@ -410,10 +414,11 @@ const commands={
   room:()=>{close();sdk.back().catch(e=>notify(e.message))},close,help,history:historyPanel,more,options:settings,
   draw:()=>act({type:'draw'}),setup,sort,scores,respond,play,
   arm:()=>{
+    if(busy||!canArm())return
     armed=!armed
     const control=$('[data-do="arm"]')
-    control.classList.toggle('alert',armed)
-    control.innerHTML=ico('bell')+(armed?'已选':'报单')
+    control.setAttribute('aria-pressed',String(armed))
+    control.innerHTML=armLabel()
     hint()
   },
   pile:()=>{
@@ -423,7 +428,7 @@ const commands={
   },
   volume:()=>{sound=!sound;header();if(sound)audio('place-1');if(modalKind==='settings')settings()},
   motion:()=>{motion=!motion;document.body.classList.toggle('still',!motion);settings()},
-  sources:()=>panel('素材信息','<p>VerzatileDev · 4 Colour Cards<br>Kenney · Casino Audio / Board Game Icons<br>ambientCG · Fabric 030<br>Pablo Stanley / DiceBear · Open Peeps<br>以上素材均为 CC0</p><pre>'+esc(FONT_LICENSE)+'</pre>')
+  sources:()=>panel('素材信息','<p>VerzatileDev · 4 Colour Cards<br>Kenney · Casino Audio / Board Game Icons<br>ambientCG · Fabric 030<br>以上素材均为 CC0</p><p>平台头像 · Phosphor Icons</p><pre>'+esc(ICON_LICENSE)+'</pre><pre>'+esc(FONT_LICENSE)+'</pre>')
 }
 for(const type of ['pass','signal','catch','challenge','accept','agree','decline','next'])commands[type]=()=>{close();act({type})}
 document.addEventListener('click',e=>{

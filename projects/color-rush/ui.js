@@ -1,6 +1,15 @@
 import {asset} from './sdk/resources.js'
-import {portraitIndex} from './identity.js'
+import {portraitIndex,portraits} from './identity.js'
 import {names,title} from './cards.js'
+import planet from '@phosphor-icons/core/regular/planet.svg'
+import sun from '@phosphor-icons/core/regular/sun.svg'
+import club from '@phosphor-icons/core/regular/club.svg'
+import diamond from '@phosphor-icons/core/regular/diamond.svg'
+import lightning from '@phosphor-icons/core/regular/lightning.svg'
+import spade from '@phosphor-icons/core/regular/spade.svg'
+import leaf from '@phosphor-icons/core/regular/leaf.svg'
+import heart from '@phosphor-icons/core/regular/heart.svg'
+const avatarIcons={planet,sun,club,diamond,lightning,spade,leaf,heart}
 const strokes={
  room:'M20 12H4m7-7-7 7 7 7',right:'M4 12h16m-7-7 7 7-7 7',
  volume:'M11 4 6 9H3v6h3l5 5zM15 8a5 5 0 0 1 0 8m3-11a9 9 0 0 1 0 14',
@@ -10,6 +19,7 @@ const strokes={
  log:'M3 4v6h6M4 9a9 9 0 1 1 0 7m8-9v6l3 2',
  sort:'M3 7h13m-4-4 4 4-4 4M21 17H8m4-4-4 4 4 4',
  cross:'M5 5l14 14M19 5 5 19',down:'M6 9l6 6 6-6',
+ check:'M4 12l5 5L20 6',
  bell:'M4 17h16c-2-3-2-5-2-7a6 6 0 1 0-12 0c0 2 0 4-2 7m6 3q2 3 4 0M12 2v2',
  settings:'M3 6h4m4 0h10M3 18h10m4 0h4M3 12h10m4 0h4M11 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
  swap:'M3 7h17l-5-5M21 17H4l5 5',pencil:'M4 16 17 3l4 4L8 20l-5 1zM15 5l4 4M4 16l4 4',
@@ -31,10 +41,10 @@ export const back='<span class="back"><i></i></span>'
 export function avatar(p) {
   const index=portraitIndex(p.avatar)
   if(index===null)return '<span class="portrait fallback" aria-label="默认头像">'+esc(Array.from(p.name.trim())[0]??'？')+'</span>'
-  return '<span class="portrait tone'+index%6+'" data-avatar="'+index+'"><img draggable="false" src="'+asset('play/p'+index+'.webp')+'" alt=""></span>'
+  return '<span class="portrait" data-avatar="'+index+'" data-icon="'+portraits[index]+'" aria-hidden="true">'+avatarIcons[portraits[index]]+'</span>'
 }
 export function badge(p,item,active) {
-  return '<button class="badge '+(active?'lit':'')+'" data-player="'+p.seat+'" title="查看 '+esc(p.name)+' 的桌位 · '+p.seat+' 号位">'+avatar(p)+'<span class="who"><b>'+esc(p.name)+'</b><span class="left"><i></i><strong>'+item.count+'</strong> 张</span></span></button>'
+  return '<button class="badge '+(item.count===1?'last ':'')+(active?'lit':'')+'" data-player="'+p.seat+'" title="查看 '+esc(p.name)+' 的桌位 · '+p.seat+' 号位">'+avatar(p)+'<span class="who"><b>'+esc(p.name)+'</b><span class="left"><i></i><strong>'+item.count+'</strong> 张</span></span></button>'
 }
 export function describe(e,players){
   const name=seat=>players.find(p=>p.seat===seat)?.name??'玩家'
@@ -73,6 +83,18 @@ export function layout(){
   const cards=Array.from(hand.children)
   const n=cards.length
   if(!n)return
+  // Reserve room for the full 16% lift before a card is selected. This keeps
+  // the announcement button stationary while selecting, dragging and sorting.
+  const call=document.querySelector('.prompt.calling')
+  if(call){
+    const piece=getComputedStyle(cards[0])
+    const top=document.querySelector('.piles .caption').getBoundingClientRect().bottom
+    const bottom=hand.getBoundingClientRect().bottom-parseFloat(piece.bottom)-parseFloat(piece.height)*1.16
+    const space=bottom-top
+    call.classList.toggle('compact',space<65)
+    call.classList.toggle('docked',space<48)
+    call.style.setProperty('--call-y',(top+bottom)/2-1+'px')
+  }
   const available=hand.clientWidth, w=cards[0].offsetWidth
   const spacing=Math.max(Math.min(w*.74,(available-w-10)/Math.max(1,n-1)),Math.min(w*.45,compact?38:42))
   const total=w+(n-1)*spacing

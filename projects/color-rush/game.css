@@ -38,9 +38,14 @@ header>*{pointer-events:auto}
 .north{transform:translateX(-50%);flex-direction:column-reverse;top:var(--north)}
 .west{left:13%}.east{left:87%}
 .badge{gap:11px;text-align:left;max-width:20vw;text-shadow:0 1px 7px #001c19aa}
-.portrait{flex-shrink:0;width:clamp(44px,6.3vh,72px);aspect-ratio:1;display:block;position:relative;border:2px solid #fdf0ca;border-radius:50%;background:#efc274;box-shadow:0 4px 9px #0318158c,0 0 0 3px #072b25;overflow:hidden}
-.tone1{background:#99d3b5}.tone2{background:#f9b38b}.tone3{background:#9ec8e6}.tone4{background:#ef98a3}.tone5{background:#c2b0e0}
-.portrait img{width:100%;height:100%;object-fit:cover}
+.portrait{flex-shrink:0;width:clamp(44px,6.3vh,72px);aspect-ratio:1;display:grid;place-items:center;position:relative;border:2px solid #fdf0ca;border-radius:50%;background:#ccf680;color:#0c221a;box-shadow:0 4px 9px #0318158c,0 0 0 3px #072b25;overflow:hidden}
+.portrait[data-avatar="1"],.portrait[data-avatar="5"]{background:#fdac64}
+.portrait[data-avatar="2"],.portrait[data-avatar="6"]{background:#aaacff}
+.portrait[data-avatar="3"],.portrait[data-avatar="4"]{background:#99e3d1}
+.portrait[data-avatar="7"]{background:#ffa08f}
+.portrait svg{display:block;width:63%;height:63%}
+.badge.last .left,.badge.last .left strong{color:#ffde83;font-weight:800}
+.badge.last .left i{filter:brightness(0) saturate(100%) invert(82%) sepia(54%) saturate(499%) hue-rotate(343deg)}
 .lit .portrait{box-shadow:0 4px 11px #0113,0 0 0 3px #154334,0 0 0 5px var(--gold),0 0 28px #ffd27273}
 .who{display:flex;flex-direction:column;min-width:0}
 .who b{max-width:9vw;font-size:17px;line-height:1.5;overflow:hidden;text-overflow:ellipsis;letter-spacing:.03em}
@@ -243,11 +248,11 @@ input{background:#031e1a8f;border:1px solid #eae0b930;border-radius:9px;color:va
  .opponent .badge{flex-direction:column;gap:3px}
  .opponent{top:15%!important}
  .opponent .who{flex-direction:row;gap:4px}
- .many .opponent .portrait{display:none}
+
  .many .opponent{top:19%!important}
 }
 @media(max-width:860px) and (min-height:501px) and (max-height:610px){
- .prompt small{display:none}.crowd .portrait{display:none}.crowd .center{top:48%}
+ .prompt small{display:none}.crowd .opponent .portrait{width:24px}.crowd .center{top:48%}
  .crowd .caption{top:calc(100% + 12px)}
  .hand{bottom:10vh}
 }
@@ -266,7 +271,7 @@ input{background:#031e1a8f;border:1px solid #eae0b930;border-radius:9px;color:va
  .north{gap:8px}
 }
 @media(max-height:500px) and (min-width:721px){.many .opponent{top:14vh!important}}
-@media(max-height:500px) and (max-width:860px){.opponent{top:15%!important}.opponent .badge{flex-direction:row;gap:5px}.many .opponent .portrait{display:none}.many .opponent{top:17%!important}}
+@media(max-height:500px) and (max-width:860px){.opponent{top:15%!important}.opponent .badge{flex-direction:row;gap:5px}.many .opponent{top:17%!important}}
 @media(max-width:860px) and (min-height:501px) and (max-height:735px){
  .crowd .center{top:46%}
  .crowd .caption{top:calc(100% + 12px)}
@@ -291,7 +296,7 @@ input{background:#031e1a8f;border:1px solid #eae0b930;border-radius:9px;color:va
   .prompt span{font-size:13px}
   .opponent{top:13%!important}
   .many .opponent{top:13%!important}
-  .many .opponent .portrait{display:none}
+
   .many .who{flex-direction:column;gap:0}
   .many .who b{font-size:12px}
 }
@@ -315,7 +320,7 @@ input{background:#031e1a8f;border:1px solid #eae0b930;border-radius:9px;color:va
 .piece.dim{filter:saturate(.53) brightness(.66) drop-shadow(-2px 3px 5px #00181173)}
 .piece:disabled{z-index:auto;transform:translateY(var(--lift)) rotate(var(--angle))}
 .piece.legal:not(.selected):not(:hover){filter:drop-shadow(0 -2px 3px #ffe6a873)}
-.actions>div button.alert{background:#9c3d2c;color:#fff5d2;box-shadow:inset 0 0 0 1px #ffd79d}
+.actions>div button.alert,dialog button.alert{background:#a43c29;color:#fff5d2;font-weight:700;box-shadow:inset 0 0 0 1px #ffd79d}
 .goal,#notes label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0}
 dialog select{font:inherit;color:inherit;background:#163c33;border:1px solid #ffedc639;border-radius:12px;padding:8px}
 dialog details{padding:12px 0;margin:10px 0;border-block:1px solid #ffedc61f}
@@ -328,3 +333,59 @@ dialog summary{cursor:pointer;color:#ffdf90;font-size:14px}
 .player-id{user-select:text;word-break:break-all}
 .portrait.fallback{display:inline-grid;place-items:center;color:#273931;font-size:18px;font-weight:700}
 @media(max-width:370px){.opponent .who b{letter-spacing:0;font-size:12px}}
+
+/* Keep the call next to the cards even when one has been lifted. */
+.prompt.calling{
+  z-index:4;display:flex;align-items:center;gap:18px;text-align:left;
+  top:var(--call-y);bottom:auto;transform:translate(-50%,-50%);max-width:94vw
+}
+.prompt.calling [role=status]{min-width:0}
+.prompt.calling span{display:block;letter-spacing:.04em}
+.prompt.calling span:before,.prompt.calling span:after{display:none}
+.prompt.calling small{color:#fff0cd;max-width:100%;margin-top:0}
+.declare{
+  pointer-events:auto;flex-shrink:0;min-width:122px;min-height:50px;
+  border:2px solid #ffdb87;border-radius:28px;padding:0 19px;
+  font-size:20px;font-weight:800;color:#fff9e1;text-shadow:0 1px 2px #7c1c16;
+  background:linear-gradient(#ef5640,#ba2d23);
+  box-shadow:inset 0 2px #ff9278,0 3px #7e2516,0 5px 14px #001b19ad,0 0 24px #ff993f5c
+}
+.declare .symbol{width:24px;height:24px;stroke-width:2.25}
+.declare[aria-pressed=true]{
+  color:#112e21;background:linear-gradient(#b0f7bd,#56d799);font-size:16px;
+  text-shadow:none;border-color:#ceffdc;box-shadow:inset 0 2px #ddffef,0 3px #147451,0 4px 14px #001b19aa
+}
+body:not(.still) .declare:not([aria-pressed=true]) .symbol{animation:ring .65s ease-out 2;transform-origin:50% 12%}
+@keyframes ring{10%,50%{transform:rotate(-18deg)}30%,70%{transform:rotate(18deg)}100%{transform:rotate(0)}}
+@media(prefers-reduced-motion:reduce){.declare .symbol{animation:none!important}}
+@media(max-width:860px){
+  .prompt.calling{gap:12px}
+  .declare{min-width:102px;min-height:45px;padding:0 13px;font-size:18px}
+  .declare[aria-pressed=true]{font-size:14px}
+  .declare .symbol{width:21px;height:21px}
+}
+.prompt.calling.compact small{display:none}
+.prompt.calling.compact span{font-size:15px}
+.prompt.compact .declare{min-height:36px;min-width:clamp(92px,28vw,108px);font-size:16px;padding:0 12px}
+.prompt.compact .declare[aria-pressed=true]{font-size:14px}
+.prompt.compact .declare .symbol{width:18px;height:18px}
+/* With too little vertical room, group the call with the action buttons. */
+.prompt.calling.docked{
+  top:auto;bottom:calc(5vh + 114px);right:2.6vw;left:auto;transform:none;
+  flex-direction:column;gap:4px;align-items:center;max-width:18vw
+}
+.prompt.docked [role=status]{max-width:100%}
+.prompt.docked span{max-width:100%;font-size:13px}
+@media(max-width:860px) and (min-height:501px){
+  .prompt.calling.docked{bottom:calc(max(2.2vh,env(safe-area-inset-bottom)) + 58px);right:3.5vw;max-width:29vw}
+}
+@media(max-width:410px){
+  .prompt.compact .declare{padding:0 5px;gap:3px}
+  .prompt.compact .declare[aria-pressed=true]{font-size:12px}
+}
+@media(max-height:500px){
+  .prompt.calling.docked{bottom:calc(5vh + 88px);max-width:21vw}
+  .many .opponent .badge{max-width:9vw;gap:3px}
+  .many .opponent .portrait{width:22px;border-width:1px}
+  .many .opponent .who b{font-size:10px;max-width:4.6vw}
+}

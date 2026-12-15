@@ -272,7 +272,7 @@ test('SDK 身份绑定支持空席、长字符串代号、同名同头像、玩�
     assert.equal(bindPlayers({...input,...patch},game),null)
   }
   for(let i=0;i<8;i++)assert.equal(portraitIndex(i),i)
-  for(const invalid of [null,undefined,12,23,-1,'1',1.5])assert.equal(portraitIndex(invalid),null)
+  for(const invalid of [null,undefined,8,11,12,23,-1,'1',1.5])assert.equal(portraitIndex(invalid),null)
 })
 
 test('机器人首席发牌、非行动席等待、阻止下家收尾并报单',()=>{

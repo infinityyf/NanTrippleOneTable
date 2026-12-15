@@ -1,6 +1,6 @@
 {
   "name": "nan-color-rush",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -23,6 +23,7 @@
   },
   "devDependencies": {
     "@fontsource/barlow-condensed": "5.3.1",
+    "@phosphor-icons/core": "2.1.1",
     "@playwright/cli": "0.1.26",
     "esbuild": "0.28.2",
     "playwright-core": "1.66.0",

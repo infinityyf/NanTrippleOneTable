@@ -42,11 +42,54 @@ try{
     await check(f,hand)
     await wait(500)
   }
+  const assertClickable=async(frame,action)=>{
+    const button=frame.locator('[data-do="'+action+'"]')
+    await button.waitFor()
+    assert(await button.evaluate(b=>{
+      const r=b.getBoundingClientRect()
+      return r.width>=90&&r.height>=36&&[.15,.5,.85].every(k=>
+        b.contains(document.elementFromPoint(r.x+r.width*k,r.y+r.height/2)))
+    }),'blocked '+action+' at '+JSON.stringify(p.viewportSize()))
+    return button
+  }
   const drop=async(g,signal=false)=>{
     if(signal)await click(g,'报单')
     await g.locator('.piece:enabled').last().click()
     await click(g,'出牌')
   }
+  await newTable(2,'多窗口房间')
+  await config()
+  await f.locator('.piece:enabled').last().click()
+  for(const [width,height,name] of [[1440,900,'call'],[390,844,'call-phone'],[320,568,'call-small'],[844,390,'call-wide'],[1024,768,'call-tablet'],[375,550,'call-tight'],[1366,768,'call-laptop']]){
+    await p.setViewportSize({width,height})
+    await wait(220)
+    await p.screenshot({path:out+name+'.png'})
+    const arm=await assertClickable(f,'arm')
+    assert(await f.locator('.prompt.calling').evaluate(el=>{
+      const r=el.getBoundingClientRect()
+      return [...document.querySelectorAll('.piece,.caption,.actions button')].every(item=>{
+        const b=item.getBoundingClientRect()
+        return r.right<=b.left||r.left>=b.right||r.bottom<=b.top||r.top>=b.bottom
+      })
+    }),'call overlaps cards or controls at '+width+'x'+height)
+    assert.equal(await arm.getAttribute('aria-pressed'),'false')
+    assert.match(await f.locator('#hint').textContent(),/报单/)
+  }
+  await p.setViewportSize({width:390,height:844})
+  await click(f,'报单')
+  assert.equal(await f.locator('[data-do="arm"]').getAttribute('aria-pressed'),'true')
+  assert.match(await f.locator('#hint').textContent(),/取消/)
+  await p.screenshot({path:out+'call-selected.png'})
+  await click(f,'已选报单')
+  await click(f,'出牌')
+  await check(f,1)
+  await assertClickable(f,'signal')
+  await wait(420)
+  await p.screenshot({path:out+'call-late.png'})
+  await click(f,'补报单')
+  await f.locator('[data-do="signal"]').waitFor({state:'detached'})
+  assert.equal(await f.locator('.self .last').count(),1)
+  console.log('preselection, cancellation, late signal and 7 viewport checks OK')
   await newTable(2,'电脑陪玩')
   await config()
   await click(f,'摸一张牌')
@@ -146,7 +189,7 @@ try{
   assert.equal(await o.locator('.piece').count(),0)
   const identity=async (frame,seat,avatar,expectedName)=>{
     const badge=frame.locator('[data-player="'+seat+'"]')
-    await badge.locator('.portrait[data-avatar="'+avatar+'"] img').waitFor()
+    await badge.locator('.portrait[data-avatar="'+avatar+'"] svg').waitFor()
     assert.equal(await badge.locator('.who b').textContent(),expectedName)
     await badge.click()
     const id=await frame.locator('dialog .player-id').textContent()
@@ -168,6 +211,9 @@ try{
   await check(f,1)
   assert.equal(await identity(f,2,3,'东风'),id2)
   console.log('player IDs, nickname and avatar 0/3 agree across both windows, spectator and reload')
+  await assertClickable(f,'signal')
+  await assertClickable(g,'arm')
+  assert.equal(await o.locator('[data-do="arm"],[data-do="signal"],[data-do="catch"]').count(),0)
   await click(g,'抓漏报')
   await check(f,3)
   await drop(g,true)
@@ -196,6 +242,9 @@ try{
     await p.setViewportSize({width,height})
     await wait(165)
     await p.screenshot({path:out+name+'.png'})
+    const icons=await f.locator('.portrait').evaluateAll(els=>els.map(el=>[el.dataset.icon,el.firstElementChild?.getBoundingClientRect().width>0]))
+    assert.deepEqual(icons.map(([i])=>i).sort(),['planet','diamond','heart','sun','lightning','leaf','club','spade','planet','heart'].sort())
+    assert(icons.every(([,visible])=>visible),'hidden avatar at '+width+'x'+height)
   }
   await p.setViewportSize({width:375,height:750})
   await f.locator('.hand.scroll').waitFor()

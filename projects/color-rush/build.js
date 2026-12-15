@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import driver from './rules.js'
 const read = (file) => readFileSync(file, 'utf8').replaceAll('\r\n', '\n')
+const icons='node_modules/@phosphor-icons/core/'
 const manifest = JSON.parse(read('game.json'))
 if (manifest.version !== JSON.parse(read('package.json')).version) throw Error('请同步工程版本和游戏清单')
 const bundle = async (file, platform) => {
@@ -17,7 +18,8 @@ const bundle = async (file, platform) => {
     metafile: true,
     write: false,
     minify: true,
-    define: platform === 'browser' ? { FONT_LICENSE: JSON.stringify(read('BARLOW-OFL.txt')), GAME_ID: JSON.stringify(manifest.id), GAME_VERSION: JSON.stringify(manifest.version) } : {},
+    loader: { '.svg': 'text' },
+    define: platform === 'browser' ? { ICON_LICENSE: JSON.stringify(read(icons+'LICENSE')), FONT_LICENSE: JSON.stringify(read('BARLOW-OFL.txt')), GAME_ID: JSON.stringify(manifest.id), GAME_VERSION: JSON.stringify(manifest.version) } : {},
     target: 'es2022',
     external: ['/config.js'],
   })

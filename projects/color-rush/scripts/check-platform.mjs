@@ -1,4 +1,5 @@
 // Read-only discovery. Never call profile, login, room, upload or installation APIs.
+import {portraits} from '../identity.js'
 import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import {isDeepStrictEqual} from 'node:util'
@@ -17,7 +18,7 @@ async function get(path,allow404=false){
 }
 const d=JSON.parse(await get('/.well-known/nan-platform.json'))
 const route=d.contract.replace('{gameId}',id).replace('{version}',version)
-const [types,api,release,contractText]=await Promise.all([get(d.types),get(d.openapi),get(d.releaseSchema),get(route,true)])
+const [types,api,release,contractText,icons]=await Promise.all([get(d.types),get(d.openapi),get(d.releaseSchema),get(route,true),get('/icons.svg')])
 const player=types.match(/export type Player\s*=\s*\{([^}]+)\}/)?.[1]??''
 const range=JSON.parse(api).components?.schemas?.profileRequest?.properties?.avatar
 const published=contractText===null?null:JSON.parse(contractText)
@@ -25,7 +26,11 @@ const contract=published?.contract??published
 const checks={
   sdk:d.protocol===sdk&&d.transport==='iframe+MessageChannel',
   identity:['id: string','name: string','avatar: number','seat: number | null'].every(t=>player.includes(t)),
-  avatars:range?.minimum===0&&range?.maximum===7&&Array.from({length:8},(_,i)=>'play/p'+i+'.webp').every(path=>pkg.resources.entries.some(e=>e.path===path)),
+  avatars:range?.minimum===0&&range?.maximum===portraits.length-1&&portraits.every(name=>{
+    const svg=readFileSync('node_modules/@phosphor-icons/core/assets/regular/'+name+'.svg','utf8').trim()
+    const symbol=svg.replace('<svg ','<symbol id="'+name+'" ').replace('</svg>','</symbol>')
+    return icons.includes(symbol)&&pkg.files['client.js'].includes(svg.match(/<path d="([^"]+)"/)[1])
+  }),
   releaseResources:!!JSON.parse(release).properties?.resources,
   discoveryResources:d.resources?.format===pkg.resources.format,
   contract:!!contract&&Object.keys(pkg.contract).every(k=>isDeepStrictEqual(contract[k],pkg.contract[k]))

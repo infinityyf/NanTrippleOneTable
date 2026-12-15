@@ -12,6 +12,8 @@ export function bindPlayers(v,game){
   }
   return {...v,players:seats.map(s=>bySeat.get(s)),canAct:v.me.seat!==null&&v.canAct&&v.status==='active'}
 }
+// Public profile indices. The game bundles its own pinned Phosphor icons.
+export const portraits=['planet','sun','club','diamond','lightning','spade','leaf','heart']
 export function portraitIndex(n){
-  return Number.isInteger(n)&&n>=0&&n<12?n:null
+  return Number.isInteger(n)&&n>=0&&n<portraits.length?n:null
 }

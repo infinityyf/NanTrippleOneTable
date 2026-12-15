@@ -1,6 +1,6 @@
 import sharp from 'sharp'
 import { readdirSync } from 'node:fs'
-const pngs=readdirSync('media').filter(f=>/^(Special|Numbered|portrait)/.test(f)).sort((a,b)=>a.localeCompare(b,'en',{numeric:true}))
+const pngs=readdirSync('media').filter(f=>/^(Special|Numbered)/.test(f)).sort((a,b)=>a.localeCompare(b,'en',{numeric:true}))
 const tiles=[]
 for (const [i,file] of pngs.entries()) {
   const src='media/'+file
@@ -10,7 +10,6 @@ for (const [i,file] of pngs.entries()) {
 console.log(pngs[0],pngs[49],pngs.length)
 await sharp({create:{width:720,height:Math.ceil(pngs.length/10)*108,channels:3,background:'#636869'}}).composite(tiles).png().toFile('output/playwright/media.png')
 await sharp('media/cloth.jpg').resize(640).webp({quality:82}).toFile('resources/boot/fabric.webp')
-for(let i=0;i<12;i++) await sharp('media/portrait'+(i+1)+'.png').resize(144).webp({quality:90}).toFile('resources/play/p'+i+'.webp')
 const faces = {}
 for(const [row,color] of [...'yrbg'].entries()){
   for(let n=0;n<10;n++){
