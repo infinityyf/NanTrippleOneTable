@@ -47,7 +47,8 @@ export function startMatch({ db, room, now, compute }) {
     '请检查入座人数',
   )
   const id = uid()
-  const { state, views, voice } = compute(game, { op: 'setup', seats, ...(game.bot ? { bots } : {}) })
+  const hostSeat = players.find((p) => p.uid === room.host)?.seat ?? null
+  const { state, views, voice } = compute(game, { op: 'setup', seats, hostSeat, ...(game.bot ? { bots } : {}) })
   db.run(
     'INSERT INTO matches(id,room,game,version,state,views,created) VALUES(?,?,?,?,?,?,?)',
     id,
@@ -77,8 +78,12 @@ export function botProfile(seat) {
   return { seat, name: '机器人 ' + seat, avatar: (seat + 3) % 8 }
 }
 
-const seatList = (db, id) =>
-  db.all('SELECT seat FROM roster WHERE match=? ORDER BY seat', id).map((p) => p.seat)
+// Re-read on every transaction replay, including after a transfer with no
+// change to the game window. Only seat numbers enter the isolated worker.
+function seating(db, id, host) {
+  const rows = db.all('SELECT seat,uid FROM roster WHERE match=? ORDER BY seat', id)
+  return { seats: rows.map((p) => p.seat), hostSeat: rows.find((p) => p.uid === host)?.seat ?? null }
+}
 
 // Every public change invalidates pending decisions. Private changes only wake their author.
 function wakeBots(db, match, now, seat = null) {
@@ -91,13 +96,14 @@ function wakeBots(db, match, now, seat = null) {
   )
 }
 
-function applyAction({ db, compute, notify, now }, game, m, seats, actor, action) {
+function applyAction({ db, compute, notify, now }, game, m, { seats, hostSeat }, actor, action) {
   const before = projections(db, compute, game, m, seats)
   const step = compute(game, {
     op: 'act',
     state: JSON.parse(m.state),
     seats,
     seat: actor,
+    hostSeat,
     action,
   })
   return commit({ db, notify, now }, game, m, seats, step, actor, before)
@@ -108,7 +114,7 @@ function applyAction({ db, compute, notify, now }, game, m, seats, actor, action
 export function applyFrame(c, match, commands) {
   const { db, compute, now } = c
   const m = db.one(
-    'SELECT m.*,r.last_activity FROM matches m JOIN match_clocks f ON m.id=f.match JOIN rooms r ON r.id=m.room WHERE m.id=? AND m.ended IS NULL AND r.closed IS NULL',
+    'SELECT m.*,r.last_activity,r.host FROM matches m JOIN match_clocks f ON m.id=f.match JOIN rooms r ON r.id=m.room WHERE m.id=? AND m.ended IS NULL AND r.closed IS NULL',
     match,
   )
   ensure(m, 'ENDED', '对局已经结束')
@@ -118,9 +124,9 @@ export function applyFrame(c, match, commands) {
   admit(db, m.game, { continuing: true, now: checkedAt })
   const game = release(db, m.game, m.version)
   ensure(game.realtime === 1, 'INVALID', '当前版本未启用实时模式')
-  const seats = seatList(db, m.id)
+  const { seats, hostSeat } = seating(db, m.id, m.host)
   const inputs = commands.map(({ seat, action, received }) => ({ seat, action, received }))
-  const step = compute(game, { op: 'frame', seats, state: JSON.parse(m.state), inputs, now }, m.id)
+  const step = compute(game, { op: 'frame', seats, hostSeat, state: JSON.parse(m.state), inputs, now }, m.id)
   const { ack } = commit(c, game, m, seats, step)
   if (commands.length) recordActivity(db, m.room, checkedAt)
   for (const cmd of commands) {
@@ -208,7 +214,7 @@ function commit({ db, notify, now }, game, m, seats, { state, views, out, voice 
 export function playBot(c, { match, seat, ticket }) {
   const { db, now, compute } = c
   const m = db.one(
-    'SELECT m.*,r.last_activity FROM matches m JOIN match_bots b ON b.match=m.id JOIN rooms r ON r.id=m.room WHERE m.id=? AND b.seat=? AND b.ticket=? AND m.ended IS NULL AND r.closed IS NULL',
+    'SELECT m.*,r.last_activity,r.host FROM matches m JOIN match_bots b ON b.match=m.id JOIN rooms r ON r.id=m.room WHERE m.id=? AND b.seat=? AND b.ticket=? AND m.ended IS NULL AND r.closed IS NULL',
     match,
     seat,
     ticket,
@@ -218,14 +224,15 @@ export function playBot(c, { match, seat, ticket }) {
   admit(db, m.game, { continuing: true, now })
   const game = release(db, m.game, m.version)
   ensure(game.bot === 1, 'NO_BOTS', '当前版本不支持机器人')
-  const seats = seatList(db, match)
+  const context = seating(db, match, m.host)
+  const { seats } = context
   const view = projections(db, compute, game, m, seats)[seats.indexOf(seat) + 1]
   const { action } = compute(game, { op: 'bot', seats, seat, view })
   if (action === null) {
     db.run('UPDATE match_bots SET due=NULL,ticket=NULL,failures=0 WHERE match=? AND seat=?', match, seat)
     return
   }
-  applyAction(c, game, m, seats, seat, action)
+  applyAction(c, game, m, context, seat, action)
 }
 
 export function matchCall({ db, op, b, user, key, now, room, notify, compute, projection }) {
@@ -270,6 +277,7 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute, pr
       window: m.window,
       me,
       players: (cache.players ??= rows.map(asActor)),
+      hostSeat: rows.find((a) => !a.bot && a.id === room.host)?.seat ?? null,
       status: m.reason ?? 'active',
       canAct: controls && !m.ended,
       data: (cache.views ??= projections(
@@ -334,7 +342,7 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute, pr
     }
     ensure(!clock, 'CLOCK_ACTIVE', '对局已启用实时输入')
     ensure(m.window === b.window, 'STALE_WINDOW', '局面已更新，请重新选择')
-    const step = applyAction({ db, compute, notify, now }, game, m, seatList(db, m.id), p.seat, b.action)
+    const step = applyAction({ db, compute, notify, now }, game, m, seating(db, m.id, room.host), p.seat, b.action)
     recordActivity(db, m.room, now)
     const ack = { commandId: b.commandId, ...step.ack }
     db.run(

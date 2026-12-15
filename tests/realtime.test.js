@@ -15,10 +15,11 @@ import { stream } from '../server/runtime.js'
 
 const game = { id: 'clock-test', version: '1.0.0' }
 const worker = `
-function run({op,state={tick:0,n:0},inputs=[],seats}){
+function run({op,state={tick:0,n:0},inputs=[],seats,hostSeat}){
  const out={}
  if(op==='act')out.running=true
  if(op==='frame'){
+   if(inputs.length && hostSeat!==1)throw Error('missing authoritative host')
    state.tick++
    for(const input of inputs){
      if(Object.keys(input).sort().join()!=='action,received,seat')throw Error('untrusted context')

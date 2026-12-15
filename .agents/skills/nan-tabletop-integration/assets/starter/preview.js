@@ -8,9 +8,9 @@ const pkg = JSON.parse(readFileSync('dist/release.json', 'utf8'))
 const port = Number(process.env.PORT || JSON.parse(readFileSync('preview.json', 'utf8')).port)
 const origin = 'http://127.0.0.1:' + port
 const seats = Array.from({ length: driver.min }, (_, n) => n + 1)
-let step, windowId
+let step, windowId, hostSeat = seats[0]
 const reset = () => {
-  step = run(driver, { op: 'setup', seats })
+  step = run(driver, { op: 'setup', seats, hostSeat })
   windowId = 1
 }
 reset()
@@ -29,7 +29,7 @@ const server = createServer(async (req, res) => {
     return res
       .writeHead(200, { 'Content-Type': 'text/html;charset=utf-8' })
       .end(
-        '<meta charset="utf-8"><title>本机联调</title><body style="background:#183931;color:white;font:16px system-ui">单机联调　<select></select> <button>重新开局</button><iframe style="display:block;width:100%;height:92vh;border:0;margin-top:10px" src="/index.html"></iframe><script type="module" src="/lab.js"></script></body>',
+        '<meta charset="utf-8"><title>本机联调</title><body style="background:#183931;color:white;font:16px system-ui">单机联调　<select></select> 房主 <select id="host"></select> <button>重新开局</button><iframe style="display:block;width:100%;height:92vh;border:0;margin-top:10px" src="/index.html"></iframe><script type="module" src="/lab.js"></script></body>',
       )
   if (req.url === '/step' && req.method === 'POST' && req.headers.origin === origin) {
     try {
@@ -38,11 +38,15 @@ const server = createServer(async (req, res) => {
         text += chunk
         if (text.length > 32768) throw Error()
       }
-      const { seat, action, resetGame } = JSON.parse(text)
+      const { seat, action, resetGame, transfer } = JSON.parse(text)
+      if (transfer !== undefined) {
+        if (action || (transfer !== null && !seats.includes(transfer))) throw Error()
+        hostSeat = transfer
+      }
       if (resetGame) reset()
       if (action) {
         if (!seats.includes(seat) || step.out.scores) throw Error()
-        const next = run(driver, { op: 'act', state: step.state, seats, seat, action })
+        const next = run(driver, { op: 'act', state: step.state, seats, seat, hostSeat, action })
         if (next.error) return res.end(JSON.stringify(next))
         step = next
         if (!step.out.private) windowId++
@@ -58,6 +62,7 @@ const server = createServer(async (req, res) => {
           version: pkg.manifest.version,
           me: players.find((p) => p.seat === seat) ?? { id: '0', seat: null, name: '观众', avatar: 0 },
           players,
+          hostSeat,
           window: windowId,
           canAct: seats.includes(seat) && !scores,
           status: scores ? 'finished' : 'active',

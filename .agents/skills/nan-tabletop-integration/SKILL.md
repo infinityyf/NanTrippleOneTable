@@ -20,6 +20,7 @@ description: 在独立游戏工程中接入 NanTrippleOne（南桌游社）平�
 - 已有桌规只需要新界面时，用公开模板和 SDK，交付 `game.json` 及静态文件或固定的 HTTPS 入口。已有网页保留自己的框架、构建和部署方式。见[客户端与交付限制](references/contract.md)。
 - 自定义玩法自行维护规则、渲染、依赖锁和测试。新建 Node 工程可用 `node .agents/skills/nan-tabletop-integration/scripts/new-game.mjs projects/my-table my-table`（两处 my-table 都换为已分配 ID，独立分发时使用 Skill 的实际路径和新目录）。脚本只会创建新目录，内含自足的计分示例。修改名称、界面、规则、人数和动作，替换示例测试。已有工程按[规则与发布](references/release.md)适配，避免覆盖文件。
 - 接入机器人先检查 discovery.bots 与目标版本 contract.bot。策略和测试在本工程，平台负责席位和调度。按[规则与发布](references/release.md)仅使用本席视图。
+- 选图、开局等房主专属操作，先检查 discovery.hostSeat.format 为 1。界面使用 view.hostSeat，规则在每次 reduce 依据宿主传入的 hostSeat 和 seat 复核。两者都必须是相同的真人正席位。未入座、缺失或失控时禁用。不要把首位真人、1 号位、账号名、canAct 或客户端动作当作房主证明。旧工程升级时同步 SDK 类型和规则适配器，见[接口说明](references/contract.md)。验收换座、转让、观众、重连、在途旧命令和非房主伪造请求。
 - SDK 仅传局内视图。保持 `onView` 可重复执行，控制权丢失、观众或结算时禁用操作。使用当前 window 和唯一命令号，结果未知先查回执。私密视图仅生成给当前席位。退出调用 `back()`。
 
 ## 每款游戏的资源

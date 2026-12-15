@@ -8,6 +8,8 @@ import test from 'node:test'
 import { WebSocket } from 'ws'
 import { platform } from '../server/app.js'
 import { IDLE_MS } from '../server/rooms.js'
+import { createRuntime, execute } from '../server/runtime.js'
+import { dispatch } from '../server/lobby.js'
 import { install } from '../server/catalog.js'
 import { createRoom, until } from './voice-lab.js'
 
@@ -128,4 +130,80 @@ test('回合制直接推送按席脱敏，私密动作同窗口、心跳、旧�
   app.sweep()
   await until(() => z.messages.some((m) => m.type === 'sync' && m.recover))
   await observer.call('matches/view', match, 410)
+})
+
+test('房主席位随转让同步，观众无权，在途旧房主动作不能提交', async (t) => {
+  const tmp = mkdtempDisposableSync(join(tmpdir(), 'nan-host-'))
+  const app = platform({ path: join(tmp.path, 'test.sqlite'), port: 15673, gamePort: 15674 })
+  t.after(async () => {
+    await app.close()
+    tmp.remove()
+  })
+  const game = { id: 'host-lab', version: '1.0.0' }
+  const worker = `
+    const {op, seat, hostSeat, seats, state = { original:hostSeat }} = globalThis.nanInput
+    if(op==='act' && seat!==hostSeat) console.log(JSON.stringify({error:{code:'HOST_ONLY',message:'仅房主'}}))
+    else {
+      if(op==='act')state.chosenBy=seat
+      console.log(JSON.stringify({state,out:{},views:[null,...seats].map(()=>state)}))
+    }`
+  app.db.transaction(() =>
+    install(app.db, {
+      manifest: { ...game, name: '测试', genre: '测试', description: '测试', driver: 'host-lab-v1', sdk: 1 },
+      worker,
+      files: { 'index.html': 'test', 'client.js': 'test' },
+      contract: { min: 2, max: 2, action: {}, view: {} },
+    }, { seed: true }),
+  )
+  await app.start()
+  const { users, match } = await createRoom(app, 2, 'seat', 1, game)
+  const [a, b, watcher] = users
+  const ids = await Promise.all(users.map(async u => (await u.call('state')).me.id))
+  const clients = await Promise.all(users.map(u => connect(app, match, u)))
+  const expectHost = async seat => {
+    await until(() => clients.every(c => c.current().hostSeat === seat))
+    for (const [i, u] of users.entries()) {
+      const v = await u.call('matches/view', { ...match, controller: u.controller })
+      assert.equal(v.hostSeat, seat)
+      assert.equal(v.window, 1)
+      assert.equal(v.data.original, 1)
+      assert.equal(v.canAct, i < 2)
+      assert.ok(!ids.some(id => JSON.stringify(v).includes(id)))
+    }
+  }
+  const transfer = async (from, i) =>
+    from.call('rooms/transfer', { ...(await from.guard()), userId: ids[i] })
+  const command = user => ({
+    ...match, controller: user.controller, window: 1, commandId: randomUUID(), action: { hostSeat: 1 },
+  })
+  await expectHost(1)
+  const actor = app.db.one('SELECT uid,session FROM participants WHERE match=? AND seat=1', match.matchId)
+  const attempts = []
+  const transact = createRuntime(app.db, {
+    run: async (source, input, options) => {
+      attempts.push(input.hostSeat)
+      const result = await execute(source, input, options)
+      if (attempts.length === 1) await transfer(a, 1)
+      return result
+    },
+  })
+  const bdy = command(a)
+  await assert.rejects(
+    transact(compute => dispatch({
+      db: app.db, compute, op: 'matches/act', b: bdy, key: actor.session, user: actor.uid,
+      now: Date.now(), notify: { room: () => assert.fail('old host committed') },
+    })),
+    { code: 'HOST_ONLY' },
+  )
+  assert.deepEqual(attempts, [1, 2])
+  await expectHost(2)
+  assert.equal((await a.call('matches/act', command(a), 409)).error.code, 'HOST_ONLY')
+  await transfer(b, 2)
+  await expectHost(null)
+  assert.equal((await b.call('matches/act', command(b), 409)).error.code, 'HOST_ONLY')
+  await transfer(watcher, 1)
+  await expectHost(2)
+  await b.call('matches/act', command(b))
+  await until(() => clients.every(c => c.current().data.chosenBy === 2))
+  for (const c of clients) c.ws.close()
 })

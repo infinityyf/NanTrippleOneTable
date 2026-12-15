@@ -1,4 +1,5 @@
 const select = document.querySelector('select')
+const host = document.querySelector('#host')
 const frame = document.querySelector('iframe')
 let port
 async function step(input = {}) {
@@ -10,12 +11,16 @@ async function step(input = {}) {
     if (!select.options.length) {
       for (const p of result.players) select.add(new Option(p.name, p.seat))
       select.add(new Option('观众', -1))
+      for (const p of result.players) host.add(new Option(p.name, p.seat))
+      host.add(new Option('未入座', ''))
     }
+    host.value = result.hostSeat ?? ''
     port.postMessage({ type: 'view', view: result })
   }
   return result
 }
 select.onchange = () => step()
+host.onchange = () => step({ transfer: Number(host.value) || null })
 document.querySelector('button').onclick = () => step({ resetGame: true })
 addEventListener('message', (e) => {
   if (e.origin !== location.origin || e.source !== frame.contentWindow || e.data?.type !== 'nan.ready') return

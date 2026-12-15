@@ -112,6 +112,7 @@ output(
       },
       voice: { format: 1, enabled: false, guide: '/voice.md', transport: 'wss', endpoint: '/api/v1/voice', codec: 'opus', frameMs: 20, bitrate: 24000 },
       realtime: { format: 1, operation: 'frame', sdkMethod: 'input', stepMs: 50, maxMessageBytes: 2048 },
+      hostSeat: { format: 1, view: 'hostSeat', operations: ['setup', 'act', 'frame'], nullable: true },
       bots: { format: 1, endpoint: '/api/v1/rooms/bot', operation: 'bot' },
       drivers: [],
       releaseSchema: '/release.schema.json',

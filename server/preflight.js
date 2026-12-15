@@ -76,18 +76,19 @@ export async function verifyRelease(db, id, version, { gameOrigin, attest = fals
     }
     const run = async (input) =>
       check(await execute(r.worker, input, { mode: process.env.NAN_RUNNER || 'local' }))
-    const { state, views } = await run({ op: 'setup', seats, ...(bot ? { bots: [1] } : {}) })
+    const hostSeat = bot ? (seats.at(1) ?? null) : seats[0]
+    const { state, views } = await run({ op: 'setup', seats, hostSeat, ...(bot ? { bots: [1] } : {}) })
     if (realtime) {
       const child = stream(r.worker, { mode: process.env.NAN_RUNNER || 'local' })
       try {
-        check(await child.run({ op: 'frame', state, seats, inputs: [], now: Date.now() }))
+        check(await child.run({ op: 'frame', state, seats, hostSeat, inputs: [], now: Date.now() }))
       } finally {
         child.close()
       }
     }
     if (bot) {
       const { action } = await run({ op: 'bot', seats, seat: 1, view: views[1] })
-      if (action) await run({ op: 'act', state, seats, seat: 1, action })
+      if (action) await run({ op: 'act', state, seats, hostSeat, seat: 1, action })
     }
     ensure(Buffer.byteLength(JSON.stringify(state)) <= 524288, 'STATE_LIMIT', '初始局面过大')
     const projection = await run({ op: 'project', seats, state })

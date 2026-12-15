@@ -101,6 +101,29 @@ renderFromSnapshot 和 setOfflineIndicator 由游戏提供。完整可运行页�
 
 ## 5　识别当前角色与时序
 
+### 房主席位
+
+`discovery.hostSeat.format === 1` 表示支持。每次 `onView` 从 `view.hostSeat` 读取最新房主席位。正整数代表已入座的房主，旁观房主为 `null`，未升级的平台可能缺少字段。房主不一定在 1 号位。转让、离线改选和控制权交接均可能保持同一 `window`。及时关闭旧菜单，重新计算权限。
+
+```js
+const canManage = v => v.status === 'active' && v.canAct &&
+  Number.isInteger(v.hostSeat) && v.hostSeat > 0 && v.me.seat === v.hostSeat
+```
+
+规则适配器从宿主输入顶层向 `setup`、`reduce` 和实时 `frame` 传递 `hostSeat`，不能从 action、客户端存档或开局缓存中推断。参考校验如下。
+
+```js
+// reduce(state, {seat, hostSeat, action}) 内
+if (action.type === 'map' || action.type === 'start') {
+  ensure(state.phase === 'waiting', 'LOCKED', '已经开局')
+  ensure(Number.isInteger(hostSeat) && hostSeat > 0 && seat === hostSeat, 'HOST_ONLY', '仅限已入座房主')
+}
+```
+
+实时批次按处理时的房主身份复核每条输入。仅向客户端提供座位号，不传递平台账号或凭证。没有入座房主时应提示转让，或在需要房主的游戏建局时明确提示先入座。机器人决策仍只读取本席视图。旧游戏可以忽略新增字段，既有签名包保持不变。
+
+### 玩家和控制权
+
 view.me.id 是游戏内稳定代号。me.seat 从 1 开始，旁观者为 null。players 按开局顺序列出实际坐下的人，中间可能有空席。不要依赖数组下标等于席位。canAct 表示当前页面有提交权，仍需遵守本轮规则。status 取 active、finished、aborted。results 在结束后给出按席位的分数，中止分数为 null。
 
 房间连续 60 分钟没有有效操作时，平台会中止尚未结束的对局并返回大厅。SDK v1 的调用和视图结构保持不变。若收到 ROOM_EXPIRED，停止提交旧局动作，交由宿主处理返回。重新连接、refresh、查回执、空帧和机器人自动行动不会续期。只把玩家实际发出的操作交给 act 和 input，避免使用业务命令保活。已提交的个人存档仍然可用。
@@ -111,7 +134,7 @@ view.me.id 是游戏内稳定代号。me.seat 从 1 开始，旁观者为 null�
 
 在游戏自己的工程目录中用 [规则类型](../sdk/driver.d.ts) 约束新游戏。Skill 内置的 `scripts/new-game.mjs` 可在不存在的新目录创建一套可运行工程。使用 `game.json` 声明 id、version、name、description、genre、driver 和 sdk。自定义规则的 driver 在自身版本内解析。静态和外站项目只能复用公共模板。清单 theme 可选 cards、stones 或 cubes。不要在平台中注册分支、图案或导入路径。
 
-1. 使用 setup({seats}) 初始化，reduce(state,{seat,action}) 执行规则，project(state,seat) 分别生成观众和每席视图。未公开信息留在完整局面中。人数范围 1 至 12。action 与 view 需要明确约束，示例适配器使用 Zod。
+1. 使用 setup({seats,hostSeat}) 初始化，reduce(state,{seat,hostSeat,action}) 执行规则，project(state,seat) 分别生成观众和每席视图。未公开信息留在完整局面中。人数范围 1 至 12。action 与 view 需要明确约束，示例适配器使用 Zod。
 2. 规则入口是单文件 ESM。每次调用读取 globalThis.nanInput。op=setup 有 seats，op=project 另有 state，op=act 再有 seat 和 action。仅向 stdout 输出一个 JSON 对象 `{state,views,out}` 或 `{error:{code,message}}`。views 顺序为观众、再按实际升序席位。out 取 `{}`、`{private:true}` 或 `{scores:[...]}`。私密动作不能改变其他视图。分数按 seats 顺序给安全整数。规则恢复只依赖状态，禁止外部副作用。
 3. 在自己的目录构建 dist/release.json。格式见 [发布包 Schema](release.schema.json)。format 为 1，manifest 无 entry，files 为静态文件，worker 为规则源码，contract 为 min、max 和 action、view 两份 JSON Schema。JSON 最大 2 MiB。可选顶层 resources 字段引用同目录下的资源文件，校验和缓存规则见[资源包](resources.md)。正式版本不可覆盖。浏览器 SDK 副本可以直接打入 client.js。
 4. 按 [工程边界](boundaries.md) 完成测试、签名和交付。维护者按游戏 ID 验签并暂存，预检后按[单款发布流程](game-updates.md)开放。候选版本不提供公开契约。正式开放后根据发现文档 contract 读取精确版本契约。公开模板在运行实例动态列出，离线基础 OpenAPI 不包含已安装的游戏数据。

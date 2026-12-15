@@ -83,6 +83,7 @@ export const view = obj({
   window: int,
   me: actor,
   players: z.array(actor),
+  hostSeat: int.min(1).max(12).nullable(),
   status: z.enum(['active', 'finished', 'aborted']),
   canAct: bool,
   data: z.unknown(),

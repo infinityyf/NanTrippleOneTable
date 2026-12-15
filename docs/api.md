@@ -32,7 +32,7 @@
 | POST | rooms/start | host | 冻结版本和座次，创建唯一活动对局 | roomId, revision | matchId |
 | POST | matches/abort | host | 中止本房当前对局 | matchId | ok |
 | POST | matches/claim | member | 确认取得本席控制权，旧控制失效 | matchId | controller |
-| POST | matches/view | member | 按访问者权限恢复个人视图 | matchId, controller? | matchId, roomId, gameId, version, game, window, me, players, status, canAct, data, results |
+| POST | matches/view | member | 按访问者权限恢复个人视图 | matchId, controller? | matchId, roomId, gameId, version, game, window, me, players, hostSeat, status, canAct, data, results |
 | POST | matches/act | player | 提交局内动作，同命令 ID 幂等 | matchId, controller, commandId, window, action | commandId, window, finished |
 | POST | matches/receipt | player | 查询本人动作回执 | matchId, commandId | commandId, window, finished |
 | POST | saves/read | player | 读取本人当前游戏存档 | matchId, slot | revision, data, updated |
