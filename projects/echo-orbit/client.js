@@ -100,10 +100,39 @@ function help() {
   instructions(close)
 }
 const leave = () => sdk.back().catch((e) => flash(e.message))
-const audio = iconBtn('sound', '声音开关', () =>
+const audio = iconBtn('sound', '游戏音效开关', () =>
   audio.replaceChildren(icon(sound.toggle() ? 'sound' : 'mute')),
 )
-add(tools, audio, iconBtn('help', '航行手册', help), iconBtn('leave', '返回房间', leave))
+let channel = { status: 'off' }
+const radio = iconBtn('radio', '语音', async () => {
+  stop()
+  try {
+    if ((await sdk.openVoice()).ok) return
+  } catch {}
+  flash('语音暂不可用，会议中可用文字')
+})
+const radioText = el('span')
+radio.classList.add('radio')
+radio.append(radioText)
+radio.hidden = true
+function updateRadio() {
+  const finished = session?.status !== 'active'
+  radio.hidden = !id || session?.game.voice !== 1 || (!finished && !can())
+  const locked = !finished && (me?.ghost || me?.transit)
+  const label = !finished && me?.transit ? '隔音' : locked ? '只听'
+    : channel.status === 'retry' ? '重连' : channel.status === 'unavailable' ? '文字'
+    : channel.status !== 'ready' ? '语音' : !channel.canSpeak ? '只听'
+    : channel.transmitting ? '发言' : v?.phase === 'meeting' || v?.phase === 'result' ? '会议'
+    : finished || v?.phase === 'pick' ? '全员' : '附近'
+  if (radioText.textContent !== label) {
+    radioText.textContent = label
+    radio.title = '语音 · ' + label
+    radio.setAttribute('aria-label', radio.title)
+  }
+  radio.classList.toggle('live', !!channel.transmitting && !locked)
+  radio.classList.toggle('hearing', !!channel.receiving)
+}
+add(tools, radio, audio, iconBtn('help', '航行手册', help), iconBtn('leave', '返回房间', leave))
 document.addEventListener('click', (e) => {
   if (e.target.closest('button')) sound.play([690])
 })
@@ -509,7 +538,7 @@ function council() {
   const list = el('div', 'messages')
   const input = el('input')
   input.maxLength = 96
-  input.placeholder = '说说你看到了什么…'
+  input.placeholder = !me ? '旁观中' : me.ghost ? '失联后仅可收听和阅读' : '说说你看到了什么…'
   const send = () => {
     const text = input.value.trim()
     if (text) {
@@ -715,11 +744,17 @@ function accept(next) {
       ' · ' +
       clock(v.left) +
       (v.jam ? ' · 故障 ' + seconds(v.jam) + 's' : '')
+  updateRadio()
   status()
 }
 const sdk = connect({
   host,
   onView: accept,
+  onVoice(state) {
+    channel = state
+    sound.duck(state.transmitting || state.receiving)
+    updateRadio()
+  },
   onStatus: (ok) => {
     online = ok
     if (!ok) {
