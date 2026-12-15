@@ -294,7 +294,7 @@ export function scene(canvas){
       }
       for(const p of data.people){
         if(p.mode!=='live'&&p.mode!=='down'||distance(q,p)>17)continue
-        const me=p.seat===localSeat,r=me?q:follow('p'+p.seat,p,dt,false)
+        const me=p.seat===localSeat,r=me?q:follow('p'+p.seat,p,dt,true)
         const down=p.mode==='down'
         groundShadow(r,down?.91:1.19)
         const kick=fx?.kicks.get(p.seat)||0

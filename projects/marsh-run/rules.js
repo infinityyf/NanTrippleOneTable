@@ -1,9 +1,10 @@
 import { z } from 'zod'
 import { ensure } from './runtime.js'
-import { emptyKit, validKit, items,pace,powers, fits, gear } from './kit.js'
-import {region,near,distance,speed,raidTime} from './world.js'
+import { emptyKit, validKit, items,powers, fits, gear } from './kit.js'
+import {region,near,distance,raidTime} from './world.js'
 import {enemy,leaders} from './crews.js'
 import {cacheGoods,spoils} from './economy.js'
+import {advanceMotion,changed} from './motion.js'
 import {patrol} from './patrol.js'
 
 const int=z.int(), id=int.min(1).max(items.length-1), bag=z.array(id).max(16)
@@ -20,7 +21,7 @@ const pos={x:z.number(),z:z.number()},n=z.number()
 const view=z.strictObject({
   map:place,defeated:z.array(int),online:z.array(int),phase:z.enum(['base','raid','return']),time:n,left:n,grace:n,
   people:z.array(z.strictObject({...pos,seat:int,skin:int,hp:n,max:n,a:n,tool:int,helmet:int,visor:int,headset:int,mode:z.string(),vest:z.boolean(),pack:z.boolean(),dash:n,bleed:n,rescue:n,escape:n,kills:int,saved:z.boolean()})),
-  me:z.strictObject({sound:int,kit,cool:n,ammo:n,charge:n,refill:n,seq:int,stamina:n,cd:n,notice:z.string(),note:int,found:int}).nullable(),
+  me:z.strictObject({sound:int,kit,cool:n,ammo:n,charge:n,refill:n,seq:int,motionMs:n.nullable(),dashX:n,dashZ:n,stamina:n,cd:n,notice:z.string(),note:int,found:int}).nullable(),
   enemies:z.array(z.strictObject({...pos,idx:int,kind:int,boss:int,crew:int,phase:int,guard:n,move:z.string(),rush:n,hp:n,max:n,a:n,alert:z.boolean(),wind:n})),
   shots:z.array(z.strictObject({...pos,kind:int,seat:int,id:int,dx:n,dz:n,age:n})),
   crates:z.array(z.strictObject({...pos,idx:int,tier:int,rev:int,open:z.boolean(),empty:z.boolean(),progress:n,loot:z.array(id).nullable()})),
@@ -168,7 +169,19 @@ function processOp(s,p,a){
       break
   }
 }
-function updatePlayer(s,p,dt){
+// Several direction edges can arrive in one frame. Split only movement at the
+// host's receipt times; no extra world ticks and no client-provided duration.
+function moveWithinTick(p,m,step,start,end,edges){
+  if(!edges||edges.length<2||p.dash>0)return advanceMotion(p,m,end-start,step)
+  for(const {until,before} of edges){
+    if(until<=start)continue
+    advanceMotion(p,before,Math.min(until,end)-start,step)
+    if(until>=end)return
+    start=until
+  }
+  advanceMotion(p,m,end-start,step)
+}
+function updatePlayer(s,p,dt,edges){
   const {step,reach,exits}=region(s.map)
   if(p.mode==='down'){
     p.bleed-=dt
@@ -189,11 +202,8 @@ function updatePlayer(s,p,dt){
       p.charge+=fill;p.ammo-=fill
     }
   }
-  const run=m.run&&p.stamina>1&&(m.x||m.z)
-  p.stamina=Math.min(100,Math.max(0,p.stamina+dt*(run?(p.kit.badge===49?-.012:-.022)*(p.kit.visor?.85:1):.014)))
   const dash=p.dash>0
-  step(p,dash?p.dx:m.x,dash?p.dz:m.z,speed(run,dash)*pace(p.kit)*dt/1000)
-  p.dash=Math.max(0,p.dash-dt)
+  moveWithinTick(p,m,step,s.time-dt,s.time,edges)
   // Preserve the press even when its release arrives in the same host tick.
   if(p.trigger&&(p.trigger.until<s.time||dash||p.refill||!p.charge))p.trigger=null
   if((p.trigger||m.fire)&&!p.cool&&!p.refill&&!dash&&p.charge>0){
@@ -221,11 +231,11 @@ function hitEnemy(s,e,value,seat,a=0){
   crate(s,e.x,e.z,spoils(e),true,e.boss>=0?3:0)
 }
 const callbacks={hurt,hitEnemy,effect}
-function tick(s,dt){
+function tick(s,dt,changes){
   const map=region(s.map)
   s.time+=dt
   s.fx=s.fx.filter(f=>(f.ttl-=dt)>0)
-  for(const p of s.people)updatePlayer(s,p,dt)
+  for(const p of s.people)updatePlayer(s,p,dt,changes?.get(p))
   for(const b of s.crates)if(!b.open&&b.by){
     if(!s.people.some(p=>p.seat===b.by&&living(p)&&map.reach(p,b))){b.by=0;continue}
     b.progress=Math.min(1,b.progress+dt/[445,640,910][b.tier])
@@ -264,6 +274,8 @@ function tick(s,dt){
 function frame(s,{now,inputs}){
   if(s.phase==='base')return {}
   const elapsed=s.last?Math.max(0,now-s.last):50
+  const duration=Math.min(250,elapsed)
+  let changes
   s.last=Math.max(s.last,now)
   for(const {action,seat,received} of inputs){
     const p=s.people.find(t=>t.seat===seat)
@@ -275,13 +287,23 @@ function frame(s,{now,inputs}){
     if(!living(p)||received<p.stamp)continue
     if((a.tap||a.fire&&!p.sample.fire)&&!p.trigger&&p.cool<=100&&!p.refill&&!p.dash&&p.charge)
       p.trigger={a:a.a,seq:a.seq,until:s.time+105}
+    const expired=received-p.stamp>240
+    if(changed(a,p.sample)||expired){
+      changes??=new Map()
+      const edges=changes.get(p)??[]
+      const until=s.time+Math.max(0,duration-(now-received))
+      edges.push({until,before:expired?blank():p.sample})
+      changes.set(p,edges)
+      p.motionAt=edges.length>1&&!p.dash?until:s.time
+    }
+    if(a.op==='dash')p.motionAt=s.time
     p.stamp=received;p.sample={x:a.x,z:a.z,run:a.run,fire:a.fire};p.a=a.a
     processOp(s,p,a)
   }
   if(s.phase==='raid'){
-    let remaining=Math.min(250,elapsed)
+    let remaining=duration
     while(remaining>0&&s.phase==='raid'){
-      const dt=Math.min(remaining,25);tick(s,dt);remaining-=dt
+      const dt=Math.min(remaining,25);tick(s,dt,changes);remaining-=dt
     }
   }else s.grace=Math.max(0,s.grace-elapsed)
   if(s.phase==='return'&&(!s.grace||s.people.every(p=>p.saved)))
@@ -297,7 +319,7 @@ function project(s,seat){
   return {map:s.map,defeated:[...s.defeated],online:[...s.online],phase:s.phase,time:s.time,left:Math.max(0,raidTime-s.time),grace:s.grace,
     people:s.people.map(p=>({...position(p),seat:p.seat,skin:p.kit.skin,mode:p.mode,hp:p.hp,max:p.max,a:p.a,tool:tool(p),helmet:p.kit.helmet,visor:p.kit.visor,headset:p.kit.headset,vest:p.kit.vest,pack:p.kit.pack,
       dash:p.dash,bleed:p.bleed,rescue:p.rescue,escape:p.escape,kills:p.kills,saved:p.saved})),
-    me:me?{sound:sound?Math.round(Math.atan2(sound.x-me.x,me.z-sound.z)*4/Math.PI)+4:-1,kit:structuredClone(me.kit),cool:me.cool,ammo:me.ammo,charge:me.charge,refill:me.refill,seq:me.seq,stamina:clamp2(me.stamina),cd:me.cd,notice:me.notice,note:me.note,found:me.found}:null,
+    me:me?{sound:sound?Math.round(Math.atan2(sound.x-me.x,me.z-sound.z)*4/Math.PI)+4:-1,kit:structuredClone(me.kit),cool:me.cool,ammo:me.ammo,charge:me.charge,refill:me.refill,seq:me.seq,motionMs:s.last-me.stamp>240?null:s.time-(me.motionAt??s.time),dashX:me.dx??0,dashZ:me.dz??0,stamina:clamp2(me.stamina),cd:me.cd,notice:me.notice,note:me.note,found:me.found}:null,
     crates:s.crates.filter(seen).map(b=>({...position(b),idx:b.idx,tier:b.tier,rev:b.rev,open:b.open,empty:!b.loot.length,progress:clamp2(b.progress),loot:me&&living(me)&&b.revealed>0&&region(s.map).reach(me,b)?b.loot.slice(0,b.revealed):null})),
     enemies:s.enemies.filter(seen).map(e=>({...position(e),idx:e.idx,hp:e.hp,max:e.max,kind:e.kind,boss:e.boss,crew:e.crew,phase:e.phase,move:e.move,guard:e.guard,rush:e.rush,a:e.a,wind:e.wind,alert:e.alert})),
     shots:s.shots.filter(seen).map(q=>({...position(q),kind:q.kind,seat:q.seat,id:q.id||0,dx:q.dx,dz:q.dz,age:(q.seat?480:740)-q.ttl})),
