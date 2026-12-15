@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+    <title>画语接龙</title>
+    <link rel="stylesheet" href="./game.css" />
+  </head>
+  <body>
+    <div id="app" class="app">
+      <div class="boot-loading">正在铺开绘本画纸…</div>
+    </div>
+    <canvas id="fx-layer" class="fx-layer" aria-hidden="true"></canvas>
+    <div id="modal-root" class="modal-root" hidden></div>
+    <div id="toast" class="toast" role="status" hidden></div>
+    <script type="module" src="./client.js"></script>
+  </body>
+</html>

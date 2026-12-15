@@ -1,0 +1,5 @@
+{
+  "saveSchema": 1,
+  "reads": [1],
+  "notes": "使用个人存档槽 pack-1..pack-14 保存自定义词包（schemaVersion=1）。对局状态由宿主按版本保存。"
+}

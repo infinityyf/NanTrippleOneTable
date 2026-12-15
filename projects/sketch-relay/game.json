@@ -1,0 +1,10 @@
+{
+  "id": "sketch-relay",
+  "version": "1.0.0",
+  "name": "画语接龙",
+  "description": "2–12 人实时你画我猜派对。支持舞台抢答与传画接龙双模式、流畅矢量画板、多主题中文词库与个人自定义词包。",
+  "genre": "绘画派对",
+  "driver": "sketch-relay-v1",
+  "sdk": 1,
+  "theme": "cards"
+}
