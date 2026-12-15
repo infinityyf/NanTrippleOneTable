@@ -3,7 +3,7 @@ import {decoration} from './sites.js'
 import {batch,renderer} from './gl.js'
 import {zones,region,randomize,distance} from './world.js'
 import {courier,chest,sentry} from './models.js'
-import {powers} from './kit.js'
+import {unitSize} from './feedback.js'
 
 const wood='#8c5739',oak='#c3864d',metal='#37474a',pine='#3e684d',cream='#ffdfa7'
 function tree(g,x,z,i,rnd){
@@ -248,7 +248,7 @@ export function scene(canvas){
   const dock=upload(batch(pier)),floor=[],rooms=new Float32Array(48)
   let current=-1
   let prev='',world=[],last=0
-  const smoothing=new Map(),effects=new Map()
+  const smoothing=new Map()
   function follow(key,p,dt,local){
     let q=smoothing.get(key)
     if(!q||distance(q,p)>2.6)smoothing.set(key,q={x:p.x,z:p.z})
@@ -256,20 +256,22 @@ export function scene(canvas){
     q.z+=(p.z-q.z)*amt;q.x+=(p.x-q.x)*amt
     return {...p,...q,motion:Math.min(1,gap*6)}
   }
-  return function draw({base,kit,data,focus,localSeat,time,width,height,anchor,rotation,zoom=1}){
+  return function draw({base,kit,data,focus,localSeat,time,width,height,anchor,rotation,zoom=1,fx}){
     const dt=Math.min(.1,time-last);last=time
     const factor=base?.172:.785
     const s=Math.sin(factor),c=Math.cos(factor)
-    const unit=base?Math.min(height*.242,width*.137):Math.max(width/28,height/15.8)*zoom
+    const unit=base?Math.min(height*.242,width*.137):unitSize(width,height,zoom)
     const q=base?null:follow('eye',focus,dt,true)
     const feet=base?[0,0,1.24]:[]
     const groundShadow=(p,r)=>{if(feet.length<36)feet.push(p.x,p.z,r)}
     const cam={rooms,feet,doorway:[0,0,0],x:base?(width/2-anchor.x)/unit:q.x,y:base?1.15+(anchor.y-height/2)/(unit*c):.53,z:base?0:q.z,base,unit,width,height,s,c}
+    cam.lights=fx?.lights||[]
+    if(fx){cam.x-=fx.shiftX/unit;cam.z-=fx.shiftY/(unit*s)}
     const screen=(x,z,y=.3)=>[width*.5+(x-cam.x)*unit,height*.5+((z-cam.z)*s-(y-cam.y)*c)*unit]
     if(!base){
       const map=region(data.map),{huts}=map
       if(current!==map.id){
-        current=map.id;prev='';rooms.fill(0);effects.clear();smoothing.clear()
+        current=map.id;prev='';rooms.fill(0);smoothing.clear()
         useTerrain(current)
       }
       if(huts.length>rooms.length)throw Error('建筑数量超过渲染容量')
@@ -295,31 +297,26 @@ export function scene(canvas){
         const me=p.seat===localSeat,r=me?q:follow('p'+p.seat,p,dt,false)
         const down=p.mode==='down'
         groundShadow(r,down?.91:1.19)
-        local(r.x,down?.375:.037,r.z,p.a,1,()=>courier(g,p,time,r.motion),down?1.43:p.dash?Math.PI*2*p.dash/180:0)
+        const kick=fx?.kicks.get(p.seat)||0
+        const loading=me&&data.me?.refill?Math.sin(Math.PI*data.me.refill/(data.me.charge?950:1100)):0
+        local(r.x,down?.375:.037,r.z,p.a,1,()=>courier(g,p,time,r.motion,kick,loading),down?1.43:p.dash?Math.PI*2*p.dash/180:0)
         ring(r.x,.043,r.z,1.46,.216,1.46,down?'#ff6759':me?'#fff7be':'#62e3cf',1)
       }
       for(const e of data.enemies){
         const r=follow('e'+e.idx,e,dt,false)
         groundShadow(r,e.boss>=0?.77:e.kind===2?.98:1.32)
-        local(r.x,.05,r.z,e.a,e.boss>=0?1.54:e.kind===2?1.21:1,()=>sentry(g,e,time))
+        const hit=fx?.flinches.get(e.idx),k=hit?.strength||0
+        if(hit)g.layer=6+k
+        local(r.x+(hit?.dx||0)*.154*k,.05,r.z+(hit?.dz||0)*.154*k,e.a,e.boss>=0?1.54:e.kind===2?1.21:1,()=>sentry(g,e,time),-.13*k)
+        g.layer=0
       }
       for(const b of data.crates){
         groundShadow(b,1.13)
         local(b.x,.038,b.z,0,b.tier===2?1.22:.87,()=>chest(g,b.open,b.tier>0,b.tier))
       }
-      for(const shot of data.shots)ball(shot.x,.672,shot.z,.157,.157,.157,shot.seat?'#ffde88':'#ef6648',1)
       if(!data.map&&distance(q,{x:12,z:1})<19)for(let i=0;i<4;i++)local(12,3.57,2.15,0,1,()=>{
         box(0,1.37,0,.135,3.014,.134,wood);box(.163,1.758,.015,.533,2.148,.076,cream)
       },0,time*.723+i*Math.PI/2)
-      for(const f of data.fx)if(!effects.has(f.id))effects.set(f.id,{...f,born:time})
-      for(const [id,f] of effects){
-        const t=(time-f.born)*2
-        if(t>=1){effects.delete(id);continue}
-        for(let i=0;i<9;i++){
-          const tint={ouch:'#ff6444',heal:'#6fffba',find:'#fff5bc',burst:'#f47f22'}[f.kind]||'#ffdf84'
-          gem(f.x+Math.sin(i*2.4)*t,.5+Math.sin(t*3.14)*(i%4*.27+.3),f.z+Math.cos(i*2.4)*t,.113,.223,.106,tint,1)
-        }
-      }
     })
     paint(base?dock:world,actors,cam,time)
     return {screen,unit,s}

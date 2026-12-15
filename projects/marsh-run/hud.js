@@ -64,7 +64,8 @@ function arrow(c,W,H,cx,cy,to,label,color){
   box(c,x-57,y-13,114,26,ink)
   text(c,x,y+4,label,12,color,'center')
 }
-export function hud(c,v,projection,p,me,mouse,target,dialog){
+import {paintEffects,reticle} from './effects.js'
+export function hud(c,v,projection,p,me,mouse,target,dialog,fx){
   const d=v.data,{screen,unit}=projection,W=innerWidth,H=innerHeight
   c.clearRect(0,0,W,H)
   const region=d.map,map=getMap(region),{huts,exits,landmarks,radio}=map
@@ -78,6 +79,7 @@ export function hud(c,v,projection,p,me,mouse,target,dialog){
       else box(c,x,y,6,1,'#f3c48155')
     }
   }
+  paintEffects(c,d,projection,fx,W,H)
   if(d.me?.sound>=0){
     const a=(d.me.sound-4)*Math.PI/4
     text(c,W/2+Math.sin(a)*131,H/2-Math.cos(a)*131,'脚步',13,gold,'center')
@@ -151,13 +153,14 @@ export function hud(c,v,projection,p,me,mouse,target,dialog){
   const a=interaction(d,me)
   if(me?.mode==='live'){
     const k=d.me.kit
-    box(c,16,H-123,260,107,ink,8)
-    text(c,31,H-100,'饱食  '+d.me.food+'　 水分  '+d.me.water+'　 3 饮水  4 进食',12,mint)
-    text(c,31,H-75,me.hp+' / '+me.max+'　生命',16)
-    text(c,261,H-75,'背包 '+k.bag.length+'/'+room(k),13,gold,'right')
-    box(c,30,H-65,230,8,'#455650');box(c,30,H-65,230*me.hp/me.max,8,me.hp<40?red:mint)
+    box(c,16,H-117,260,101,ink,8)
+    text(c,31,H-91,me.hp+' / '+me.max+'　生命',16)
+    text(c,261,H-91,'背包 '+k.bag.length+'/'+room(k),13,gold,'right')
+    box(c,30,H-81,230,8,'#455650');box(c,30,H-81,230*me.hp/me.max,8,me.hp<40?red:mint)
+    text(c,31,H-57,'体力  '+Math.ceil(d.me.stamina),11,gold)
+    text(c,261,H-57,d.me.cd?'闪避冷却 '+(d.me.cd/1000).toFixed(1)+'s':d.me.stamina<22?'体力不足':'空格 闪避',11,gold,'right')
     box(c,30,H-52,230,4,'#455650');box(c,30,H-52,230*d.me.stamina/100,4,gold)
-    text(c,31,H-29,'Q 急救 ×'+k.bag.filter(i=>i===6).length+'　 E 弹药盒 ×'+k.bag.filter(i=>i===7).length+'　 空格 闪避',12)
+    text(c,31,H-29,'Q 急救×'+k.bag.filter(i=>i===6).length+'    E 弹药×'+k.bag.filter(i=>i===7).length+'    3 凝胶×'+k.bag.filter(i=>i===8).length,12)
     box(c,W/2-109,H-72,218,56,ink,7)
     text(c,W/2,H-48,items[me.tool][0]+'　'+(d.me.refill?'装填中':d.me.charge+' / '+d.me.ammo),17,gold,'center')
     text(c,W/2,H-29,'1 / 2 切换　　R 装填　　Shift 跑',11,warm,'center')
@@ -166,10 +169,7 @@ export function hud(c,v,projection,p,me,mouse,target,dialog){
       box(c,W/2-100,y,200,36,ink)
       text(c,W/2,y+24,me.escape?'撤离中　'+(me.escape/1000).toFixed(1):'F　'+a.label,15,gold,'center')
     }
-    if(!dialog&&mouse.x>=0){
-      c.strokeStyle='#fff6cc';c.lineWidth=2;c.beginPath();c.arc(mouse.x,mouse.y,8,0,6.29);c.stroke()
-      dot(c,mouse.x,mouse.y,2,warm)
-    }
+    if(!dialog&&mouse.x>=0&&v.canAct)reticle(c,mouse,me,d.me,fx)
   }else{
     box(c,W/2-150,H-96,300,44,ink)
     text(c,W/2,H-68,me?.mode==='down'?'等待救援 · '+Math.ceil(me.bleed/1000)+' 秒　'+Math.round(me.rescue/21)+'%':'小队视角 · 只读',16,me?.mode==='down'?red:mint,'center')

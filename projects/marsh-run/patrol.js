@@ -30,9 +30,12 @@ export function patrol(s,e,dt,{hurt,effect,hitEnemy}){
     e.phase=2;e.cycle=0;e.boost=2100;effect(s,e,'shock')
   }
   const walk=(angle,speed)=>map.step(e,Math.sin(angle),Math.cos(angle),speed*dt/1000)
-  const pulse=(angle=e.a)=>s.shots.push({x:e.x,z:e.z,dx:Math.sin(angle),dz:Math.cos(angle),seat:0,crew:e.crew,kind:e.kind,ttl:740})
+  const pulse=(angle=e.a)=>{
+    if(angle===e.a)effect(s,e,'fire',{a:e.a,tool:e.kind,target:e.idx})
+    s.shots.push({id:++s.serial,x:e.x,z:e.z,dx:Math.sin(angle),dz:Math.cos(angle),seat:0,crew:e.crew,kind:e.kind,ttl:740})
+  }
   const contact=(radius,power)=>{
-    for(const p of s.people)if(live(p)&&map.reach(e,p,radius)){hurt(s,p,power);return true}
+    for(const p of s.people)if(live(p)&&map.reach(e,p,radius)){hurt(s,p,power,Math.atan2(p.x-e.x,p.z-e.z));return true}
     if(target&&!target.seat&&map.reach(e,target,radius)){hitEnemy(s,target,power,0);return true}
     return false
   }
@@ -65,7 +68,7 @@ export function patrol(s,e,dt,{hurt,effect,hitEnemy}){
     else if(move==='double'){pulse();e.burst=325}
     else if(!contact(1.85,[10,15,22][e.kind])&&e.kind)pulse()
     e.cool=Math.round((b?1090:c.recovery)*(e.phase===2?.79:1))
-    effect(s,e,'shock')
+    if(move==='rush'||move==='shout'||move==='guard')effect(s,e,'shock')
     return
   }
   const t=target||(e.rally?{x:e.rx,z:e.rz}:{x:e.homeX+Math.sin(s.time/1570+e.idx)*1.63,z:e.homeZ+Math.cos(s.time/1950+e.idx)*1.28})

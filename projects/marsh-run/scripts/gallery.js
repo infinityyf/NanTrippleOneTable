@@ -1,4 +1,5 @@
 // Independent render checks, using the exact production meshes. No SDK session or live data.
+import {showcase} from './combat-preview.js'
 import {scene} from '../scene.js'
 import {fresh} from '../kit.js'
 import {region} from '../world.js'
@@ -21,7 +22,8 @@ function render(i,dt=.3,position){
 const q=new URLSearchParams(location.search)
 const idx=Number(q.get('id')??(q.has('boss')?0:-1))
 canvas.width=idx<0?900:1000;canvas.height=idx<0?540:620
-if(q.has('walk')){
+if(q.has('fx'))showcase(canvas,draw,q)
+else if(q.has('walk')){
   let previous=0,elapsed=0
   const walk=now=>{
     const dt=previous?Math.min(.083,(now-previous)/1000):0
@@ -31,7 +33,7 @@ if(q.has('walk')){
   }
   requestAnimationFrame(walk)
 }else render(idx)
-canvas.onclick=()=>{
+if(!q.has('fx'))canvas.onclick=()=>{
   render(idx)
   const a=document.createElement('a');a.href=canvas.toDataURL('image/webp',.92);a.download='cover.webp';a.click()
 }

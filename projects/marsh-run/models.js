@@ -1,6 +1,6 @@
 import {colors,powers} from './kit.js'
 const midnight='#243438',warm='#f7ebcd',gold='#ffb337',brown='#744533',rim='#442f2a'
-export function courier(g,kit,time,stride=0,pitch=0){
+export function courier(g,kit,time,stride=0,kick=0,loading=0){
   const {local,box,ball,gem,tube,ring,head,bib,bill,plume,hat,jar,pouch}=g
   const skin=kit.skin||0,base=colors[skin],feather=['#17665f','#f1debd','#bd5325','#365b80'][skin]
   const jacket=kit.vest?'#465d56':['#cd7130','#426786','#40867b','#ac523a'][skin]
@@ -13,7 +13,7 @@ export function courier(g,kit,time,stride=0,pitch=0){
       for(let i=-1;i<=1;i++)ball(i*.067,-.048,.166,.078,.081,.164,gold)
     },-walk*side*.28)
   }
-  local(0,Math.abs(walk)*.06,0,0,1,()=>{
+  local(0,Math.abs(walk)*.06,-.06*kick,0,1,()=>{
     // Tail plume, down coat and contrast front placket.
     for(let i=-1;i<=1;i++)local(i*.12,.46,-.41,i*.16,1,()=>plume(0,0,0,.23,.48,.22,feather),-.81)
     bib(0,.57,0,.875,.88,.74,jacket)
@@ -62,7 +62,7 @@ export function courier(g,kit,time,stride=0,pitch=0){
         for(let i=0;i<3;i++)plume(s*.091,-.135-i*.046,-.076+i*.089,.139,.293,.13,i===2?warm:base)
         pouch(0,.08,.005,.29,.22,.32,jacket)
         tube(0,.011,.005,.294,.04,.306,cloth)
-      },s===1?-1:-.31,0)
+      },s===1?-1-kick*.21+loading*.64:-.31,0)
     }
     local(-.29,.86,.185,-.36,1,()=>plume(0,-.135,.216,.152,.38,.071,cloth),.22,-.31)
     tube(0,.907,0,.756,.136,.674,cloth)
@@ -123,9 +123,9 @@ export function courier(g,kit,time,stride=0,pitch=0){
         })
         box(0,.098,.545,.24,.044,.042,midnight)
       }
-    },.028*idle+pitch)
+    },.028*idle-kick*.079+loading*.13)
     // Stylised inventory prop. Visual variants have a distinct length, finish and outline.
-    local(.348,.633,.515,-.206,.94,()=>{
+    local(.348,.633-.059*loading,.515-.134*kick,-.206-.52*loading,.94,()=>{
       const t=kit.tool,paint=['#4a5351','#58604c','#936137','#363e3f'][t%4],len=t===0?.341:.556+(t%4)*.061
       pouch(0,0,0,.201,.193,len,midnight)
       pouch(0,.031,.014,.21,.1,len*.91,paint)
@@ -137,7 +137,7 @@ export function courier(g,kit,time,stride=0,pitch=0){
         tube(0,.06,0,.124,.076,.124,paint)
       },Math.PI/2)
       for(let i=0;i<4;i++)box(.103,.041,.031+i*.044,.012,.041,.016,midnight)
-    },-.06)
+    },-.06-.23*kick+.46*loading,loading*.42)
   })
 }
 import {crews} from './crews.js'

@@ -219,6 +219,13 @@ function buildMap(id){
     const bin=cells.get(key(x,z))
     return !!bin&&bin.some(b=>Math.abs(b.x-x)<b.w/2+r&&Math.abs(b.z-z)<b.d/2+r)
   }
+  function surface(x,z){
+    const b=cells.get(key(x,z))?.find(b=>Math.abs(b.x-x)<b.w/2+.03&&Math.abs(b.z-z)<b.d/2+.03)
+    if(!b)return 'stone'
+    if(['truck','tank','tower','container'].includes(b.type)||id===2&&b.type==='crate')return 'metal'
+    if(b.type==='wall'||b.type==='rock'||b.type==='mill')return 'stone'
+    return 'wood'
+  }
   function visible(a,b){
     const dx=b.x-a.x,dz=b.z-a.z,n=Math.ceil(Math.hypot(dx,dz)/.25)
     for(let i=1;i<n;i++)if(blocked(a.x+dx*i/n,a.z+dz*i/n,.02))return false
@@ -257,5 +264,5 @@ function buildMap(id){
   const reach=(a,b,r=2.25)=>distance(a,b)<r&&visible(a,b)
   const risk=(x,z)=>danger.findIndex(a=>Math.hypot(x-a[0],z-a[1])<=a[3])
   return {...land,title,exits,landmarks,huts,annexes,features,guards,boxes,walls,radio,spawn,danger,sealed,bosses:areaBosses,
-    blocked,visible,reach,step,risk}
+    blocked,surface,visible,reach,step,risk}
 }

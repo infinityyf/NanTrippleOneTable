@@ -5,9 +5,9 @@ import {emptyKit,items,price,resale,fits,fresh,deliveryPay} from '../kit.js'
 const profiles=[
   // Starting inventory purchased again on loss, consumed on a successful trip.
   ['保底',[],[],false],
-  ['常规',[1,6,7,8,17],[7],false],
-  ['首领',[1,4,5,6,7,8,17],[6,7],true],
-  ['物资库',[1,4,5,126,6,6,7,7,8,17],[6,7,8],true]
+  ['常规',[1,6,7,8],[7],false],
+  ['首领',[1,4,5,6,7,8],[6,7],true],
+  ['物资库',[1,4,5,126,6,6,7,7,8],[6,7,8],true]
 ]
 export function simulate(id,route,n=4000){
   const map=region(id),rng=randomize(65691+id*1000+route)
@@ -25,7 +25,7 @@ export function simulate(id,route,n=4000){
       [...draw(common),...draw(hot),...cacheGoods(map,map.sealed,rng)]
     // Keep remaining provisions. Sell only extracted loot. A greedy pick by
     // value / weight approximates a player who knows the merchant prices.
-    const k={...emptyKit(0),pack,bag:gear.filter(i=>[6,7,8,17].includes(i))}
+    const k={...emptyKit(0),pack,bag:gear.filter(i=>[6,7,8].includes(i))}
     for(const id of used)k.bag.splice(k.bag.indexOf(id),1)
     const carried=k.bag.length,weightScore=i=>items[i][2]/Math.sqrt(items[i][3])
     for(const i of haul.sort((a,b)=>weightScore(b)-weightScore(a)))if(fits(k,i))k.bag.push(i)

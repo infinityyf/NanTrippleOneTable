@@ -71,16 +71,17 @@ function icon(canvas,id){
     else if(id===128){oval(0,-3,32,34,null,ink,10);for(const x of [-39,16])rect(x,0,23,36,7,'#5d6551')}
     else{oval(0,0,34,30,id===126?'#667459':'#444f50');rect(-43,5,84,12,5,ink);rect(-24,-8,18,10,2,sand)}
   }else if(id===7){rect(-35,-21,70,54,6,'#767448');rect(-38,-27,76,15,3,'#535837');rect(-16,1,32,18,2,sand);rect(-8,7,17,5,1,brown,null)}
-  else if(id===6||id===8||id%6===1){
+  else if(id===8){
+    poly([[-22,-38],[22,-38],[26,30],[21,39],[-21,39],[-26,30]],'#dca237')
+    rect(-21,-33,42,7,1,sand,null);rect(-24,-18,48,44,5,'#665633',ink,2)
+    poly([[1,-14],[14,-14],[4,0],[13,0],[-7,23],[-3,7],[-13,7]],'#ffdc64',null)
+  }else if(id===6||id%6===1){
     rect(-14,-34,28,22,5,white);rect(-20,-41,40,13,3,gold)
     rect(-28,-22,56,58,12,id===6?'#c04c43':color)
     rect(-25,-11,50,33,3,sand,ink,2)
     if(id===6){rect(-5,-7,10,25,1,'#d45039',null);rect(-13,1,26,9,1,'#d45039',null)}
-    else if(id===8){rect(-25,-13,50,40,5,'#5699b7',ink,2);oval(0,8,8,10,white,null)}
     else poly([[-8,5],[3,-8],[0,3],[9,3],[-4,18],[0,6]],color)
     oval(-16,-16,6,3,white,null)
-  }else if(id===17||id===56){
-    rect(-27,-30,54,65,9,'#c07838');oval(0,-30,27,8,'#a5b7af');rect(-29,-18,58,36,4,sand,ink,2);oval(0,0,14,11,'#aa4f30',null)
   }else if(id===14||id===55||id===63){
     rect(-29,-37,58,77,5,brown);rect(-27,-36,53,70,4,sand)
     for(let j=0;j<6;j++)rect(-19,-20+j*7,31-j,2,0,ink,null)

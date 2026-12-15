@@ -66,7 +66,7 @@ test('容器按格揭示，遮挡与观众不泄露，共抢只成功一次',()=
   assert.equal(peek(3),null);assert.equal(peek(null),null)
   skip(s,1500);const rev=s.crates[0].rev
   advance(s,50,[[1,'take',{rev}],[2,'take',{rev}]])
-  assert.equal(a.kit.bag.length+b.kit.bag.length,9)
+  assert.equal(a.kit.bag.length+b.kit.bag.length,7)
   assert.equal(s.crates[0].loot.length,3)
   assert.equal(driver.project(s,2).people[0].kit,undefined)
 })
@@ -81,8 +81,6 @@ test('换弹与主副切换守恒，补给消耗一次',()=>{
   advance(s,50,[[1,'cell']]);advance(s,50,[[1,'cell']])
   assert.equal(p.ammo,74)
   p.hp=50;advance(s,50,[[1,'heal']]);assert.equal(p.hp,88)
-  p.water=31;p.food=22;advance(s,50,[[1,'drink']]);advance(s,50,[[1,'eat']])
-  assert.ok(p.water>70&&p.food>60)
 })
 test('救援需在附近持续完成，团灭后掉落',()=>{
   const s=raid([1,2]);s.enemies=[]
@@ -122,7 +120,7 @@ test('个人存档和失败损失，不重复入库、不覆盖未知格式',()=
   assert.equal(held.kit.bag.length,0);assert.deepEqual(peer,v)
   const p={mode:'out',kit:v.kit,kills:2},n=settle(held,'a',p,[1])
   assert.deepEqual(settle(n,'a',p),n);assert.equal(n.wins,1);assert.deepEqual(n.survey,[1])
-  assert.throws(()=>settle(held,'b',p));assert.throws(()=>readKit({...n,schemaVersion:2}))
+  assert.throws(()=>settle(held,'b',p));assert.throws(()=>readKit({...n,schemaVersion:3}))
   const lost=settle(held,'a',{...p,mode:'lost'});assert.deepEqual(lost.store,v.store)
   assert.equal(lost.kit.tool,0)
   assert.ok(Buffer.byteLength(JSON.stringify(n))<16384)
@@ -134,7 +132,7 @@ test('材料合成、交易、营地升级和委托去重',()=>{
   const bought=transact(made,'buy',6);assert.ok(bought.coins<made.coins)
   const sold=transact(bought,'sell',bought.store.length-1);assert.ok(sold.coins<bought.coins+40)
   assert.equal(transact(sold,'expand').camp,1)
-  assert.throws(()=>transact(initial,'buy',15));assert.equal(items.length,148)
+  assert.throws(()=>transact(initial,'buy',15));assert.equal(items.filter(Boolean).length,147)
   assert.equal(new Set(items.map((_,i)=>rarity(i))).size,6)
 })
 test('精确构建包的 stream 与空批预检', {skip:!existsSync('dist/release.json')},()=>{
@@ -227,9 +225,9 @@ test('丢弃物可捡回，但反复捡回不刷发现次数或津贴',()=>{
   advance(s,50,[[1,'drop',{index:0,target:6}]])
   assert.equal(s.crates.length,n+1)
   advance(s,50,[[1,'take',{index:0,target:n,rev:0}]])
-  assert.equal(p.found,0);assert.equal(p.kit.bag.length,4)
+  assert.equal(p.found,0);assert.equal(p.kit.bag.length,3)
 })
-test('十二份信物永久换购、旧存档兼容、收购轮换、全等级不能买卖套利',()=>{
+test('十二份信物永久换购、新档读写、收购轮换、全等级不能买卖套利',()=>{
   for(const b of leaders){
     let v=fresh()
     v.coins=2000;v.store=[130+b.id,142+b.crew]
@@ -259,4 +257,124 @@ test('种子模拟验证高危收益、保底恢复与普通路线的相对成�
     assert.ok(regular.breakEven<=55&&boss.breakEven>=25&&vault.breakEven>=25)
     assert.ok(vault.mean<2400&&low.mean>=150)
   }
+})
+import {feedback,aimAt,unitSize,slope,rise,trajectory} from './feedback.js'
+import {validId,contracts} from './kit.js'
+import {crews} from './crews.js'
+import {cacheGoods} from './economy.js'
+import {randomize} from './world.js'
+
+test('短按同帧松手保留角度，只结算一次，换弹与闪避期间不补发',()=>{
+  const s=raid(),p=s.people[0];s.enemies=[]
+  advance(s,50,[[1,'',{fire:true,a:1.1},1],[1,'',{a:2.2},2]])
+  assert.equal(p.charge,19)
+  const v=driver.view.parse(driver.project(s,1))
+  assert.equal(v.fx[0].kind,'fire');assert.equal(v.fx[0].seq,1);assert.equal(v.fx[0].a,1.1)
+  assert.ok(Math.abs(v.shots[0].dx-Math.sin(1.1))<.0001)
+  assert.equal(driver.project(s,null).fx[0].seq,undefined)
+  advance(s,50,[[1,'',{tap:true},2]]);skip(s,290);assert.equal(p.charge,19)
+  advance(s,50,[[1,'',{tap:true}]]);assert.equal(p.charge,18)
+  advance(s,50,[[1,'refill',{tap:true}]]);skip(s,1050);assert.equal(p.charge,20)
+  advance(s,50,[[1,'dash',{tap:true}]]);skip(s,250);assert.equal(p.charge,20)
+})
+
+test('可见弹丸、火光与碰撞只发给看得见的席位，遮挡表面区分材质',()=>{
+  const s=raid([1,2]);s.enemies=[];move(s.people[1],[90,14])
+  advance(s,50,[[1,'',{tap:true,a:Math.atan2(5.6,-3)}]])
+  const far=driver.project(s,2),near=driver.project(s,1)
+  assert.equal(far.shots.length,0);assert.equal(far.fx.length,0)
+  assert.equal(near.shots.length,1);assert.ok(near.shots[0].id)
+  skip(s,275);assert.ok(driver.project(s,1).fx.some(f=>f.kind==='wood'))
+  const r=region(0)
+  assert.equal(r.surface(-5,17),'wood');assert.equal(r.surface(-12,1.5),'stone')
+  const m=region(2),truck=m.walls.find(b=>b.type==='truck')
+  assert.equal(m.surface(truck.x,truck.z),'metal')
+})
+
+test('格挡、有效伤害、多人终击归属与准星去重',()=>{
+  const s=raid([1,2]),e=enemy(1,14,1,0,1,12);s.enemies=[e];e.guard=1000
+  const hit=seat=>{
+    s.shots.push({id:++s.serial,seat,x:e.x,z:e.z,dx:0,dz:1,kind:1,ttl:430})
+    advance(s)
+    return s.fx.findLast(f=>f.target===12)
+  }
+  const blocked=hit(1);assert.equal(blocked.kind,'guard');assert.equal(blocked.value,6)
+  e.guard=0;assert.equal(hit(1).value,15);e.hp=3
+  const end=hit(2);assert.equal(end.value,3);assert.equal(end.kind,'finish')
+  assert.deepEqual(s.people.map(p=>p.kills),[0,1])
+  for(const seat of [1,2,null]){
+    const view=driver.project(s,seat),bus=feedback()
+    bus.receive(view,seat,900);bus.receive(view,seat,905)
+    const fx=bus.frame(910,view)
+    assert.equal(fx.active.filter(f=>f.kind==='finish').length,1)
+    if(!seat){assert.equal(fx.marker,undefined);assert.deepEqual(fx.marks,[])}
+    else{
+      assert.equal(fx.marker.kind,seat===1?'hit':'finish')
+      assert.equal(fx.marks[0].sum,seat===1?21:3)
+    }
+  }
+})
+
+test('预测只播一次声画，服务端连发单独触发且不预判命中',()=>{
+  const s=raid(),sounds=[],bus=feedback(k=>sounds.push(k),true);s.enemies=[]
+  const v=driver.project(s,1)
+  bus.receive(v,1,0)
+  assert.ok(bus.predict(1,10,v.people[0],v.me,1.5))
+  assert.equal(bus.predict(2,11,v.people[0],v.me,1.5),false)
+  advance(s,50,[[1,'',{fire:true,a:1.5,tap:true}]])
+  const first=driver.project(s,1);bus.receive(first,1,60);bus.receive(first,1,65)
+  const fx=bus.frame(70,first);assert.equal(fx.marker,undefined)
+  assert.equal(fx.shiftX,0);assert.equal(fx.shiftY,0);assert.equal(fx.lights.length,4)
+  assert.equal(fx.active.length,1);assert.equal(sounds.filter(k=>k==='fire').length,1)
+  skip(s,150)
+  const next=driver.project(s,1);bus.receive(next,1,220)
+  assert.equal(sounds.filter(k=>k==='fire').length,2)
+  assert.equal(bus.frame(1450,next).active.length,0)
+  bus.clear();assert.equal(bus.frame(1510,next).lights.length,0)
+})
+
+test('鼠标和镜头投影互逆，渲染补间不穿遮挡且不超出 48 毫秒',()=>{
+  for(const [w,h] of [[1440,880],[920,740]])for(const zoom of [.84,1,1.34])for(const a of [-2.33,-.68,0,1.48,2.5]){
+    const u=unitSize(w,h,zoom),mouse={x:w/2+Math.sin(a)*u*4,y:h/2+(Math.cos(a)*4*slope-.19*rise)*u}
+    assert.ok(Math.abs(aimAt(mouse,w,h,zoom)-a)<1e-8)
+  }
+  const q={x:0,z:14,seat:1,age:30,dx:1,dz:0}
+  assert.ok(trajectory(q,800,region(0)).x<=.0245*48)
+  assert.ok(trajectory(q,61,{blocked:x=>x>.4}).x<=.4)
+})
+
+test('只保留生命与体力，体力补给有上限，满值不扣件，闪避和跑动仍耗体力',()=>{
+  const s=raid(),p=s.people[0];s.enemies=[]
+  for(const a of ['drink','eat'])advance(s,50,[[1,a]])
+  assert.equal(p.seq,0)
+  advance(s,50,[[1,'gel']]);advance(s,50,[[1,'heal']])
+  assert.deepEqual(p.kit.bag,[6,7,8])
+  advance(s,50,[[1,'dash']]);assert.ok(p.stamina<80)
+  skip(s,200);advance(s,50,[[1,'gel']]);assert.equal(p.stamina,100)
+  assert.deepEqual(p.kit.bag,[6,7])
+  p.stamina=15;p.kit.bag.push(8);advance(s,50,[[1,'gel']])
+  assert.ok(p.stamina>=60&&p.stamina<=61)
+  const normal=structuredClone(s);p.kit.visor=127
+  for(const state of [normal,s])advance(state,50,[[1,'',{x:1,run:true}]])
+  assert.ok(p.stamina>normal.people[0].stamina)
+  for(const field of ['food','water']){
+    assert.ok(!(field in p));assert.ok(!(field in driver.project(s,1).me))
+  }
+})
+
+test('独立新档往返，废弃物品不能购买、携带、产出或进入配方',()=>{
+  const v=fresh()
+  assert.equal(v.schemaVersion,2);assert.deepEqual(readKit(v),v)
+  assert.throws(()=>readKit({...v,schemaVersion:1}))
+  assert.equal(validId(17),false);assert.throws(()=>transact(v,'buy',17))
+  assert.equal(validKit({...v.kit,bag:[17]}),false);assert.throws(()=>readKit({...v,store:[17]}))
+  assert.deepEqual(items.flatMap((it,id)=>it?.[1]==='补给'?[id]:[]),[6,7,8])
+  const pool=[...market,...recipes.flat(),...crews.flatMap(c=>c.goods),...contracts.map(c=>c.item).filter(Boolean)]
+  const rng=randomize(21)
+  for(const m of zones.keys()){
+    const map=region(m)
+    for(const i of map.boxes.keys())pool.push(...cacheGoods(map,i,rng))
+    for(const k of [0,1,2])pool.push(...spoils({kind:k,crew:m,boss:-1},rng))
+  }
+  assert.ok(pool.every(validId))
 })

@@ -52,6 +52,8 @@ uniform sampler2DShadow shadowMap;
 uniform sampler2D terrainMap;
 uniform highp sampler2D sceneDepth;
 uniform vec3 doorway;
+uniform int lightCount;
+uniform vec4 flare[4];
 uniform vec3 eye;
 uniform bool cabin;
 uniform float clock;
@@ -171,6 +173,16 @@ void main(){
     float farEdge=smoothstep(7.8,26.,length(world-eye));
     lit=mix(lit,vec3(.73,.815,.78),farEdge*.38);
   }
+  for(int i=0;i<4;i++){
+    if(i>=lightCount)break;
+    vec3 delta=flare[i].xyz-world;
+    float d=dot(delta,delta);
+    float falloff=max(0.,1.-.185*d);
+    float face=.35+.65*max(0.,dot(n,delta)*inversesqrt(.02+d));
+    vec3 warm=flare[i].w>0.?vec3(1.,.53,.132):vec3(1.,.256,.103);
+    lit+=warm*(.43+.57*albedo)*falloff*falloff*face*abs(flare[i].w);
+  }
+  if(tint.a>=6.&&tint.a<8.)lit=mix(lit,vec3(1.,.94,.78),(tint.a-6.)*.8);
   if(tint.a==1.)lit=albedo;
   vec2 screen=gl_FragCoord.xy/size-.5;
   lit*=1.-.109*smoothstep(.097,.51,dot(screen,screen));
@@ -385,6 +397,8 @@ export function renderer(canvas,terrain){
       // Excluding roofs prevents an opening roof from darkening the interior.
       if(pass===1){draw(0);draw(1);continue}
       gl.uniform1i(loc('sceneDepth'),2)
+      gl.uniform1i(loc('lightCount'),cam.lights.length/4)
+      if(cam.lights.length)gl.uniform4fv(loc('flare[0]'),cam.lights)
       gl.uniform3fv(loc('doorway'),cam.doorway)
       gl.uniform2f(loc('size'),canvas.width,canvas.height)
       gl.uniform1fv(loc('rooms[0]'),cam.rooms)

@@ -1,5 +1,7 @@
 import host from '/config.js'
 import {connect} from './sdk/client.js'
+import {feedback,aimAt} from './feedback.js'
+import {soundscape} from './sound.js'
 import {scene} from './scene.js'
 import {hud,chart,interaction} from './hud.js'
 import {slot,readKit,deliveryPay,resale,pace,settle,reserve,stash,equip,transact,rarity,items,room,fresh} from './kit.js'
@@ -9,25 +11,19 @@ import {speed,region,zones} from './world.js'
 const canvas=$('#scene'),overlay=$('#hud'),ctx=overlay.getContext('2d'),ui=$('#ui'),dialog=$('#dialog')
 let draw,view,profile,revision=0,tab=0,sell=false,filter=0,busy=false,rotation=.24,target,online=true
 let pane='',boxId=-1,toastTimer,uiKey='',popupKey='',note=0,loading=false,writeError='',confirmed='',seq=0,readyToSave=false
-let me,drag=null,mouse={x:-1,y:-1},fire=false,zoom=1,aim=Math.PI,next=0,held=false,predicted,renderData,previous=0,audio
-const keys=new Set(),events=[],history=[],sounds=new Set()
-function beep(hz=390,duration=.055,vol=.043){
-  if(!audio||audio.state!=='running')return
-  const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime
-  o.type='sine';o.frequency.value=hz;o.frequency.exponentialRampToValueAtTime(hz*.49,t+duration)
-  g.gain.value=vol;g.gain.exponentialRampToValueAtTime(.0001,t+duration)
-  o.connect(g);g.connect(audio.destination);o.start();o.stop(t+duration)
-}
+let me,drag=null,mouse={x:-1,y:-1},fire=false,zoom=1,aim=Math.PI,next=0,held=false,predicted,renderData,previous=0,tap=null,wake=0
+const keys=new Set(),events=[],history=[]
+const sound=soundscape(),feedbackBus=feedback(sound.play,matchMedia('(prefers-reduced-motion: reduce)').matches)
 function toast(s){clearTimeout(toastTimer);$('#toast').textContent=s;toastTimer=setTimeout(()=>$('#toast').textContent='',2450)}
 function fatal(s){$('#loading').hidden=false;$('#loading').textContent=s}
-function stop(){keys.clear();events.length=0;history.length=0;fire=false;held=false;predicted=null;drag=null}
+function stop(){keys.clear();events.length=0;history.length=0;clearTimeout(wake);fire=false;tap=null;held=false;predicted=null;drag=null}
 const allowed=()=>online&&view?.canAct&&view.status==='active'
 function op(name,target=0,index=0,rev=0){
   if(!allowed()||me?.mode!=='live'||events.length>=5)return
   events.push({op:name,target,index,rev})
 }
 function hide(){
-  pane='';boxId=-1;popupKey='';dialog.innerHTML='';$('#tip').textContent='';fire=false
+  pane='';boxId=-1;popupKey='';dialog.innerHTML='';$('#tip').textContent='';fire=false;tap=null
 }
 function popup(name,id=-1){
   if(pane===name){hide();return}
@@ -48,9 +44,9 @@ function renderPopup(force=false){
   if(pane==='guide'){
     title='行动手册'
     content='<p>青芦港出发，25 分钟内从任何绿圈撤离。向西南走约 11 米可抵达最近的撤离点。队伍共享电台，物品只有一份。倒地后队友可以靠近施救。</p>'+
-    '<h3>行动</h3><p>W A S D 移动　·　Shift 跑　·　空格闪避　·　鼠标控制方向　·　按住左键射击　·　滚轮缩放</p>'+
+    '<h3>行动</h3><p>W A S D 移动　·　Shift 跑　·　空格闪避　·　鼠标控制方向　·　点按或按住左键射击　·　滚轮缩放　·　V 镜头震动　·　N 静音</p>'+
     '<h3>探索</h3><p>F 搜索、救援、接通电台或撤离。搜索时留在附近，点击物品拾取。Tab 打开背包，点物品放下。M 地图，Esc 关闭。</p>'+
-    '<h3>装备</h3><p>1 / 2 切换主副武器　·　R 装填　·　Q 急救恢复　·　E 备用弹药盒　·　3 饮水　·　4 进食。开背包时世界仍在运行。</p>'+
+    '<h3>装备</h3><p>1 / 2 切换主副武器　·　R 装填　·　Q 急救恢复　·　E 备用弹药盒　·　3 运动凝胶。开背包时世界仍在运行。</p>'+
     '<h3>风险</h3><p>出发后随身物从营地预留，成功撤离才能带回。全队倒地、超时、强制中止或离线错过结算窗口可能失去随身物。撤离时请等到进度已保存。仓库物品不参加冒险。</p>'
   }
   if(pane==='bag'||pane==='loot'){
@@ -60,7 +56,7 @@ function renderPopup(force=false){
       if(!b||Math.hypot(me.x-b.x,me.z-b.z)>2.35||b.open&&!b.loot){hide();return}
       content=b.loot?'<p>'+(b.open?'搜索完毕':'逐格搜索中…')+'　·　点选带走</p>'+grid(b.loot,Math.max(5,b.loot.length),'take')+'<hr>':'<p>正在翻找，请留在附近…</p>'
     }
-    content+=bagTitle(k)+grid(k.bag,room(k),'drop')+'<p>点击物品丢弃　·　Q 急救　E 补充弹药　3 饮水　4 进食</p>'
+    content+=bagTitle(k)+grid(k.bag,room(k),'drop')+'<p>点击物品丢弃　·　Q 急救　E 补充弹药　3 恢复体力</p>'
   }
   dialog.innerHTML='<div class="sheet '+(pane==='map'?'mapbig':'')+'"><div class="line"><h2>'+title+'</h2>'+btn('关闭　Esc','close')+'</div>'+content+'</div>'
   paintIcons(dialog)
@@ -139,7 +135,7 @@ async function join(){
 async function command(key){
   $('#tip').textContent=''
   const [cmd,arg]=key.split(':'),i=Number(arg)
-  beep(540)
+  sound.play('ui')
   if(cmd==='back'){await sdk.back();return}
   if(cmd==='close'){hide();return}
   if(['map','guide','bag'].includes(cmd)){popup(cmd);return}
@@ -155,7 +151,6 @@ async function command(key){
     return
   }
   if(cmd==='drop'){op('drop',view.data.me.kit.bag[i],i);return}
-  if(cmd==='consume'){op(items[i]&&({6:'heal',7:'cell',8:'drink',17:'eat'})[i]||'');return}
   if(!profile||busy||me.mode!=='base'||writeError)return
   busy=true
   try{
@@ -182,12 +177,11 @@ function snapshot(v){
   if(view&&v.matchId===view.matchId&&v.window<view.window)return
   const changed=view?.matchId!==v.matchId,control=view?.canAct!==v.canAct
   if(changed||control){stop();hide();seq=0;note=0;profile=null;writeError='';readyToSave=false;confirmed=''}
-  if(changed||view?.data.map!==v.data.map){target=null;history.length=0}
+  if(changed||view?.data.map!==v.data.map){target=null;history.length=0;feedbackBus.clear()}
   view=v;me=v.data.people.find(p=>p.seat===v.me.seat)
   const data=v.data
   if(me){
     seq=Math.max(seq,data.me.seq)
-    if(data.me.sound>=0&&Math.floor(data.time/900)>=(beep.step||0)){beep(130,.095,.023);beep.step=Math.floor(data.time/900)+1}
     if(note!==data.me.note){note=data.me.note;toast(data.me.notice)}
     if(!profile&&!loading&&!writeError&&v.canAct)void loadProfile()
     while(history.length&&history[0].seq<=data.me.seq)history.shift()
@@ -197,10 +191,8 @@ function snapshot(v){
     }
     if(['out','lost'].includes(me.mode))void checkReturn()
   }
-  for(const f of data.fx)if(!sounds.has(f.id)){
-    sounds.add(f.id);beep(f.kind==='ouch'?125:f.kind==='find'?970:272,.14)
-    if(sounds.size>150)sounds.delete(sounds.values().next().value)
-  }
+  feedbackBus.receive(data,v.me.seat,performance.now())
+  canvas.style.cursor=me?.mode==='live'&&v.canAct?'none':''
   $('#loading').hidden=true
   paint()
 }
@@ -214,15 +206,21 @@ function movement(){
   const has=k=>Number(keys.has(k))
   return {x:has('KeyD')-has('KeyA'),z:has('KeyS')-has('KeyW'),run:!!(has('ShiftLeft')||has('ShiftRight'))}
 }
+function flushButton(){
+  clearTimeout(wake)
+  const now=performance.now()
+  if(next>now)wake=setTimeout(flushButton,Math.ceil(next-now))
+  else send(now)
+}
 function send(now){
   if(!allowed()||me?.mode!=='live'||now<next)return
   const m=movement(),pressed=!!(m.x||m.z||fire)
-  if(!events.length&&!pressed&&!held&&(!send.turn||pane))return
+  if(tap===null&&!events.length&&!pressed&&!held&&(!send.turn||pane))return
   send.turn=false
   held=pressed;next=now+51
-  const a={type:'move',seq:++seq,...m,a:Math.round(aim*1000)/1000,fire,op:'',index:0,target:0,rev:0,...events.shift()}
+  const a={type:'move',seq:++seq,...m,a:Math.round((tap??aim)*1000)/1000,fire,tap:tap!==null,op:'',index:0,target:0,rev:0,...events.shift()}
+  tap=null
   history.push(a);if(history.length>12)history.shift()
-  if(fire&&!view.data.me.refill&&now>(send.last||0)){beep(730,.083,.029);send.last=now+137}
   sdk.input(a,crypto.randomUUID()).catch(e=>{if(allowed()&&e.code!=='TIMEOUT')toast(e.message)})
 }
 function resize(){
@@ -239,19 +237,20 @@ function loop(now){
   const W=innerWidth,H=innerHeight
   const k=me?.mode==='ready'?view.data.me.kit:profile?.kit||fresh().kit
   const focus=me&&['live','down'].includes(me.mode)?me:view.data.people.find(p=>p.mode==='live')||view.data.people[0]
-  if(mouse.x>=0)aim=Math.atan2(mouse.x-W/2,(mouse.y-H/2)/.726)
+  if(mouse.x>=0)aim=aimAt(mouse,W,H,zoom)
   send(now)
   const local=me?.mode==='live'&&view.canAct&&online
   if(local&&predicted){
     const m=movement()
-    region(view.data.map).step(predicted,m.x,m.z,speed(m.run&&view.data.me.stamina>1&&view.data.me.food>0&&view.data.me.water>0,false)*pace(view.data.me.kit)*dt)
+    region(view.data.map).step(predicted,m.x,m.z,speed(m.run&&view.data.me.stamina>1,false)*pace(view.data.me.kit)*dt)
     predicted.a=aim
   }
   const data=local&&predicted?{...view.data,people:view.data.people.map(p=>p===me?predicted:p)}:view.data
-  const projection=draw({base,kit:k,data,focus:local&&predicted?predicted:focus,localSeat:local?me.seat:0,time:now/1000,width:W,height:H,rotation,zoom,
+  const fx=base?null:feedbackBus.frame(now,data)
+  const projection=draw({base,fx,kit:k,data,focus:local&&predicted?predicted:focus,localSeat:local?me.seat:0,time:now/1000,width:W,height:H,rotation,zoom,
     anchor:W<=750?{x:W*.66,y:H*.19}:{x:W*.226,y:H*.495}})
   if(base)ctx.clearRect(0,0,W,H)
-  else hud(ctx,view,projection,focus,me,mouse,target,pane)
+  else hud(ctx,view,projection,focus,me,mouse,target,pane,fx)
 }
 window.addEventListener('click',e=>{
   const b=e.target.closest('[data-cmd]')
@@ -274,13 +273,15 @@ window.addEventListener('keydown',e=>{
   if(e.ctrlKey||e.altKey||!view)return
   if(e.code==='Tab'||e.code==='Space')e.preventDefault()
   if(e.repeat)return
+  if(e.code==='KeyN'){toast(sound.mute()?'已静音':'已开启声音');return}
+  if(e.code==='KeyV'){toast(feedbackBus.toggle()?'关闭镜头震动':'开启镜头震动');return}
   if(e.code==='Escape'){hide();return}
   if(e.code==='KeyM'){popup('map');return}
   if(e.code==='Tab'&&me?.mode==='live'&&allowed()){popup('bag');return}
   if(!allowed()||me?.mode!=='live'||pane)return
   keys.add(e.code)
   if(e.code==='KeyF')interact()
-  const action={Space:'dash',KeyR:'refill',KeyQ:'heal',KeyE:'cell',Digit3:'drink',Digit4:'eat',Digit1:'swap',Digit2:'swap'}[e.code]
+  const action={Space:'dash',KeyR:'refill',KeyQ:'heal',KeyE:'cell',Digit3:'gel',Digit1:'swap',Digit2:'swap'}[e.code]
   if(action)op(action,e.code==='Digit2'?2:e.code==='Digit1'?1:0)
 })
 window.addEventListener('keyup',e=>keys.delete(e.code))
@@ -293,13 +294,25 @@ window.addEventListener('pointermove',e=>{
   if(drag!==null){rotation+=(e.clientX-drag)*.012;drag=e.clientX}
 })
 window.addEventListener('pointerdown',e=>{
-  if(!audio&&window.AudioContext)audio=new AudioContext()
-  if(audio?.state==='suspended')void audio.resume()
+  sound.unlock()
   if(e.button!==0||e.target!==canvas||pane)return
   if(view?.data.phase==='base')drag=e.clientX
-  else if(me?.mode==='live'&&allowed()){fire=true;mouse={x:e.clientX,y:e.clientY};aim=Math.atan2(mouse.x-innerWidth/2,(mouse.y-innerHeight/2)/.726);send(performance.now())}
+  else if(me?.mode==='live'&&allowed()){
+    fire=true;mouse={x:e.clientX,y:e.clientY};aim=aimAt(mouse,innerWidth,innerHeight,zoom)
+    if(tap===null){
+      tap=aim
+      if(!events.length)feedbackBus.predict(seq+1,performance.now(),predicted||me,view.data.me,aim)
+    }
+    flushButton()
+  }
 })
-window.addEventListener('pointerup',()=>{drag=null;fire=false})
+window.addEventListener('pointerup',e=>{
+  if(e.button!==0)return
+  drag=null
+  if(fire){fire=false;flushButton()}
+})
+window.addEventListener('pointercancel',stop)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
 window.addEventListener('contextmenu',e=>{
   e.preventDefault()
   const cell=e.target.closest('[data-cmd]')
