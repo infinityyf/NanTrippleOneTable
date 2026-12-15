@@ -313,3 +313,31 @@ test('全站窗口只接受本机单独指定的提交，普通队列不能触�
   siteMaintenance(db, 'finish', sha, deadline + 1000)
   for (const id of ['alpha', 'beta']) assert.equal(plan(db, id).mode, 'online')
 })
+
+test('旧通道只记录基线时，可连续自动升级两次并重复检查，保留原公钥', async (t) => {
+  const db = database(t),
+    id = 'alpha'
+  const first = candidate(id, 1)
+  const h = harness(first)
+  await synchronize(db, snapshot([first.target]), h)
+  const key = db.one('SELECT public_key FROM publisher_keys WHERE game=?', id).public_key
+  const baseline = snapshot([
+    {
+      id,
+      policy: 'observe',
+      generation: 2,
+      version: '1.0.0',
+      digest: db.one('SELECT digest FROM releases WHERE game=? AND active=1', id).digest,
+    },
+  ])
+  for (const v of [2, 3]) {
+    const p = plan(db, id)
+    const n = candidate(id, v, p.current, p.revision)
+    const next = harness(n)
+    const io = { ...next, automatic: approved(n, 10100 + v), downloadAutomatic: next.download }
+    assert.equal((await synchronize(db, baseline, io, new Set([id]))).failures, 0)
+    assert.equal(plan(db, id).current, n.target.version)
+    assert.equal((await synchronize(db, baseline, { ...io, poll: true })).failures, 0)
+    assert.equal(db.one('SELECT public_key FROM publisher_keys WHERE game=?', id).public_key, key)
+  }
+})

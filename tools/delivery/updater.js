@@ -238,7 +238,8 @@ export async function synchronize(db, snapshot, io, only = null) {
       const other = targetsById.get(g.id)
       if (
         !other ||
-        (other.policy === 'observe' && other.version === g.previous) ||
+        // An observation has no deployment authority. It can trail several releases.
+        other.policy === 'observe' ||
         (other.policy === 'when-idle' &&
           (g.revision > other.revision || (g.revision === other.revision && g.expires > other.expires)))
       )
