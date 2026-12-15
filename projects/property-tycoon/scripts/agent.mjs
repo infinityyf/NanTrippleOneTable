@@ -1,4 +1,4 @@
-import {activeSeat,board,controls,groups,liquid,player,titles,transferable} from '../table.js'
+import {activeSeat,board,controls,groups,liquid,player,titles,transferable,canOffer} from '../table.js'
 export function plan(s){
   const who=activeSeat(s), p=player(s,who), owned=titles(s,who)
   const one=type=>({type})
@@ -27,6 +27,7 @@ export function plan(s){
       const at=owned.find(i=>controls(s,who,i)[type]&&p.cash>=100+(type==='build'?board[i].build:board[i].redeem))
       if(at!==undefined)return {type,at}
     }
+    if(!canOffer(s,who))return one(s.doubles?'roll':'end')
     for(const lots of groups.filter(g=>board[g[0]].kind==='lot')){
       const missing=lots.filter(i=>s.lands[i].owner!==who)
       if(missing.length!==1)continue

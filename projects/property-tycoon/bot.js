@@ -1,4 +1,4 @@
-import {board,groups,player,titles,controls,liquid,settings,canBid,rent,transferable} from './table.js'
+import {board,groups,player,titles,controls,liquid,settings,canBid,canOperate,canOffer,rent,transferable} from './table.js'
 
 // The only dynamic input is a projected table. Card order and dice are never sampled.
 const family=i=>groups[board[i].g]
@@ -55,6 +55,7 @@ function raiseCash(s,p){
 }
 function reply(s,p){
   const t=s.trade
+  if(!canOperate(s,t.by)||!canOperate(s,t.other))return {type:'decline'}
   const fees=t.give.reduce((v,i)=>v+(s.lands[i].mortgaged?board[i].interest:0),0)
   const net=t.pay-t.ask-fees
   const price=(i,owner)=>worth(s,owner,i)-(s.lands[i].mortgaged?board[i].redeem:0)
@@ -63,7 +64,7 @@ function reply(s,p){
   return {type:net+gain>loss&&p.cash+net>=Math.min(p.cash,reserve(s,p.seat))?'accept':'decline'}
 }
 function offer(s,p){
-  if(s.offeredOn===s.turns)return
+  if(s.offeredOn===s.turns||!canOffer(s,p.seat))return
   for(const i of titles(s,p.seat)){
     const rest=missing(s,p.seat,i)
     if(rest.length!==1||board[i].kind!=='lot')continue
@@ -87,7 +88,7 @@ export function decide(s,seat){
       const cost=board[s.inherit.lots[0]].redeem
       return {type:p.cash>=cost+reserve(s,seat)?'repay':'keep'}
     }
-    case 'rent':return {type:'claim'}
+    case 'rent':return {type:canOperate(s,seat)?'claim':'waive'}
     case 'card':return {type:'reveal'}
     case 'utility':return {type:'meter'}
     case 'purchase':{

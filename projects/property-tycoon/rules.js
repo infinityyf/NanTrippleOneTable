@@ -3,7 +3,7 @@ import {randomInt} from 'node:crypto'
 import {z} from 'zod'
 import {ensure} from './runtime.js'
 import {board,START,JAIL,settings,cards,decks,rent,player,living,titles,controls,transferable,liquid,path,money,
-  describeCard,activeSeat,canOffer,canBid,stock,buildingLots} from './table.js'
+  describeCard,activeSeat,canOperate,canOffer,canBid,stock,buildingLots} from './table.js'
 import {roleIds} from './characters.js'
 const role=z.enum(roleIds)
 const seat=z.int().min(1).max(12), index=z.int().min(0).max(board.length-1)
@@ -27,10 +27,11 @@ const view=z.strictObject({
   offeredOn:z.int().optional(),
   actor:seat,turn:seat,phase:z.enum(phases),serial:z.int(),turns:z.int(),winner:seat.nullable(),dice:dice.nullable(),
   track:list,card:cardId.nullable(),doubles:z.int().min(0).max(2),meter:dice.nullable(),
+  specialRent:index.optional(),
   claim:z.strictObject({owner:seat,amount:cash}).nullable(),
   inherit:z.strictObject({seat,lots:list}).nullable(),
   trade:z.strictObject({...proposal,by:seat,resume:z.enum(phases)}).nullable(),
-  debt:z.strictObject({debtor:seat,to:z.int().min(0).max(12),amount:cash,reason:z.string(),resume:z.enum(['leave','inherit']).optional()}).nullable(),
+  debt:z.strictObject({debtor:seat,to:z.int().min(0).max(12),amount:cash,reason:z.string(),resume:z.enum(['leave','inherit','collect','split']).optional()}).nullable(),
   auction:z.strictObject({at:index,price:cash,leader:seat.nullable(),next:seat,passed:z.array(seat),queue:list,resume:z.enum(phases),
     supply:z.enum(['house','hotel']).nullable(),targets:z.array(z.strictObject({seat,at:index}))}).nullable(),
   log:z.array(z.string().max(180)).max(60)
@@ -77,16 +78,51 @@ function next(s){
   s.turns++
   s.phase='roll';s.card=null;s.dice=null;s.meter=null;s.doubles=0
 }
+function splitPayment(s,debtor,amount){
+  const seats=clockwise(s,debtor).filter(p=>p.seat!==debtor)
+  for(const [i,p] of seats.entries()){
+    const share=Math.floor(amount/seats.length)+Number(i<amount%seats.length)
+    p.cash+=share
+    note(s,'@'+p.seat+' 分得 @'+debtor+' 支付的 '+money(share))
+  }
+}
+// A birthday has independent debtors. Pause on an outstanding bill, including
+// mortgage inheritance, and resume with the next seat even after a reconnect.
+function collectNext(s){
+  const {remaining,amount,reason}=s.collection
+  if(!remaining.length){delete s.collection;s.phase='end';return}
+  charge(s,amount,s.turn,reason,'collect',remaining.shift())
+}
+function payEach(s,c){
+  const others=clockwise(s,s.turn).filter(p=>p.seat!==s.turn).map(p=>p.seat)
+  if(c.each>0){
+    s.collection={remaining:others,amount:c.each,reason:c.title}
+    collectNext(s)
+  }else if(others.length===1)charge(s,-c.each,others[0],c.title)
+  else charge(s,-c.each*others.length,0,c.title,'split')
+}
+function repair(s,c){
+  const lots=titles(s,s.turn).map(i=>s.lands[i].level)
+  const houses=lots.reduce((sum,n)=>sum+(n===5?0:n),0)
+  const hotels=lots.filter(n=>n===5).length
+  const amount=houses*c.house+hotels*c.hotel
+  note(s,'@'+s.turn+' 共有 '+houses+' 栋房屋、'+hotels+' 座酒店，维修费 '+money(amount))
+  if(amount)charge(s,amount,0,c.title)
+}
 function settle(s){
   if(!s.debt)return
   const {debtor,to,amount,reason,resume}=s.debt,p=player(s,debtor)
   if(p.cash<amount){s.phase='debt';return}
   p.cash-=amount
-  if(to)player(s,to).cash+=amount
-  note(s,'@'+debtor+' 向'+(to?' @'+to:'银行')+' 支付'+reason+' '+money(amount))
+  if(resume==='split')splitPayment(s,debtor,amount)
+  else{
+    if(to)player(s,to).cash+=amount
+    note(s,'@'+debtor+' 向'+(to?' @'+to:'银行')+' 支付'+reason+' '+money(amount))
+  }
   s.debt=null;s.phase='end'
   if(resume==='leave'){p.jail=null;move(s,total(s.dice))}
   if(resume==='inherit')resumeInheritance(s)
+  if(resume==='collect')collectNext(s)
 }
 function charge(s,amount,to,reason,resume,debtor=s.turn){
   const bill={debtor,amount,to,reason,...(resume?{resume}:{})}
@@ -130,7 +166,7 @@ function requestRent(s,points){
   s.phase='rent'
   note(s,'等待 @'+s.claim.owner+' 收取'+board[at].name+'租金 '+money(amount))
 }
-function move(s,n){
+function move(s,n,special=false){
   const p=player(s,s.turn)
   s.track=path(p.at,n)
   if(n>0&&s.track.includes(START)){
@@ -144,6 +180,8 @@ function move(s,n){
   if(b.price){
     if(!l.owner)s.phase='purchase'
     else if(l.owner!==s.turn&&!l.mortgaged){
+      if(!canOperate(s,l.owner)){note(s,'业主 @'+l.owner+' 在押，'+b.name+' 免租');return}
+      if(special)s.specialRent=p.at
       if(b.kind==='utility')s.phase='utility'
       else requestRent(s)
     }
@@ -169,7 +207,14 @@ function resolve(s){
   if(c.jail)imprison(s)
   else if(c.cash>0)p.cash+=c.cash
   else if(c.cash<0)charge(s,-c.cash,0,c.title)
-  else move(s,c.steps??(c.to-p.at+board.length)%board.length)
+  else if(c.house)repair(s,c)
+  else if(c.each)payEach(s,c)
+  else if(c.nearest){
+    const route=path(p.at,board.length)
+    const steps=route.findIndex(i=>board[i].kind===c.nearest)+1
+    requireThat(steps>0,'找不到对应的车站或公用事业')
+    move(s,steps,true)
+  }else move(s,c.steps??(c.to-p.at+board.length)%board.length)
 }
 function acquire(s,seat,at,price){
   requireThat(!s.lands[at].owner&&player(s,seat).cash>=price,'余额不足或地块已售')
@@ -232,7 +277,7 @@ function transferCost(s,lots,redeem=[]){
 }
 function checkOffer(s,t,redeem=[]){
   const from=player(s,t.by),to=player(s,t.other)
-  requireThat(from&&!from.out&&to&&!to.out&&t.by!==t.other,'交易对象无效')
+  requireThat(t.by!==t.other&&canOperate(s,t.by)&&canOperate(s,t.other),'交易双方须在局且未被关押')
   const give=t.giveCards??[],take=t.takeCards??[]
   requireThat((!t.ask||!t.pay)&&t.take.length+t.give.length+give.length+take.length>0,'请选择地契或出狱卡，现金只能单向支付')
   requireThat(new Set([...give,...take]).size===give.length+take.length&&
@@ -287,7 +332,8 @@ function manage(s,seat,a){
 function resumeInheritance(s){
   if(s.inherit.lots.length){s.phase='inherit';return}
   s.inherit=null
-  s.phase='roll'
+  if(s.collection)collectNext(s)
+  else s.phase='roll'
 }
 function inherit(s,seat,type){
   requireThat(seat===s.inherit.seat&&['repay','keep'].includes(type),'请由接收人处理抵押地契')
@@ -304,13 +350,14 @@ function inherit(s,seat,type){
   }
 }
 function eliminate(s){
-  const {debtor,to,amount}=s.debt
+  const {debtor,to,amount,resume}=s.debt
   requireThat(liquid(s,debtor)<amount,'仍有可变现资产，请先筹款')
   const p=player(s,debtor),properties=titles(s,debtor)
   let remainder=p.cash
   for(const i of properties){
     const l=s.lands[i]
     remainder+=l.level*board[i].build/2
+    if(resume==='split')remainder+=l.mortgaged?board[i].loan:board[i].price
     l.level=0;l.owner=to||null
     if(!to)l.mortgaged=false
   }
@@ -318,12 +365,17 @@ function eliminate(s){
     const creditor=player(s,to)
     creditor.cash+=remainder
     creditor.passes.push(...p.passes)
-  }else for(const i of p.passes)discard(s,i)
+  }else{
+    if(resume==='split')splitPayment(s,debtor,remainder)
+    for(const i of p.passes)discard(s,i)
+  }
   p.passes=[];p.jail=null;p.cash=0;p.out=true
-  note(s,'@'+debtor+' 破产，资产移交'+(to?' @'+to:'银行'))
-  s.debt=null;s.inherit=null;s.doubles=0
+  note(s,'@'+debtor+(resume==='split'?' 破产，资产折价平分，地契交银行拍卖':' 破产，资产移交'+(to?' @'+to:'银行')))
+  s.debt=null;s.inherit=null
+  if(debtor===s.turn){delete s.collection;s.doubles=0}
   const survivors=living(s)
   if(survivors.length===1){
+    delete s.collection
     s.phase='finished';s.winner=survivors[0].seat
     note(s,'@'+s.winner+' 获胜')
     return
@@ -335,7 +387,7 @@ function eliminate(s){
   if(to&&mortgaged.length){
     s.inherit={seat:to,lots:mortgaged}
     s.phase='inherit'
-  }
+  }else if(s.collection)collectNext(s)
 }
 function reduce(s,{seat,action:a},toss){
   const p=player(s,seat)
@@ -381,11 +433,14 @@ function reduce(s,{seat,action:a},toss){
       requestRent(s,total(s.meter));break
     case 'rent/claim':{
       const {owner,amount}=s.claim
+      requireThat(canOperate(s,owner),'在押期间不能收租')
+      delete s.specialRent
       s.claim=null
       charge(s,amount,owner,'租金');break
     }
     case 'rent/waive':
       note(s,'@'+seat+' 未收取本次租金')
+      delete s.specialRent
       s.claim=null;s.phase='end';break
     case 'purchase/buy':
       acquire(s,seat,p.at,board[p.at].price);s.phase='end';break
@@ -402,6 +457,6 @@ function reduce(s,{seat,action:a},toss){
 // The production worker never accepts dice from an action or a projected view.
 export function createDriver(toss=throwDice){
   return {bot:decide,min:2,max:6,action,view,setup,reduce:(state,cmd)=>reduce(state,cmd,toss),
-    project({deck,...s}){return {...s,players:s.players.map(p=>({role:roleIds[0],...p})),actor:activeSeat(s)}}}
+    project({deck,collection,...s}){return {...s,players:s.players.map(p=>({role:roleIds[0],...p})),actor:activeSeat(s)}}}
 }
 export default createDriver()

@@ -46,22 +46,46 @@ for(const b of board){
 }
 const destination=name=>board.findIndex(b=>b.name===name)
 export const decks={news:'城市快报',fund:'社区基金'}
+const trip=(title,name)=>({deck:'news',title,text:'前往'+name+'，途经市政厅领薪',to:destination(name)})
+const salary=deck=>({deck,title:'市政厅签到',text:'回到市政厅，领取 '+money(settings.salary),to:START})
+const pass=deck=>({deck,title:'出狱卡',text:'保留此卡，可使用或交易',pass:true})
+const detention=deck=>({deck,title:'入狱通知',text:'直接入狱，不领薪资',jail:true})
+const express=()=>({deck:'news',title:'市铁快线',text:'前往前方首站，若需付租则付双倍',nearest:'rail'})
+const repairs=(deck,title,house,hotel)=>({deck,title,house,hotel,text:'每栋房屋付 '+money(house)+'，每座酒店付 '+money(hotel)})
+const award=(title,text,cash)=>({deck:'fund',title,text,cash})
+// Each entry has its own ID, including the two independent express tickets.
 export const cards=[
-  {deck:'news',title:'市集散场',text:'后退两格',steps:-2},
-  {deck:'news',title:'水上巴士',text:'前进五格',steps:5},
-  {deck:'news',title:'转乘快线',text:'前往东岸站',to:destination('东岸站')},
-  {deck:'news',title:'踏青日',text:'前往松园',to:destination('松园')},
-  {deck:'news',title:'办事预约',text:'前往市政厅',to:START},
-  {deck:'news',title:'海风音乐会',text:'前往日光湾',to:destination('日光湾')},
-  {deck:'news',title:'入狱通知',text:'直接入狱，不领薪资',jail:true},
-  {deck:'news',title:'出狱卡',text:'保留此卡，可使用或交易',pass:true},
-  {deck:'fund',title:'旧书市集',text:'摊位结余',cash:60},
-  {deck:'fund',title:'社区义演',text:'赞助剧场',cash:-45},
-  {deck:'fund',title:'水管维修',text:'支付抢修费',cash:-85},
-  {deck:'fund',title:'青年设计奖',text:'领取设计奖金',cash:110},
-  {deck:'fund',title:'防汛筹款',text:'缴纳堤岸维护费',cash:-70},
-  {deck:'fund',title:'信用分红',text:'收到银行分红',cash:95},
-  {deck:'fund',title:'出狱卡',text:'保留此卡，可使用或交易',pass:true}
+  trip('滨海盛典','明珠路'),
+  salary('news'),
+  trip('海风音乐会','日光湾'),
+  trip('踏青日','松园'),
+  express(),express(),
+  {deck:'news',title:'水电巡检',text:'前往前方首家水电单位，若需付租则另掷两骰，付点数的 10 倍',nearest:'utility'},
+  {deck:'news',title:'港湾分红',text:'领取银行红利',cash:50},
+  pass('news'),
+  {deck:'news',title:'道路改道',text:'后退三格，按落点结算',steps:-3},
+  detention('news'),
+  repairs('news','楼宇检修',25,100),
+  {deck:'news',title:'沿江超速',text:'缴纳罚款',cash:-15},
+  trip('始发站集合','江北站'),
+  {deck:'news',title:'商会新会长',text:'向其余每位在局玩家支付 ¥50',each:-50},
+  {deck:'news',title:'建设债券到期',text:'领取到期款',cash:150},
+  salary('fund'),
+  award('银行补账','收到差额补款',200),
+  award('社区门诊','支付诊金',-50),
+  award('股票成交','收到售股款',50),
+  pass('fund'),
+  detention('fund'),
+  award('假期储蓄','领取度假金',100),
+  award('年度退税','收到退税款',20),
+  {deck:'fund',title:'生日派对',text:'其余每位在局玩家向你支付 ¥10',each:10},
+  award('保单到期','领取保险金',100),
+  award('住院账单','支付住院费',-100),
+  award('新学期开学','缴纳学费',-50),
+  award('街区顾问','领取咨询费',25),
+  repairs('fund','街道翻修',40,115),
+  award('风采大赛亚军','领取奖金',10),
+  award('家族遗赠','继承现金',100)
 ]
 export const grid=[]
 for(let i=1;i<=11;i++)grid.push([i,1])
@@ -71,19 +95,27 @@ for(let i=7;i>1;i--)grid.push([1,i])
 export const living=s=>s.players.filter(p=>!p.out)
 export const player=(s,seat)=>s.players.find(p=>p.seat===seat)
 export const activeSeat=s=>s.winner??s.auction?.next??s.trade?.other??s.debt?.debtor??s.inherit?.seat??s.claim?.owner??s.turn
-export const canOffer=(s,seat)=>!player(s,seat)?.out&&(['roll','end','purchase'].includes(s.phase)||s.phase==='debt'&&s.debt.debtor===seat)
+// Jail attempt zero is already in custody. Visiting the same tile is unrestricted.
+export function canOperate(s,seat){
+  const p=player(s,seat)
+  return !!p&&!p.out&&p.jail===null
+}
+const managementWindow=(s,seat)=>['roll','end','purchase'].includes(s.phase)||s.phase==='debt'&&s.debt.debtor===seat
+export const canOffer=(s,seat)=>managementWindow(s,seat)&&canOperate(s,seat)&&
+  s.players.some(p=>p.seat!==seat&&canOperate(s,p.seat))
 export const passName=i=>decks[cards[i].deck]+'出狱卡'
 export const titles=(s,seat)=>s.lands.flatMap((l,i)=>l.owner===seat?[i]:[])
 export function utilityRate(s,i){
   const owner=s.lands[i].owner
+  if(s.specialRent===i)return 10
   return owner&&groups[board[i].g].every(j=>s.lands[j].owner===owner)?10:4
 }
 export function rent(s,i,points=0){
   const l=s.lands[i],b=board[i]
-  if(!l.owner||l.mortgaged)return 0
+  if(l.mortgaged||!canOperate(s,l.owner))return 0
   const group=groups[b.g]
   const n=group.filter(j=>s.lands[j].owner===l.owner).length
-  if(b.kind==='rail')return railRents[n-1]
+  if(b.kind==='rail')return railRents[n-1]*(s.specialRent===i?2:1)
   if(b.kind==='utility')return utilityRate(s,i)*points
   return l.level?b.rents[l.level]:b.rents[0]*(n===group.length?2:1)
 }
@@ -94,19 +126,19 @@ export function stock(s){
 }
 export function controls(s,seat,i){
   const b=board[i],l=s.lands[i],p=player(s,seat)
-  if(!p||p.out||l.owner!==seat||!canOffer(s,seat))return {}
+  if(!p||p.out||l.owner!==seat||!managementWindow(s,seat))return {}
   const family=groups[b.g].map(j=>s.lands[j])
   const clear=family.every(j=>!j.level)
   const full=family.every(j=>j.owner===seat&&!j.mortgaged)
   const {houses,hotels}=stock(s)
   return {
-    build:!s.debt&&b.kind==='lot'&&full&&p.cash>=b.build&&l.level<5&&
+    build:canOperate(s,seat)&&!s.debt&&b.kind==='lot'&&full&&p.cash>=b.build&&l.level<5&&
       family.every(j=>j.level>=l.level)&&(l.level===4?hotels>0:houses>0),
     sell:l.level>0&&family.every(j=>j.level<=l.level)&&(l.level!==5||houses>=4),
     clearGroup:s.debt?.debtor===seat&&l.level===5&&houses<4,
     mortgage:!l.mortgaged&&clear,
     redeem:!s.debt&&l.mortgaged&&p.cash>=b.redeem,
-    trade:clear
+    trade:clear&&canOffer(s,seat)
   }
 }
 export const buildingLots=(s,seat,hotel)=>titles(s,seat).filter(i=>
@@ -114,9 +146,9 @@ export const buildingLots=(s,seat,hotel)=>titles(s,seat).filter(i=>
 export const canBid=(s,seat)=>{
   const a=s.auction,p=player(s,seat)
   return !!(a&&p&&!p.out&&p.cash>=Math.max(settings.openBid,a.price+1)&&a.leader!==seat&&
-    !a.passed.includes(seat)&&(!a.supply||((a.leader||s.lands[a.at].owner!==seat)&&a.targets.some(t=>t.seat===seat))))
+    !a.passed.includes(seat)&&(!a.supply||(canOperate(s,seat)&&(a.leader||s.lands[a.at].owner!==seat)&&a.targets.some(t=>t.seat===seat))))
 }
-export const transferable=(s,i)=>!s.inherit?.lots.includes(i)&&groups[board[i].g]?.every(j=>!s.lands[j].level)
+export const transferable=(s,i)=>canOperate(s,s.lands[i].owner)&&!s.inherit?.lots.includes(i)&&groups[board[i].g]?.every(j=>!s.lands[j].level)
 export function liquid(s,seat){
   return player(s,seat).cash+titles(s,seat).reduce((n,i)=>{
     const l=s.lands[i],b=board[i]

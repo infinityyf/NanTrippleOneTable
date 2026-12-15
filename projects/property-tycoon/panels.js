@@ -1,5 +1,5 @@
 import {make,button,$,toast} from './ui.js'
-import {board,controls,groups,districts,player,rent,stock,titles,money,railRents,living,settings,transferable,cards,describeCard,decks,passName,utilityRate,canOffer} from './table.js'
+import {board,controls,groups,districts,player,rent,stock,titles,money,railRents,living,settings,transferable,cards,describeCard,decks,passName,utilityRate,canOperate,canOffer} from './table.js'
 import {animate} from './motion.js'
 import {model} from './buildings.js'
 import {icon,symbolFor} from './icons.js'
@@ -16,6 +16,7 @@ const priceRow=(key,value)=>{
 }
 export const housing=n=>n===5?'酒店':n?'房屋 × '+n:'空地'
 function rentText(s,i){
+  if(s.lands[i].owner&&!canOperate(s,s.lands[i].owner))return '业主在押 · 免租'
   if(!s.lands[i].mortgaged&&s.lands[i].owner&&board[i].kind==='utility')return '骰点 × '+utilityRate(s,i)
   return money(rent(s,i))
 }
@@ -77,7 +78,7 @@ export function panels(ctx){
         start:'向前经过或抵达时领取 '+money(settings.salary)+'。',
         tax:'到达时向银行付款 '+money(b.amount??0)+'。',
         parking:'免费停留，不收款也不发放奖金。',
-        jail:'正常走到此处只算探监。在押者可支付出狱费、用卡或尝试掷出双骰。',
+        jail:'正常落在这里只算探监。在押不能收租、交易或建设，仍可抵押。可付费、用卡或掷双骰出狱。',
         arrest:'直接前往监狱，不领薪资，结束本回合。'
       }
       sheet.append(icon(symbolFor(b)),text(explain[b.kind]??('抵达后翻开一张'+b.name+'，按卡面结算。')))
@@ -121,7 +122,8 @@ export function panels(ctx){
         buttons.append(button(title+' '+money(cost[type]),()=>act({type,at:i}),'primary'))
       }
       sheet.append(buttons)
-      if(b.build&&!moves.build)sheet.append(text('集齐同组且全组未抵押，按均衡原则建设。抵押或交易前需先卖出整组建筑。'))
+      if(!canOperate(s,me()))sheet.append(text('在押期间不能收租、交易或建设。可以卖房，整组建筑售清后可抵押。'))
+      else if(b.build&&!moves.build)sheet.append(text('持有本色组 '+groups[b.g].filter(j=>s.lands[j].owner===me()).length+' / '+groups[b.g].length+' 块。集齐且全组未抵押时，从房屋最少的地块开始建，无需走到此处。'))
     }
     if(can()&&s.phase==='purchase'&&s.turn===me()&&player(s,me()).at===i)
       add('购买 '+money(b.price),{type:'buy'},true).disabled=player(s,me()).cash<b.price
@@ -201,15 +203,16 @@ export function panels(ctx){
       sheet.append(r)
     }
     if(p)sheet.append(button('查看全部地契',()=>book(),'wide'))
-    if(p&&seat!==me()&&can()&&canOffer(s,me())&&!player(s,seat).out)sheet.append(button('与此玩家交易',()=>trade(seat),'wide'))
+    if(p&&seat!==me()&&can()&&canOffer(s,me())&&canOperate(s,seat))sheet.append(button('与此玩家交易',()=>trade(seat),'wide'))
   }
   function trade(initial){
     if(!can())return
     const s=get().data,self=me()
+    if(!canOffer(s,self))return
     open('提出交易')
     const options=make('select')
     options.setAttribute('aria-label','交易对象')
-    for(const p of living(s))if(p.seat!==self)options.add(new Option(name(p.seat),p.seat))
+    for(const p of living(s))if(p.seat!==self&&canOperate(s,p.seat))options.add(new Option(name(p.seat),p.seat))
     if(initial)options.value=initial
     const area=make('div','offerFields')
     sheet.append(text('选择一位伙伴，勾选双方愿意交换的地契或出狱卡。对方确认后才会成交。'),options,area)
@@ -309,13 +312,13 @@ export function panels(ctx){
     open('街区置业 · 玩法')
     sheet.append(text('2 至 6 人。每人领取 '+money(settings.initial)+'，掷点最高者先行，平手者重掷。其余人破产后，最后一位玩家获胜。'),
       sub('移动与双骰'),text('沿箭头按两骰总点数前进，经过或停在市政厅领取 '+money(settings.salary)+'。两骰相同，完成落格结算后必须加掷。连续第三次双骰直接入狱，不走第三次的点数。'),
-      sub('监狱与停车场'),text('停在监狱只算探监。被送入狱时不领薪资，并结束回合。下次行动前可付 '+money(settings.bail)+' 或使用出狱卡，也可尝试掷双骰。成功就按点数移动，这次不加掷。第三次失败须付费，再按该次点数移动。在押仍可收租、竞拍和交易。免费停车不奖不罚。'),
+      sub('监狱与停车场'),text('停在监狱只算探监。被送入狱时不领薪资，并结束回合。下次行动前可付 '+money(settings.bail)+' 或使用出狱卡，也可尝试掷双骰。成功就按点数移动，这次不加掷。第三次失败须付费，再按该次点数移动。在押期间名下街道、车站和水电均免租，不能与玩家交易、建房或升级酒店。仍可卖房、抵押、赎回和参与银行的地契拍卖。出狱立即恢复权限。免费停车不奖不罚。'),
       sub('买地和竞拍'),text('待售地可按标价购买。放弃购买则开拍，原玩家也能参与。起拍 '+money(settings.openBid)+'，每次至少加 1，退出后本次不再出价。自动换座依次提示买家，也可切到其他合资格座位主动加价。'),
-      sub('收租与水电'),text('落在他人产权上，由业主决定是否收租。整组空地租金翻倍，车站按数量计租。水电另掷两骰，拥有一家收总点数的 4 倍，两家收 10 倍。计租不移动、不影响加掷。抵押地本身不收租。'),
-      sub('快报与基金'),text('两副牌分别洗牌。移动卡会触发落点，后退不领薪资。出狱卡可以持有或交易，使用后放回原牌堆底。'),
-      sub('建设和出售'),text('同色地齐全且全组未抵押时，从房屋最少的地块开始均衡建设。各有四栋后可升级酒店并交回房屋。最后一栋若有多人争购就竞拍。卖房按相反顺序，退一半建造费。'),
+      sub('收租与水电'),text('落在他人产权上，业主在押则免租，否则由业主决定是否收租。整组空地租金翻倍，车站按数量计租。水电另掷两骰，拥有一家收总点数的 4 倍，两家收 10 倍。计租不移动、不影响加掷。抵押地本身不收租。'),
+      sub('快报与基金'),text('快报、基金各 16 张，分别洗牌。移动卡触发落点，后退不领薪资。前方首站卡按双倍收租，水电巡检卡按另掷点数的 10 倍计租。维修费按实际建筑收取，酒店不再重复计算房屋。出狱卡可持有，双方均未在押时可交易，使用后归还原牌堆。'),
+      sub('建设和出售'),text('未在押时，集齐同色组全部 2 或 3 块地，全组未抵押，就能从房屋最少的地块开始均衡建设。无需站在该地块。在掷骰前、待购地或回合结束时均可管理，不必等到自己的回合。各有四栋后可升级酒店并交回房屋。最后一栋若有多人争购就竞拍。卖房按相反顺序，退一半建造费。'),
       sub('抵押与交易'),text('全组售清建筑才可交易或抵押。接收抵押地可立即赎回，或先付 10% 承接费保留抵押，日后赎回再付本息。利息向上取整。交易须对方确认。'),
-      sub('欠款与破产'),text('可卖房、抵押或交易筹款。仍还不起时申报破产。欠玩家则移交资产，欠银行则逐一拍卖地契。'),
+      sub('欠款与破产'),text('可卖房或抵押筹款，未在押时还可交易。仍还不起时申报破产。欠玩家则移交资产，欠银行则逐一拍卖地契。抽卡需向多家同时付款时统一筹款。若破产，资产折价平分给债权人，地契由银行拍卖。'),
       sub('玩家与座位'),text('头像旁的数字是棋子对应的座位号。点击玩家可核对局内 ID、地契和持有的出狱卡。旁观者只可查看。'))
   }
   function news(kind){
@@ -333,8 +336,8 @@ export function panels(ctx){
   }
   function bankruptcy(){
     open('确认破产')
-    const {to}=get().data.debt
-    sheet.append(text('剩余资产将交给'+name(to)+'，本局不能恢复入场。'))
+    const {to,resume}=get().data.debt
+    sheet.append(text(resume==='split'?'剩余资产折价后平分给其他在局玩家，地契交银行拍卖。确认后退出本局。':'剩余资产将交给'+name(to)+'，本局不能恢复入场。'))
     add('确认退出本局',{type:'bankrupt'},true)
     sheet.append(button('返回',close))
   }

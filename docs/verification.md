@@ -69,7 +69,7 @@ UPDATE rooms SET last_activity=CAST(unixepoch('subsec')*1000 AS INTEGER)-3600000
 ## 单游戏更新 · 2026-12-14
 
 - `npm run build`、`npm run contracts`、`npm test`。34 个业务路径。tests/delivery.test.js 补充签名同步、重放拦截、发布代次、并发进房、增量资源、自动回退和双游戏隔离。`tests/updates.test.js` 覆盖签名 CLI、失败保持旧版、目标修订号、幂等、重启续清、在途动作、回执、旧链接、回退和另一桌连续操作。`tests/resources.test.js` 覆盖候选隔离、入口探针与动态封面。Chrome 缓存复测结果与下表一致。
-- 独立实例 `NAN_DB=output/playwright/<新文件>.sqlite`，`node tests/preview.js` 启动。Chrome 在 14310 使用 `tests/browser-flow.js` 验证双端流程。另开干净会话运行 `tests/browser-update.js` 进入骰子局。维护端读取 plan，以同一库执行 `maintain dice 1.0.0 <revision> 9 "规则例行升级"`。检查页头截止时间、原房号、空选桌和大厅禁用。读取新 revision 后 promote 同版，卡片恢复。浏览器覆盖维护与重新开放，跨版本切换由独立接口与缓存测试覆盖。
+- 独立实例 `NAN_DB=output/playwright/<新文件>.sqlite`，`node tests/preview.js` 启动。Chrome 在 14310 使用 `tests/browser-flow.js` 验证两名玩家和一名旁观者的流程。另开干净会话运行 `tests/browser-update.js` 进入骰子局。维护端读取 plan，以同一库执行 `maintain dice 1.0.0 <revision> 9 "规则例行升级"`。检查页头截止时间、原房号、空选桌和大厅禁用。读取新 revision 后 promote 同版，卡片恢复。浏览器覆盖维护与重新开放，跨版本切换由独立接口与缓存测试覆盖。
 - 线上同构数据库和媒体副本演练，7 款当前版本与 3 个历史版本的摘要、资源、规则开局和恢复投影通过，外键与完整性正常。未逐款实玩所有规则分支。
 
 
@@ -100,7 +100,7 @@ UPDATE rooms SET last_activity=CAST(unixepoch('subsec')*1000 AS INTEGER)-3600000
 | 34 个业务路径与生成契约同步，受保护接口拒绝匿名请求 | 通过 |
 | 注册、重复账号、Origin、资料、好友申请、WebSocket 刷新 | 通过 |
 | 定向邀请、一次性分享、房号审批、非房主限制 | 通过 |
-| 旧版本选座、已占用席位、全员准备 | 通过 |
+| 过期请求、已占用席位、入座就绪和自动进场 | 通过 |
 | 重复开局、命令回执、私密选择、观众隔离、存档冲突和删除重建 | 通过，另外故意注入错误投影，确认事务回滚且无回执 |
 | 关闭服务再打开同一数据库、其他设备接管、完成结算 | 通过 |
 | 原房从暗牌切换到五子棋和骰子，保留聊天、隔离历史操作与存档 | 通过 |
@@ -137,7 +137,9 @@ node_modules/.bin/playwright-cli -s=nan close
 Remove-Item Env:NAN_DB
 ```
 
-双浏览器上下文分别按电脑与手机宽度完成注册、分享链接、入房、选座、准备、进入独立页面。第一人先选牌，刷新恢复选择，再模拟离线。第二人揭示后第一人重新联网，成功同步到下一轮。房主返回、中止、切换骰子桌、单人掷骰并结算成功。未记录浏览器脚本异常。
+[浏览器联调](../tests/browser-flow.js)使用独立的电脑宽度、手机宽度和旁观者上下文。核对已入座玩家自动进场、旁观不跳转、第二标签页不抢控制、刷新恢复、断网揭示和重连。房主返回后确认局中换桌，核对双方留座。第二席断网时开局，第一席可掷骰，第二席联网自动加入并看到骰点。正常结算后再开局，停在结算页的第二席自动进入新局。最后中止并在等待室换桌。
+
+[房间接口回归](../tests/room-switch.test.js)使用内存库和两款合成规则，覆盖同席并发领取、权限和旧确认、不可用目标、六人桌缩到双人桌、移除 AI、溢出转旁观、原房聊天、旧局不计分和旁观房主。执行 `node --test tests/room-switch.test.js`。
 
 复用模板的网页项目通过 GitHub PR 交付，按维护手册在隔离库中暂存、预检和开放。另用 Skill 从空目录生成 trial-score，在隔离库绑定测试公钥、暂存签名包、预检和开放。用 tests/browser-signed.js 完成三分计分桌开局、点击、刷新恢复、继续计分和结算。原预览库用 tools/check-upgrade.js 创建新副本并迁移，保留骰子局窗口 8，观众和玩家投影有效，完整性与外键检查通过。常用维护命令见 [运维手册](operations.md)。
 
