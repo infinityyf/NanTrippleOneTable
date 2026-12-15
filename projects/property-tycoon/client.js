@@ -61,7 +61,7 @@ function prompt(){
     case 'roll':
       if(mover.jail!==null){
         tail('在监狱')
-        msg='第 '+(mover.jail+1)+' 次尝试 · '+(mover.jail===2?'未掷出双骰须付出狱费':'双骰可出狱')
+        msg='停租、禁交易和建设，可抵押 · 第 '+(mover.jail+1)+' 次 · '+(mover.jail===2?'未掷出双骰须付出狱费':'双骰可出狱')
         if(you){
           choice('掷骰出狱','roll',true)
           choice('支付 '+money(settings.bail),'bail',false,mover.cash<settings.bail)
@@ -83,12 +83,12 @@ function prompt(){
       }
       break
     case 'utility':
-      title=b.name+' · 计租'
+      title=b.name+(s.specialRent===spot?' · 水电巡检':' · 计租')
       msg=name(who)+' 另掷两枚骰子，按点数 × '+utilityRate(s,spot)+' 计租'
       if(you)choice('掷骰计租','meter',true)
       break
     case 'rent':
-      title=name(who)+' · 收租 '+money(s.claim.amount)
+      title=name(who)+(s.specialRent===spot&&b.kind==='rail'?' · 双倍租金 ':' · 收租 ')+money(s.claim.amount)
       msg=name(s.turn)+' 到达'+b.name+(you?'，是否收租？':'，等待业主确认')+(s.meter?' · '+(s.meter[0]+s.meter[1])+' 点 × '+utilityRate(s,spot):'')
       if(you){choice('收取租金','claim',true);choice('不收取','waive')}
       break
@@ -148,7 +148,7 @@ function prompt(){
       break
     case 'debt':
       title='还差 '+money(s.debt.amount-player(s,who).cash)
-      msg='应付 '+name(s.debt.to)+' '+money(s.debt.amount)
+      msg=s.debt.reason+' · 应付 '+(s.debt.resume==='split'?'其余玩家合计':name(s.debt.to))+' '+money(s.debt.amount)
       if(you){
         choice('筹款',()=>panel.book(me()),true)
         if(liquid(s,who)<s.debt.amount)choice('申报破产',panel.bankruptcy)

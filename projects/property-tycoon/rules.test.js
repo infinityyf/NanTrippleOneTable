@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {randomUUID} from 'node:crypto'
+import {randomUUID,createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {spawnSync} from 'node:child_process'
 import driver,{createDriver} from './rules.js'
 import {run} from './runtime.js'
 import {createRoom} from './room.js'
-import {board,groups,rent,settings,stock,grid,player,START,JAIL,controls,cards,activeSeat,canBid,nameOf,transferable} from './table.js'
+import {board,groups,rent,settings,stock,grid,player,START,JAIL,controls,cards,activeSeat,canBid,canOffer,nameOf,transferable} from './table.js'
 import {checkRoster,avatarIndex,playerTitle} from './identity.js'
 import {landmarks} from './landmarks.js'
 const initial=(seats=[1,3,5])=>({...driver.setup({seats}),turn:1})
@@ -174,8 +174,8 @@ test('对银行破产清抵押后依次拍卖，幸存者不过回合',()=>{
 })
 test('每张卡可以执行且只结算一次，后退不领款',()=>{
   for(let i=0;i<cards.length;i++){
-    const s=initial();s.card=i;s.phase='card';s.players[0].at=2
-    const after=play(s,1,'reveal')
+    const s=initial();s.players[0].at=cards[i].deck==='news'?2:12
+    const after=draw(s,i)
     assert.equal(after.card,null)
     assert.ok(attempt(after,1,'reveal').error)
     if(cards[i].steps<0)assert.equal(after.players[0].cash,1500)
@@ -216,7 +216,9 @@ test('本机房间的回执、重载、旧窗口、换局与旁观隔离',()=>{
 })
 test('打包后的单文件规则可独立执行',()=>{
   const packet=JSON.parse(readFileSync('dist/release.json','utf8'))
-  assert.equal(packet.resources,undefined)
+  const cover=packet.resources.entries.find(e=>e.path==='boot/cover.webp')
+  assert.ok(cover)
+  assert.equal(cover.sha256,createHash('sha256').update(readFileSync('resources/boot/cover.webp')).digest('hex'))
   const child=spawnSync(process.execPath,['--input-type=module'],{input:'globalThis.nanInput={op:"setup",seats:[1,5]};\n'+packet.worker,encoding:'utf8'})
   assert.equal(child.status,0,child.stderr)
   assert.equal(JSON.parse(child.stdout).views.length,3)
@@ -369,7 +371,7 @@ test('两副牌顺序私密，后退不发薪，出狱卡使用与移交后守�
   let s=initial()
   assert.deepEqual(Object.values(s.deck).flat().sort((a,b)=>a-b),cards.map((_,i)=>i))
   assert.ok(!('deck' in driver.project(s,null)))
-  const id=cards.findIndex(c=>c.steps===-2)
+  const id=cards.findIndex(c=>c.steps===-3)
   player(s,1).at=2
   s.deck.news=[id,...s.deck.news.filter(i=>i!==id)]
   player(s,1).at=0
@@ -377,7 +379,7 @@ test('两副牌顺序私密，后退不发薪，出狱卡使用与移交后守�
   assert.equal(s.card,id)
   s=play(s,1,'reveal')
   assert.equal(s.deck.news.at(-1),id)
-  assert.equal(player(s,1).at,0)
+  assert.equal(player(s,1).at,33)
   assert.equal(player(s,1).cash,1500)
   for(const card of passes)s=draw(s,card)
   const proposal={other:3,give:[],take:[],giveCards:[passes[0]],takeCards:[],ask:20,pay:0}
@@ -614,4 +616,331 @@ test('两人和六人从各席投影独立决策，行动合法直至最后一�
     assert.deepEqual(out.scores,seats.map(p=>Number(p===s.winner)))
     assert.equal(robot(s),null)
   }
+})
+
+const cardWhere=predicate=>{
+  const id=cards.findIndex(predicate)
+  assert.notEqual(id,-1)
+  return id
+}
+test('两副牌各 16 张，金额、移动、免狱和维修参数逐项核对',()=>{
+  const ids=kind=>cards.filter(c=>c.deck===kind)
+  const news=ids('news'),fund=ids('fund')
+  for(const deck of [news,fund]){
+    assert.equal(deck.length,16)
+    assert.equal(deck.filter(c=>c.pass).length,1)
+    assert.equal(deck.filter(c=>c.jail).length,1)
+    assert.equal(deck.filter(c=>c.to===START).length,1)
+  }
+  const amounts=deck=>deck.filter(c=>c.cash).map(c=>c.cash).sort((a,b)=>a-b)
+  assert.deepEqual(amounts(news),[-15,50,150])
+  assert.deepEqual(amounts(fund),[-100,-50,-50,10,20,25,50,100,100,100,200])
+  assert.deepEqual(news.filter(c=>c.to!=null).map(c=>board[c.to].name).sort(),['明珠路','市政厅','日光湾','松园','江北站'].sort())
+  assert.deepEqual(news.filter(c=>c.nearest).map(c=>c.nearest).sort(),['rail','rail','utility'])
+  assert.deepEqual(news.filter(c=>c.steps).map(c=>c.steps),[-3])
+  assert.deepEqual(cards.filter(c=>c.each).map(c=>c.each),[-50,10])
+  assert.deepEqual(cards.filter(c=>c.house).map(c=>[c.house,c.hotel]),[[25,100],[40,115]])
+})
+test('前方车站按路线查找，可绕行领薪，双倍只适用这次，定点车站按原租金',()=>{
+  const express=cardWhere(c=>c.nearest==='rail')
+  for(const [from,target,cash] of [[2,7,1700],[21,30,1500],[32,7,1700]]){
+    let s=initial()
+    own(s,3,7,30)
+    player(s,1).at=from
+    s=draw(s,express)
+    assert.equal(player(s,1).at,target)
+    assert.equal(player(s,1).cash,cash)
+    assert.equal(s.claim.amount,150)
+    assert.equal(rent(s,target===7?30:7),75)
+    s=play(s,3,'claim')
+    assert.equal(player(s,1).cash,cash-150)
+    assert.equal(player(s,3).cash,1650)
+    assert.equal(rent(s,target),75)
+    assert.ok(!('specialRent' in s))
+  }
+  const s=initial()
+  player(s,1).at=32
+  own(s,3,7)
+  assert.equal(draw(s,cardWhere(c=>c.to===7)).claim.amount,30)
+})
+test('水电巡检单家也按十倍，另掷不移动或加掷，放弃后不影响普通计租',()=>{
+  let s=initial()
+  player(s,1).at=32
+  s.doubles=1
+  own(s,3,4)
+  s=draw(s,cardWhere(c=>c.nearest==='utility'))
+  assert.equal(s.phase,'utility')
+  s=toss(s,[4,4],'meter')
+  assert.equal(s.claim.amount,80)
+  assert.equal(player(s,1).at,4)
+  assert.equal(player(s,1).cash,1500)
+  assert.equal(s.doubles,1)
+  s=play(s,3,'waive')
+  assert.equal(rent(s,4,8),32)
+  assert.ok(!('specialRent' in s))
+})
+test('车站和水电卡对待售地触发购买或竞拍，自有或已抵押时免租',()=>{
+  for(const [kind,at] of [['rail',30],['utility',25]]){
+    const s=initial(),id=cardWhere(c=>c.nearest===kind)
+    player(s,1).at=21
+    const pending=draw(structuredClone(s),id)
+    assert.equal(pending.phase,'purchase')
+    assert.equal(play(pending,1,'auction').auction.at,at)
+    for(const owner of [1,3]){
+      own(s,owner,at)
+      s.lands[at].mortgaged=owner===3
+      const result=draw(structuredClone(s),id)
+      assert.equal(result.phase,'end')
+      assert.equal(result.specialRent,undefined)
+    }
+  }
+})
+test('后退三格能连抽基金并按顺序归还两张牌，不重复领薪',()=>{
+  let s=initial()
+  player(s,1).at=32
+  const back=cardWhere(c=>c.steps===-3),fund=cardWhere(c=>c.deck==='fund'&&c.to===START)
+  s.deck.fund=[fund,...s.deck.fund.filter(i=>i!==fund)]
+  s=draw(s,back)
+  assert.equal(s.deck.news.at(-1),back)
+  assert.deepEqual(s.track,[31,30,29])
+  assert.equal(s.card,fund)
+  assert.equal(player(s,1).cash,1500)
+  s=play(s,1,'reveal')
+  assert.equal(s.deck.fund.at(-1),fund)
+  assert.equal(player(s,1).at,START)
+  assert.equal(player(s,1).cash,1700)
+  assert.ok(attempt(s,1,'reveal').error)
+})
+test('维修只算个人现有建筑，酒店与交回的房屋不重复，出售后账单不重算',()=>{
+  for(const [deck,cost] of [['news',200],['fund',275]]){
+    const id=cardWhere(c=>c.deck===deck&&c.house)
+    assert.equal(player(draw(initial(),id),1).cash,1500)
+    let s=initial()
+    own(s,1,0,1);own(s,3,3,6)
+    s.lands[0].level=5;s.lands[1].level=4;s.lands[3].level=1
+    player(s,1).cash=cost-1
+    s=draw(s,id)
+    assert.equal(s.debt.amount,cost)
+    assert.equal(s.debt.to,0)
+    s=play(s,1,'sell',{at:0})
+    assert.equal(player(s,1).cash,24)
+    assert.equal(s.phase,'end')
+  }
+})
+test('多人付费只对在局对手生效，先统一筹款，随后每人收取一次',()=>{
+  let s=initial([1,3,5,7])
+  player(s,5).out=true
+  player(s,1).cash=60
+  own(s,1,0)
+  s=draw(s,cardWhere(c=>c.each===-50))
+  assert.equal(s.debt.amount,100)
+  assert.equal(player(s,3).cash,1500)
+  s=play(s,1,'mortgage',{at:0})
+  assert.deepEqual(s.players.map(p=>p.cash),[10,1550,1500,1550])
+  assert.equal(s.phase,'end')
+})
+test('付费给多家而破产时余款和地契折价平分，零头顺位，地契拍卖；单家直接接收',()=>{
+  const id=cardWhere(c=>c.each===-50)
+  let s=initial()
+  own(s,1,0)
+  player(s,1).cash=1
+  s=play(draw(s,id),1,'bankrupt')
+  assert.deepEqual(s.players.map(p=>p.cash),[0,1551,1550])
+  assert.equal(s.phase,'auction')
+  assert.equal(s.auction.at,0)
+  assert.equal(s.lands[0].owner,null)
+  s=initial([1,5])
+  player(s,1).cash=12
+  s=play(draw(s,id),1,'bankrupt')
+  assert.equal(s.winner,5)
+  assert.equal(player(s,5).cash,1512)
+})
+test('生日收款逐人暂停，欠款人可抵押，重连后不漏收，保留原玩家加掷',()=>{
+  let s=initial([1,3,5,7])
+  s.doubles=1
+  player(s,5).cash=3
+  own(s,5,0)
+  s=draw(s,cardWhere(c=>c.each===10))
+  assert.equal(activeSeat(s),5)
+  assert.equal(s.debt.to,1)
+  assert.deepEqual(s.players.map(p=>p.cash),[1510,1490,3,1500])
+  assert.ok(!('collection' in driver.project(s,null)))
+  s=play(JSON.parse(JSON.stringify(s)),5,'mortgage',{at:0})
+  assert.deepEqual(s.players.map(p=>p.cash),[1530,1490,43,1490])
+  assert.equal(s.phase,'end')
+  assert.equal(s.doubles,1)
+  assert.equal(activeSeat(s),1)
+  assert.ok(!('collection' in s))
+})
+test('生日送礼人破产并移交抵押地后继续收下一笔，最后一人胜出时结束',()=>{
+  let s=initial()
+  s.doubles=1
+  player(s,3).cash=2
+  own(s,3,0)
+  s.lands[0].mortgaged=true
+  s=draw(s,cardWhere(c=>c.each===10))
+  s=play(s,3,'bankrupt')
+  assert.equal(s.phase,'inherit')
+  assert.equal(s.inherit.seat,1)
+  s=play(s,1,'keep')
+  assert.equal(s.phase,'end')
+  assert.equal(s.doubles,1)
+  assert.deepEqual(s.players.map(p=>p.cash),[1507,0,1490])
+  player(s,5).cash=0
+  s=play(draw(s,cardWhere(c=>c.each===10)),5,'bankrupt')
+  assert.equal(s.winner,1)
+  assert.ok(!('collection' in s))
+})
+test('建房取决于完整色组，不看棋子位置，抵押、非均衡建设均不可绕过',()=>{
+  for(const group of groups.slice(0,7)){
+    let s=initial()
+    const [at,...rest]=group
+    player(s,3).at=at
+    own(s,3,at)
+    assert.ok(attempt(s,3,'build',{at}).error)
+    own(s,3,...rest)
+    player(s,3).at=START
+    s.lands[rest[0]].mortgaged=true
+    assert.ok(attempt(s,3,'build',{at}).error)
+    s.lands[rest[0]].mortgaged=false
+    s=play(s,3,'build',{at})
+    assert.equal(s.lands[at].level,1)
+    assert.equal(s.turn,1)
+    assert.ok(attempt(s,3,'build',{at}).error)
+  }
+})
+test('入狱起至出狱前所有地契免租，不询问业主，也不触发水电计租',()=>{
+  for(const jail of [0,1,2]){
+    for(const at of [0,7,25]){
+      const s=initial()
+      Object.assign(player(s,3),{at:JAIL,jail})
+      own(s,3,at)
+      player(s,1).at=(at+board.length-3)%board.length
+      if(at===0){own(s,3,1);s.lands[0].level=s.lands[1].level=5}
+      const after=toss(s,[1,2])
+      assert.equal(rent(after,at,8),0)
+      assert.equal(after.phase,'end')
+      assert.equal(activeSeat(after),1)
+      assert.equal(after.claim,null)
+      assert.equal(after.meter,null)
+      assert.equal(player(after,1).cash,at===7?1700:1500)
+      assert.equal(player(after,3).cash,1500)
+      assert.ok(attempt(after,3,'claim').error)
+      assert.ok(attempt(after,1,'meter').error)
+    }
+  }
+})
+test('前方车站、水电巡检和定点卡都不能绕过在押免租，也不吞掉加掷',()=>{
+  for(const [id,at] of cards.map((c,i)=>[i,c.nearest==='rail'?30:c.nearest==='utility'?25:c.to]).filter(([,at])=>[30,25,24].includes(at))){
+    const s=initial()
+    s.doubles=1
+    player(s,1).at=21
+    Object.assign(player(s,3),{at:JAIL,jail:0})
+    own(s,3,at)
+    const after=draw(s,id)
+    assert.equal(player(after,1).at,at)
+    assert.equal(after.specialRent,undefined)
+    assert.equal(after.phase,'end')
+    assert.equal(after.doubles,1)
+    assert.equal(player(after,1).cash,1500)
+    assert.equal(robot(after).type,'roll')
+  }
+})
+test('在押不能发出、接收或接受交易，含出狱卡。两名自由玩家仍能成交',()=>{
+  let s=initial()
+  own(s,1,0);own(s,3,3);own(s,5,6)
+  s=draw(s,passes[0])
+  const pending=play(s,1,'offer',offer)
+  Object.assign(player(pending,3),{at:JAIL,jail:0})
+  assert.ok(attempt(pending,3,'accept').error)
+  assert.equal(robot(pending).type,'decline')
+  Object.assign(player(s,3),{at:JAIL,jail:0})
+  assert.ok(!transferable(s,3))
+  assert.ok(!canOffer(s,3))
+  assert.ok(attempt(s,1,'offer',offer).error)
+  assert.ok(attempt(s,3,'offer',{other:5,give:[3],take:[],ask:80,pay:0}).error)
+  const gift={other:3,give:[],take:[],giveCards:[passes[0]],ask:0,pay:0}
+  assert.ok(attempt(s,1,'offer',gift).error)
+  assert.ok(attempt(s,3,'offer',{...gift,other:1,giveCards:[],takeCards:[passes[0]]}).error)
+  s=play(play(s,1,'offer',{...gift,other:5}),5,'accept')
+  assert.deepEqual(player(s,5).passes,[passes[0]])
+})
+test('在押不准建房或升酒店，能卖房、抵押与赎回，且不受可交易人数影响',()=>{
+  let s=initial([1,3])
+  own(s,1,0,1)
+  own(s,3,3,6)
+  Object.assign(player(s,3),{at:JAIL,jail:1})
+  assert.ok(!canOffer(s,1))
+  assert.ok(!canOffer(s,3))
+  s=play(s,1,'build',{at:0})
+  assert.ok(attempt(s,3,'build',{at:3}).error)
+  s.lands[3].level=s.lands[6].level=4
+  assert.ok(attempt(s,3,'build',{at:6}).error)
+  assert.ok(attempt(s,3,'mortgage',{at:6}).error)
+  for(const at of [3,6,3,6,3,6,3,6])s=play(s,3,'sell',{at})
+  s=play(s,3,'mortgage',{at:6})
+  assert.ok(s.lands[6].mortgaged)
+  s=play(s,3,'redeem',{at:6})
+  assert.ok(!s.lands[6].mortgaged)
+  assert.equal(player(s,3).jail,1)
+})
+test('在押不能通过短缺竞拍拿到建筑，仍可参加银行地契拍卖',()=>{
+  for(const hotel of [false,true]){
+    const s=shortageFixture(hotel)
+    Object.assign(player(s,3),{at:JAIL,jail:2})
+    const done=play(s,1,'build',{at:groups[hotel?1:3][0]})
+    assert.equal(done.auction,null)
+    assert.equal(stock(done)[hotel?'hotels':'houses'],0)
+  }
+  const s=purchase()
+  Object.assign(player(s,3),{at:JAIL,jail:0})
+  const a=play(s,1,'auction')
+  assert.ok(canBid(a,3))
+  assert.equal(play(a,3,'bid',{price:30}).auction.leader,3)
+})
+test('机器人不向在押业主报价，自己入狱后不交易或建设，欠款仍可抵押',()=>{
+  let s=initial()
+  own(s,1,0);own(s,3,1);s.phase='end'
+  Object.assign(player(s,3),{at:JAIL,jail:0})
+  assert.equal(robot(s).type,'end')
+  player(s,3).jail=null
+  Object.assign(player(s,1),{at:JAIL,jail:0})
+  own(s,1,3,6)
+  assert.equal(robot(s).type,'end')
+  s.phase='roll'
+  player(s,1).cash=0
+  player(s,1).jail=2
+  s=toss(s,[1,2])
+  const action=robot(s)
+  assert.equal(action.type,'mortgage')
+  assert.ok(attempt(s,1,'offer',{other:5,give:[0],take:[],pay:0,ask:100}).error)
+  const paid=play(s,1,action.type,{at:action.at})
+  assert.equal(player(paid,1).jail,null)
+})
+test('探监不受影响，付费、用卡或双骰出狱后立即恢复经营权限',()=>{
+  const visit=toss(initial(),[2,3])
+  const card=draw(jailed(),passes[0])
+  card.phase='roll'
+  for(const s of [visit,play(jailed(),1,'bail'),play(card,1,'useCard',{card:passes[0]}),toss(jailed(),[2,2])]){
+    own(s,1,0,1,7)
+    assert.ok(rent(s,7)>0)
+    assert.ok(canOffer(s,1))
+    assert.ok(transferable(s,7))
+    assert.equal(play(s,1,'build',{at:0}).lands[0].level,1)
+  }
+})
+test('在押仍需付生日礼金，第三次未掷双数交费出狱并结算落点租金',()=>{
+  let s=initial()
+  Object.assign(player(s,3),{at:JAIL,jail:2})
+  own(s,5,JAIL+3)
+  s=draw(s,cardWhere(c=>c.each===10))
+  assert.equal(player(s,3).cash,1490)
+  assert.equal(player(s,3).jail,2)
+  s=play(s,1,'end')
+  s=toss(s,[1,2])
+  assert.equal(player(s,3).jail,null)
+  assert.equal(player(s,3).cash,1440)
+  assert.equal(s.phase,'rent')
+  s=play(s,5,'claim')
+  assert.equal(player(s,3).cash,1440-board[JAIL+3].rents[0])
 })
