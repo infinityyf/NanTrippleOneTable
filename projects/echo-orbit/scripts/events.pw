@@ -41,7 +41,7 @@ async (page) => {
         await p.screenshot({ path: 'output/playwright/repair' + i + '.png' })
         if (i) await p.keyboard.press('e')
         else await repair.click()
-        await repair.waitFor({ state: 'hidden' })
+        await f.locator('[data-action="repair"]:disabled').waitFor()
       }),
     )
     await villain.f.locator('.alert').waitFor({ state: 'hidden' })

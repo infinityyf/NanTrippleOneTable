@@ -682,6 +682,43 @@ test('a stalled rescue times out and yields the correct team score', () => {
 const buttons = (s, p) => controls(view(s, p.id), p.id)
 const button = (s, p, type) => buttons(s, p).find((o) => o.type === type)
 
+test('all five maps use one dedicated HUD cell per action across rooms, roles and outages', () => {
+  const css = readFileSync('game.css', 'utf8')
+  const layout = css.match(/\.actions\s*\{[^}]*grid-template-areas:\s*([^;]+);/)[1]
+  const rows = Array.from(layout.matchAll(/['"]([^'"]+)['"]/g), (m) => m[1].trim().split(/\s+/))
+  assert.deepEqual(rows.map((row) => row.length), [4, 4, 4])
+  const cells = new Set(rows.flat())
+  assert.equal(cells.size, 12)
+  const seen = new Set()
+  for (const [map, m] of maps.entries()) {
+    const s = create(map, range(8))
+    for (const p of s.actors) {
+      const initial = buttons(s, p).map((o) => o.type)
+      for (const room of m.rooms) {
+        go(s, p, room.id)
+        for (const jam of [false, true]) {
+          const v = view(s, p.id)
+          if (jam) {
+            v.jam = 35000
+            v.repairs = [m.critical, m.backup]
+          }
+          const options = controls(v, p.id)
+          const types = options.map((o) => o.type)
+          assert.deepEqual(types, initial)
+          assert.equal(types.length, new Set(types).size)
+          assert.ok(types.includes('task') && types.includes('report'))
+          assert.equal(types.includes('disable'), p.role === 'rift')
+          for (const type of types) {
+            assert.ok(cells.has(type), type + ' missing its HUD cell')
+            seen.add(type)
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual(seen, cells)
+})
+
 test('interaction controls explain range and wait time and stay usable by ghosts at the console', () => {
   for (const [map, m] of maps.entries()) {
     const s = create(map),
@@ -705,13 +742,11 @@ test('interaction controls explain range and wait time and stay usable by ghosts
     assert.ok(button(s, p, 'task').enabled)
     assert.equal(button(s, p, 'task').key, 'E')
     p.ghost = true
-    assert.deepEqual(
-      buttons(s, p).map((o) => o.type),
-      ['task'],
-    )
+    assert.deepEqual(buttons(s, p).filter((o) => o.enabled).map((o) => o.type), ['task'])
     go(s, p, 0)
-    assert.equal(button(s, p, 'task'), undefined)
-    assert.equal(button(s, p, 'interact').enabled, false)
+    assert.equal(button(s, p, 'task').enabled, false)
+    assert.equal(button(s, p, 'task').hint, '靠近终端')
+    assert.equal(button(s, p, 'task').key, undefined)
     const lane = m.lanes[0]
     Object.assign(p, {
       x: lane.x + (lane.ux * lane.length) / 2,
@@ -740,7 +775,7 @@ test('all five maps expose usable local facilities without leaking a hatch desti
       assert.equal(button(s, p, 'tunnel').hint, '→ ' + m.rooms[r.hatch.to].label)
     }
     step(s, 0, cmd(p.id, 'tunnel'))
-    assert.deepEqual(buttons(s, p), [])
+    assert.ok(buttons(s, p).length > 0 && buttons(s, p).every((o) => !o.enabled))
     wait(s, 2100)
     assert.equal(button(s, p, 'tunnel').enabled, false)
     assert.match(button(s, p, 'tunnel').hint, /冷却/)
@@ -764,14 +799,15 @@ test('Q selects only the closest visible opponent and stays separate from local 
   go(s, far, 0).x += 50
   assert.equal(knife().target, near.id)
   assert.equal(knife().hint, near.id + ' 号')
-  assert.deepEqual(buttons(s, enemy).slice(-3).map((b) => b.type), ['disable', 'report', 'bridge'])
+  assert.equal(button(s, enemy, 'report').key, 'R')
+  assert.equal(button(s, enemy, 'bridge').key, 'E')
   assert.deepEqual(buttons(s, enemy).filter((b) => b.key === 'Q').map((b) => b.type), ['disable'])
   near.ghost = true
   assert.equal(knife().target, far.id)
   far.x += 50
   assert.equal(knife().enabled, false)
   enemy.ghost = true
-  assert.equal(knife(), undefined)
+  assert.equal(knife().enabled, false)
 })
 
 test('a witness bot reports the seat shown by the knife action and other bots understand the report', () => {
@@ -814,14 +850,14 @@ test('knife, disruption and report have separate controls and only a local repai
   assert.equal(audio(s).rows[victim.id - 1], null)
   assert.ok(button(s, witness, 'report').enabled)
   assert.equal(button(s, witness, 'call').enabled, false)
-  assert.equal(button(s, victim, 'report'), undefined)
+  assert.equal(button(s, victim, 'report').enabled, false)
   go(s, witness, s.repairs[0])
   const fix = button(s, witness, 'repair')
   assert.equal(fix.key, 'E')
   assert.ok(fix.enabled)
   assert.equal(button(s, witness, 'report').enabled, false)
   step(s, 0, cmd(witness.id, 'repair'))
-  assert.equal(button(s, witness, 'repair'), undefined)
+  assert.equal(button(s, witness, 'repair').enabled, false)
 })
 
 const audio = s => run(driver, { op:'project', seats:s.seats, state:restore(s) }).voice

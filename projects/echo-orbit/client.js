@@ -351,6 +351,9 @@ function perform(option) {
   act(option.type)
   if (option.type === 'scan') mapPanel()
 }
+const captions = {
+  repair: '抢修', report: '报告', call: '会议', jam: '故障', bridge: '浮桥', scan: '扫描',
+}
 function actionRow() {
   const transit = $('.inTunnel')
   transit.hidden = !me.transit
@@ -359,13 +362,18 @@ function actionRow() {
       '暗道穿行  ›  ' + m.rooms[me.exit].label + '   ' + (me.transit / 1000).toFixed(1) + 's'
   const row = $('.actions')
   const options = controls(v, id)
-  // Keep the same buttons under the pointer when a timer ticks.
+  // Buttons stay mounted for the entire round, including when the player can no longer use them.
   const previous = new Map([...row.children].map((b) => [b.dataset.action, b]))
-  for (const [index, o] of options.entries()) {
+  for (const o of options) {
     let b = previous.get(o.type)
     if (!b) {
-      b = add(btn('', 'op'), icon(o.type), add(el('span'), el('b'), el('small')), el('kbd'))
+      const device = { 0: 'device', 2: 'heat', 4: 'leaf' }[v.map]
+      const symbol = o.type === 'device' ? device : o.type
+      const caption = o.type === 'device' ? o.label.slice(-2) : captions[o.type] || o.label.slice(0, 2)
+      b = add(btn('', 'op'), icon(symbol), el('b', '', caption), el('small'), el('kbd'))
       b.dataset.action = o.type
+      b.style.gridArea = o.type
+      row.append(b)
     }
     previous.delete(o.type)
     const disabled = !can() || !o.enabled
@@ -373,20 +381,24 @@ function actionRow() {
     if (b.dataset.state !== signature) {
       b.dataset.state = signature
       b.className = 'op ' + o.kind
-      b.querySelector('b').textContent = o.label
-      b.querySelector('small').textContent = o.hint
+      const badge = b.querySelector('small')
+      const target = o.enabled && (o.type === 'disable' || o.type === 'report')
+      badge.textContent = target ? o.hint : o.hint.match(/^(?:冷却|等待) (\d+s)$/)?.[1] || ''
+      badge.hidden = !badge.textContent
+      b.title = o.label + ' · ' + o.hint
+      b.setAttribute('aria-label', o.label + ' ' + o.hint)
       b.querySelector('kbd').hidden = !o.key
       b.querySelector('kbd').textContent = o.key || ''
       b.dataset.key = o.key || ''
       if (o.key) b.setAttribute('aria-keyshortcuts', o.key)
       else b.removeAttribute('aria-keyshortcuts')
-      if (o.kind === 'knife') b.setAttribute('aria-label', o.label + ' ' + o.hint)
       b.disabled = disabled
       b.onclick = () => perform(o)
     }
-    if (row.children[index] !== b) row.insertBefore(b, row.children[index] || null)
   }
   for (const b of previous.values()) b.remove()
+  const route = options.find((o) => o.enabled && (o.type === 'ride' || o.type === 'tunnel'))
+  if (route) $('.info').textContent = route.label + ' ' + route.hint
 }
 function updateHud() {
   const r = roomOf(m, self),

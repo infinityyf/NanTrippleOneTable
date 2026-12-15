@@ -26,8 +26,22 @@ async (page) => {
     await p.setViewportSize({ width: 1366, height: 768 })
     await p.waitForTimeout(600)
     await shot('hatch')
+    const bounds = () => f.locator('.actions button').evaluateAll((buttons) =>
+      buttons.map((b) => {
+        const { x, y, width, height } = b.getBoundingClientRect()
+        return [b.dataset.action, x, y, width, height]
+      }),
+    )
+    const start = JSON.stringify(await bounds())
     await enter.click()
     await f.locator('.inTunnel').waitFor()
+    if (await f.locator('.actions button:enabled').count()) throw Error('active while in passage')
+    if (JSON.stringify(await bounds()) !== start) throw Error('controls shifted during passage')
+    const above = await f.locator('[data-action="tunnel"]').evaluate((b) => {
+      const box = b.getBoundingClientRect()
+      return b.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+    })
+    if (!above) throw Error('controls hidden behind tunnel transition')
     await shot('passage')
     await f.locator('.inTunnel').waitFor({ state: 'hidden' })
     await f
@@ -35,6 +49,7 @@ async (page) => {
       .getByText(/观测台/)
       .waitFor()
     if (!(await f.locator('[data-action="tunnel"]').isDisabled())) throw Error('cooldown')
+    if (JSON.stringify(await bounds()) !== start) throw Error('controls shifted between rooms')
     await shot('arrival')
     await button('地图 M').click()
     await p.setViewportSize({ width: 390, height: 844 })

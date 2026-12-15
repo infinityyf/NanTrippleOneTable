@@ -28,18 +28,31 @@ const icons = {
   planet: '<circle cx="12" cy="12" r="8"/><path d="M4 12c-10 12 24-4 16-6M7 17c6-1 12-5 15-8"/>',
   close: '<path d="M5 5l14 14M19 5 5 19"/>',
   check: '<path d="M4 12l5 5L20 6"/>',
-  interact: '<circle cx="12" cy="12" r="6"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/>',
-  task: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M9 21h6m-3-4v4M7 9l2 2-2 2m5 0h4"/>',
-  report: '<path d="M5 19h14M3 22h18M6 19v-6a6 6 0 0112 0v6M12 1v2M3 5l2 2m16-2-2 2M12 11v3m0 2v.2"/>',
-  repair: '<path d="M14 3a6 6 0 00-4 8L3 18a2 2 0 003 3l7-7a6 6 0 008-7l-4 4-4-4 4-4z"/>',
-  call: '<path d="M2 10h5l13-6v16L7 14H2zM7 10v4l2 6H5l-1-6"/>',
-  bridge: '<path d="M2 14h20M5 5v15M19 5v15M5 6q7 12 14 0m-7 6v2"/>',
-  device: '<circle cx="12" cy="12" r="8"/><path d="M12 2v9m-6-6a9 9 0 1012 0" />',
-  tunnel: '<path d="M3 20v-9a9 9 0 0118 0v9zM7 20v-9a5 5 0 0110 0v9M10 11l2-2 2 2m-2-2v7"/>',
+  task: `<g stroke="#10213d" stroke-width="1.4">
+    <path fill="#ebf8ff" d="M16.8 2a6.2 6.2 0 0 0-7 8L2.9 16.9a3 3 0 0 0 4.2 4.2l6.9-6.9a6.2 6.2 0 0 0 8-7l-4.5 4.2-4.8-4.8Z"/>
+    <path stroke="#83b8dc" d="m8 16 4-4"/><circle cx="5.1" cy="18.9" r="1" fill="#243e58" stroke="none"/>
+  </g>`,
+  repair: `<path d="m12 2 10 18H2Z" stroke="#2a1830" fill="#ffc042" stroke-width="1.6"/>
+    <path d="m13 6-5 8h4l-1 5 5-9h-4Z" fill="#4c1b24" stroke="#4c1b24" stroke-width=".7"/>`,
+  report: `<path d="M2 5l2 2m8-6v2m10 2-2 2" stroke="#ffde84"/>
+    <path d="M5 18v-5a7 7 0 0 1 14 0v5" fill="#ff4258" stroke="#37162b" stroke-width="1.5"/>
+    <path d="M8 14q0-4 3-5" stroke="#fff4dd"/><path d="M3 18h18v3H3Z" fill="#e4f5ff" stroke="#331832" stroke-width="1.5"/>`,
+  call: `<g stroke="#251d36" stroke-width="1.4">
+    <path d="m5 13 2 8h4l-2.4-8" fill="#ff7663"/>
+    <path d="M5 8h3l8-4v13l-8-4H5a2.5 2.5 0 0 1 0-5Z" fill="#ffcb4b"/>
+    <path d="M8 8v5H4a2.5 2.5 0 0 1 0-5Z" fill="#fff5d9"/>
+    <path d="M16 3.5v14" stroke="#ff604d" stroke-width="2.5"/>
+    <path d="M19 8q2 2.5 0 5m2-8q4 5.5 0 11" stroke="#fff8cf" stroke-width="1.6"/>
+  </g>`,
+  bridge: '<path d="M2 16h20M5 4v16M19 4v16M2 9l3-4q7 13 14 0l3 4M9 10v6m6-6v6"/>',
+  device: '<path d="M4 21V3h12v18M2 21h16M12 12v1M18 8l2 2 3-4"/>',
+  heat: '<path d="M12 22C2 22 3 13 7 9c-1 5 4 3 4-7 10 7 13 20 1 20Z" fill="#ff8357"/><path d="M12 20q-4-1 1-8 4 7-1 8" fill="#ffdf72" stroke="none"/>',
+  leaf: '<path d="M5 18C0 8 10 6 21 3q-1 21-16 15Zm-2 3 13-12"/>',
+  tunnel: '<path d="M3 20v-9a9 9 0 1 1 18 0v9zM7 20v-9a5 5 0 1 1 10 0v9M10 14l2 2 2-2m-2 2v-6"/>',
   scan: '<circle cx="12" cy="12" r="9"/><path d="M12 12l7-7m-2 7a5 5 0 11-5-5"/>',
   jump: '<path d="M3 12h16m-5-5 5 5-5 5M6 7a8 8 0 100 10"/>',
-  ride: '<rect x="5" y="3" width="14" height="15" rx="3"/><path d="M5 11h14m-10 3h.1m6 0h.1M8 18l-3 4m11-4 3 4"/>',
-  jam: '<path d="M3 4l18 16M2 8q3-3 6-3m5-1q5 0 9 4M5 12q4-4 8-3M9 16q3-3 6 0m-3 3h.1"/>',
+  ride: '<path d="M5 15V7q0-5 7-5t7 5v8q0 3-3 3H8q-3 0-3-3ZM5 11h14M5 6h14m-10 8h.1m6 0h.1M8 18l-3 4m11-4 3 4"/>',
+  jam: '<path d="M3 4l18 16M2 8q3-3 5-3m5-1q5 0 10 4M5 12q3-3 6-3m5 1 3 2M9 16q3-3 6 0m-3 3h.1"/>',
   disable: `<g stroke="#260e23" stroke-width="1.5">
     <path fill="#f6fbff" d="M2 22q1-6 5-10l6-6 5 5-6 6q-4 4-10 5Z"/>
     <path fill="#9fd6eb" stroke="none" d="m3.6 20.5 11-11 2.2 1.6-5.6 5.5q-3.1 3-7.6 3.9Z"/>
@@ -91,7 +104,7 @@ export function instructions(close) {
     ],
     [
       '现场与会议',
-      '看到倒地、面罩上显示双叉的角色，靠近后点「报告尸体」。每人还可在中央台召集一次会议。先讨论 12 秒，再匿名投票 35 秒。平票、跳过票最多时无人出局，超时算跳过。报告会中断故障。',
+      '靠近面罩显示双叉的倒地角色后，点警灯报告尸体。每人还可在中央台点扩音喇叭召集一次会议。先讨论 12 秒，再匿名投票 35 秒。平票、跳过票最多时无人出局，超时算跳过。报告会中断故障。',
     ],
     [
       '设备和证据',
@@ -107,7 +120,7 @@ export function instructions(close) {
     ],
     [
       '操作',
-      'WASD、方向键或左下摇杆移动。M 打开地图，E 执行标有 E 的现场操作，R 报告尸体，Q 使用潜伏者的刀键。其他技能和召集会议请单独点击。Esc 关闭弹窗。'
+      'WASD、方向键或左下摇杆移动。右下角的圆形按钮位置固定，灰色表示暂不可用。点扳手检修，点警示三角抢修。M 打开地图，E 执行标有 E 的操作，R 报告尸体，Q 出刀。Esc 关闭弹窗。'
     ],
   ]
   for (const [title, body] of rows) add(box, el('h3', '', title), el('p', '', body))
