@@ -331,3 +331,24 @@ output,#tip{position:fixed;top:15%;left:50%;transform:translateX(-50%);backgroun
 @media(max-width:680px) and (orientation:portrait){#speech{bottom:calc(100% + 49px);font-size:12px;padding:7px 10px}}
 @media(max-height:540px){#speech{bottom:calc(100% + 37px);font-size:11px;padding:5px 9px}}
 @media(max-height:360px){#speech{display:none}}
+
+/* Road effects stay visible on the overview and the close-up board. */
+#streets{position:absolute;top:calc(var(--inset) + clamp(56px,6.2vw,94px));left:var(--inset);z-index:3;display:grid;gap:4px;max-width:38vw}
+#streets:empty{display:none}
+#streets button{padding:5px 12px;border-radius:15px;color:#fff;border:1px solid #fff9;font-weight:800;font-size:clamp(11px,1vw,16px);box-shadow:0 3px 6px #041b5559}
+#streets .seal,.space.seal small{background:#b02a4d}
+#streets .boom,.space.boom small{background:#925200}
+.space:is(.seal,.boom) small{display:block;color:white;padding:1px 6px;border-radius:8px;font-weight:900}
+.space.seal{box-shadow:inset 0 0 0 3px #ff7398;background:#c2305840}
+.space.boom{box-shadow:inset 0 0 0 3px #ffcf5e;background:#f89c3340}
+#board.wide .space:is(.seal,.boom) small{display:none}
+#board.wide .space.seal b{background:#a01742;padding:0 3px;border-radius:6px}
+#board.wide .space.boom b{background:#804900;padding:0 3px;border-radius:6px}
+@media(max-width:680px){
+ #turns{letter-spacing:0;font-size:10px;padding-inline:4px}
+ #board.wide .space:is(.seal,.boom) small{display:block;top:39%;font-size:9px;padding:0 3px}
+}
+@media(max-width:680px) and (orientation:portrait){
+ #streets{top:calc(var(--inset) + 117px);grid-template-columns:repeat(2,max-content);max-width:95vw}
+ #streets button{padding:3px 8px}
+}

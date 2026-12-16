@@ -1,5 +1,6 @@
 import {make,button,$,toast} from './ui.js'
-import {board,controls,groups,districts,player,rent,stock,titles,money,railRents,living,settings,transferable,cards,describeCard,decks,passName,utilityRate,canOperate,canOffer} from './table.js'
+import {targets,targetName} from './events.js'
+import {limits,ranking,roadOf,roadEvent,roadLots,roadLabel,roads,buildReason,board,controls,groups,districts,player,rent,stock,titles,money,railRents,living,settings,transferable,cards,describeCard,decks,passName,utilityRate,canOperate,canOffer} from './table.js'
 import {animate} from './motion.js'
 import {model} from './buildings.js'
 import {icon,symbolFor} from './icons.js'
@@ -16,11 +17,13 @@ const priceRow=(key,value)=>{
 }
 export const housing=n=>n===5?'酒店':n?'房屋 × '+n:'空地'
 function rentText(s,i){
+  const e=roadEvent(s,i)
+  if(e?.kind==='seal')return '路段查封 · 免租'
   if(s.lands[i].owner&&!canOperate(s,s.lands[i].owner))return '业主在押 · 免租'
-  if(!s.lands[i].mortgaged&&s.lands[i].owner&&board[i].kind==='utility')return '骰点 × '+utilityRate(s,i)
+  if(!s.lands[i].mortgaged&&s.lands[i].owner&&board[i].kind==='utility')return '骰点 × '+utilityRate(s,i)*(e?.kind==='boom'?2:1)
   return money(rent(s,i))
 }
-const label={build:'建设',sell:'卖出建筑',mortgage:'抵押',redeem:'赎回',clearGroup:'整组售回'}
+const label={build:'建设',sell:'卖出建筑',mortgage:'抵押',redeem:'赎回',clearLot:'整座售回'}
 function expandable(items){
   const box=make('details')
   box.append(make('summary','','查看各级租金'),...items)
@@ -40,6 +43,7 @@ export function panels(ctx){
     const label=()=>motion.textContent='减弱动态　'+(ctx.reduce()?'已开启':'已关闭')
     label()
     motion.onclick=()=>{ctx.toggle();label()}
+    if(get().data.limit)sheet.append(button('查看资产排行',standings))
     sheet.append(text('拖动棋盘可以看远处的街区，点「全图」查看完整路线。点棋子可以看玩家，点地块可以看地契。'))
   }
   function history(){
@@ -93,9 +97,11 @@ export function panels(ctx){
       title.className='builtTitle'
       title.prepend(model(b,l.level))
     }else title.prepend(icon(symbolFor(b)))
-    card.append(title,priceRow(districts[b.g][0]+'组 · 地价',money(b.price)),
+    const event=roadEvent(s,i)
+    card.append(title,priceRow(roads[roadOf[i]]+'区 · '+districts[b.g][0]+'组 · 地价',money(b.price)),
       priceRow('产权',owner?name(owner)+(l.mortgaged?' · 已抵押':b.build?' · '+housing(l.level):''):'银行待售'),
       priceRow('当前租金',owner?rentText(s,i):'—'))
+    if(event)card.append(priceRow('路段公告',roadLabel(s,event)))
     if(b.rents){
       card.append(expandable([priceRow('基础租金',money(b.rents[0])),priceRow('集齐同色空地',money(2*b.rents[0])),
         ...b.rents.slice(1).map((n,j)=>priceRow(housing(j+1),money(n)))]),priceRow('每次建设',money(b.build)))
@@ -115,15 +121,16 @@ export function panels(ctx){
     if(can()&&owner===me()){
       const moves=controls(s,me(),i)
       const cost={build:b.build,sell:b.build/2,redeem:b.redeem,mortgage:b.loan,
-        clearGroup:groups[b.g].reduce((total,j)=>total+s.lands[j].level*b.build/2,0)}
+        clearLot:l.level*b.build/2}
       const buttons=make('div','strip')
       for(const type of Object.keys(label))if(moves[type]){
         const title=type==='build'?(l.level===4?'建酒店':'建房屋'):label[type]
         buttons.append(button(title+' '+money(cost[type]),()=>act({type,at:i}),'primary'))
       }
       sheet.append(buttons)
-      if(!canOperate(s,me()))sheet.append(text('在押期间不能收租、交易或建设。可以卖房，整组建筑售清后可抵押。'))
-      else if(b.build&&!moves.build)sheet.append(text('持有本色组 '+groups[b.g].filter(j=>s.lands[j].owner===me()).length+' / '+groups[b.g].length+' 块。集齐且全组未抵押时，从房屋最少的地块开始建，无需走到此处。'))
+      if(!canOperate(s,me()))sheet.append(text('在押期间不能收租、交易或建设。可以卖房，卖清该地的建筑后可抵押。'))
+      else if(b.build&&!moves.build)sheet.append(text(buildReason(s,me(),i)))
+      if(moves.clearLot)sheet.append(text('银行不足四栋房屋可供降级，整座售回将把这块地恢复为空地。'))
     }
     if(can()&&s.phase==='purchase'&&s.turn===me()&&player(s,me()).at===i)
       add('购买 '+money(b.price),{type:'buy'},true).disabled=player(s,me()).cash<b.price
@@ -308,16 +315,32 @@ export function panels(ctx){
     open('选择出狱卡')
     for(const card of ids)add(passName(card),{type:'useCard',card})
   }
+  function durationMenu(){
+    open('限期模式')
+    sheet.append(text('每位在局玩家行动一次算一轮，双骰加掷仍属本回合。到期按总资产排名，只剩一人则提前获胜。'))
+    sheet.append(text('总资产包括现金、地契标价和建筑原价。抵押地按半价，酒店含四栋房屋的成本。同分并列获胜。'))
+    for(const limit of limits)add(limit+' 轮 · 开始游戏',{type:'start',limit},limit===40)
+    sheet.append(button('返回选择',close))
+  }
+  function standings(){
+    const s=get().data
+    open('资产排行')
+    sheet.append(text('现金加地契及建筑原价，抵押地契计半价。'))
+    for(const row of ranking(s))sheet.append(priceRow(name(row.seat)+(s.winners.includes(row.seat)?' · 胜出':''),money(row.total)))
+    for(const p of s.players)if(p.out)sheet.append(priceRow(name(p.seat),'已破产'))
+  }
   function rules(){
     open('街区置业 · 玩法')
-    sheet.append(text('2 至 6 人。每人领取 '+money(settings.initial)+'，掷点最高者先行，平手者重掷。其余人破产后，最后一位玩家获胜。'),
+    sheet.append(text('2 至 6 人。每人领取 '+money(settings.initial)+'，掷点最高者先行，平手者重掷。先行者选择经典或限期模式。若先行者是机器人，由首位真人选择。经典模式只剩一人时获胜。限期可选 20、40、60 轮，只剩一人可提前结束，否则到期按总资产排名，同分并列。'),
       sub('移动与双骰'),text('沿箭头按两骰总点数前进，经过或停在市政厅领取 '+money(settings.salary)+'。两骰相同，完成落格结算后必须加掷。连续第三次双骰直接入狱，不走第三次的点数。'),
       sub('监狱与停车场'),text('停在监狱只算探监。被送入狱时不领薪资，并结束回合。下次行动前可付 '+money(settings.bail)+' 或使用出狱卡，也可尝试掷双骰。成功就按点数移动，这次不加掷。第三次失败须付费，再按该次点数移动。在押期间名下街道、车站和水电均免租，不能与玩家交易、建房或升级酒店。仍可卖房、抵押、赎回和参与银行的地契拍卖。出狱立即恢复权限。免费停车不奖不罚。'),
       sub('买地和竞拍'),text('待售地可按标价购买。放弃购买则开拍，原玩家也能参与。起拍 '+money(settings.openBid)+'，每次至少加 1，退出后本次不再出价。自动换座依次提示买家，也可切到其他合资格座位主动加价。'),
       sub('收租与水电'),text('落在他人产权上，业主在押则免租，否则由业主决定是否收租。整组空地租金翻倍，车站按数量计租。水电另掷两骰，拥有一家收总点数的 4 倍，两家收 10 倍。计租不移动、不影响加掷。抵押地本身不收租。'),
-      sub('快报与基金'),text('快报、基金各 16 张，分别洗牌。移动卡触发落点，后退不领薪资。前方首站卡按双倍收租，水电巡检卡按另掷点数的 10 倍计租。维修费按实际建筑收取，酒店不再重复计算房屋。出狱卡可持有，双方均未在押时可交易，使用后归还原牌堆。'),
-      sub('建设和出售'),text('未在押时，集齐同色组全部 2 或 3 块地，全组未抵押，就能从房屋最少的地块开始均衡建设。无需站在该地块。在掷骰前、待购地或回合结束时均可管理，不必等到自己的回合。各有四栋后可升级酒店并交回房屋。最后一栋若有多人争购就竞拍。卖房按相反顺序，退一半建造费。'),
-      sub('抵押与交易'),text('全组售清建筑才可交易或抵押。接收抵押地可立即赎回，或先付 10% 承接费保留抵押，日后赎回再付本息。利息向上取整。交易须对方确认。'),
+      sub('城市快报'),text('只触发事件。移动、出入狱、路段公告、拆建和道具按牌面执行。前进经过市政厅正常领薪，后退不领，停下按落点结算。出狱卡可保留或交易，用后归还快报。'),
+      sub('社区基金'),text('只结算款项。包含收支、按建筑维修、多人收付款、查税和教育税。酒店维修不重复计入房屋。'),
+      sub('路段公告'),text('以横屏全图为准，上北下南、左西右东。竖屏会旋转全图，地契标明方位。查封停租，涨价双租，均影响整段所有业主，含车站和水电。立即生效，再持续接下来的 3 个玩家回合。双骰加掷不计新回合。相反公告抵消，同类刷新。'),
+      sub('建设和出售'),text('走到自己已有的普通地，可加盖一层，集齐同色只影响空地租金。经过、刚买下或刚换来的地不能盖。四栋再升酒店。地块须未抵押，业主不在押，余额和库存充足。免费建设快报可在指定地点施工，不需要站在那里。单独卖楼退一半建造费。'),
+      sub('抵押与交易'),text('本地块售清建筑即可交易或抵押。接收抵押地可立即赎回，或先付 10% 承接费保留抵押，日后赎回再付本息。利息向上取整。交易须对方确认。'),
       sub('欠款与破产'),text('可卖房或抵押筹款，未在押时还可交易。仍还不起时申报破产。欠玩家则移交资产，欠银行则逐一拍卖地契。抽卡需向多家同时付款时统一筹款。若破产，资产折价平分给债权人，地契由银行拍卖。'),
       sub('玩家与座位'),text('头像旁的数字是棋子对应的座位号。点击玩家可核对局内 ID、地契和持有的出狱卡。旁观者只可查看。'))
   }
@@ -325,12 +348,23 @@ export function panels(ctx){
     const s=get().data
     open(decks[kind])
     sheet.append(icon(kind))
+    if(kind==='news')for(const [r,side] of roads.entries()){
+      const e=roadEvent(s,roadLots[r][0])
+      if(e)sheet.append(priceRow(side+'区 · 至第 '+e.until+' 回合结束',roadLabel(s,e)))
+    }
     if(s.phase==='card'&&cards[s.card].deck===kind){
       const c=cards[s.card]
       sheet.append(sub(c.title),text(describeCard(c)))
-      if(can()&&me()===s.turn)add('执行并收起',{type:'reveal'},true)
+      const options=targets(s,c)
+      if(can()&&me()===s.turn){
+        if(options?.length){
+          sheet.append(sub('选择目标后立即生效'))
+          for(const target of options)add(targetName(s,c,target,name),{type:'reveal',target},true)
+        }else add(options?'没有可用目标，收起卡片':'执行并收起',{type:'reveal'},true)
+      }
     }else{
-      sheet.append(text('抵达对应格后翻牌。以下为卡片一览，抽取顺序已打乱。'))
+      const count=cards.filter(c=>c.deck===kind).length
+      sheet.append(text((kind==='news'?'城市事件':'现金收支')+' · 共 '+count+' 张，顺序已打乱。'))
       for(const c of cards.filter(c=>c.deck===kind))sheet.append(priceRow(c.title,describeCard(c)))
     }
   }
@@ -341,5 +375,5 @@ export function panels(ctx){
     add('确认退出本局',{type:'bankrupt'},true)
     sheet.append(button('返回',close))
   }
-  return {history,options,close,deed,book,trade,reply,rules,news,bankruptcy,usePass,wardrobe}
+  return {durationMenu,standings,history,options,close,deed,book,trade,reply,rules,news,bankruptcy,usePass,wardrobe}
 }

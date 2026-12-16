@@ -3,13 +3,14 @@ import assert from 'node:assert/strict'
 import {randomUUID,createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {spawnSync} from 'node:child_process'
+import {targets} from './events.js'
 import driver,{createDriver} from './rules.js'
 import {run} from './runtime.js'
 import {createRoom} from './room.js'
-import {board,groups,rent,settings,stock,grid,player,START,JAIL,controls,cards,activeSeat,canBid,canOffer,nameOf,transferable} from './table.js'
+import {assets,roadLots,board,groups,rent,settings,stock,grid,player,START,JAIL,controls,cards,activeSeat,canBid,canOffer,nameOf,transferable} from './table.js'
 import {checkRoster,avatarIndex,playerTitle} from './identity.js'
 import {landmarks} from './landmarks.js'
-const initial=(seats=[1,3,5])=>({...driver.setup({seats}),turn:1})
+const initial=(seats=[1,3,5])=>({...driver.setup({seats}),turn:1,phase:'roll',chooser:null})
 const attempt=(s,seat,type,extra={})=>run(driver,{op:'act',state:s,seats:s.players.map(p=>p.seat),seat,action:{type,...extra}})
 function play(s,seat,type,extra={}){
   const res=attempt(s,seat,type,extra)
@@ -102,19 +103,61 @@ test('车站按持有数计费',()=>{
   }
   assert.ok(!controls(s,5,groups[7][0]).build)
 })
-test('均衡建设、房屋与酒店库存、卖回、限制抵押',()=>{
+// Exercise real movement into the lot rather than granting construction directly.
+function arrive(s,at,seat=1){
+  s.turn=seat;s.phase='roll';s.doubles=0
+  player(s,seat).at=(at+board.length-3)%board.length
+  return toss(s,[1,2])
+}
+test('自有单地每次停留限建一层，四栋再到酒店，卖回只影响本地',()=>{
   let s=initial()
-  own(s,1,0,1)
-  s=play(s,1,'build',{at:0})
+  own(s,1,0);own(s,3,1)
+  for(let n=1;n<=5;n++){
+    s=arrive(s,0)
+    const before=player(s,1).cash
+    assert.ok(controls(driver.project(s,1),1,0).build)
+    s=play(s,1,'build',{at:0})
+    assert.equal(s.lands[0].level,n)
+    assert.equal(player(s,1).cash,before-board[0].build)
+    assert.ok(attempt(s,1,'build',{at:0}).error)
+    assert.ok(attempt(s,1,'mortgage',{at:0}).error)
+    assert.ok(controls(s,3,1).mortgage)
+    assert.ok(transferable(s,1))
+  }
+  assert.deepEqual(stock(s),{houses:32,hotels:11})
+  s=arrive(s,0)
   assert.ok(attempt(s,1,'build',{at:0}).error)
-  assert.ok(attempt(s,1,'mortgage',{at:1}).error)
-  for(const at of [1,0,1,0,1,0,1,0])s=play(s,1,'build',{at})
-  assert.equal(s.lands[0].level,5)
-  assert.deepEqual(stock(s),{houses:28,hotels:11})
-  assert.ok(attempt(s,1,'sell',{at:1}).error)
   s=play(s,1,'sell',{at:0})
-  assert.deepEqual(stock(s),{houses:24,hotels:12})
-  assert.equal(player(s,1).cash,1075)
+  assert.deepEqual(stock(s),{houses:28,hotels:12})
+  assert.equal(player(s,1).cash,1275)
+})
+test('路过、买入当次、同地停留的他人、交易换回和下一回合都不能代替到达',()=>{
+  let s=initial()
+  own(s,1,8,9);own(s,3,11)
+  s=toss(s,[1,3])
+  assert.equal(s.buildAt,9)
+  assert.ok(attempt(s,1,'build',{at:8}).error)
+  player(s,3).at=11
+  assert.ok(attempt(s,3,'build',{at:11}).error)
+  assert.ok(attempt(play(s,1,'end'),1,'build',{at:9}).error)
+  s=play(s,1,'offer',{other:3,give:[9],take:[11],ask:0,pay:0})
+  s=play(s,3,'accept')
+  s=play(play(s,1,'offer',{other:3,give:[11],take:[9],ask:0,pay:0}),3,'accept')
+  assert.ok(attempt(s,1,'build',{at:9}).error)
+  assert.ok(attempt(play(purchase(),1,'buy'),1,'build',{at:0}).error)
+})
+test('双骰后可加盖再走，其他人的抵押动作不消耗我的落点，恢复不重复建造',()=>{
+  let s=initial()
+  own(s,1,9,11);own(s,3,0)
+  s=toss(s,[2,2])
+  s=play(s,3,'mortgage',{at:0})
+  assert.deepEqual(s.track,[])
+  assert.equal(driver.view.parse(driver.project(s,1)).buildAt,9)
+  s=play(structuredClone(s),1,'build',{at:9})
+  assert.ok(attempt(structuredClone(s),1,'build',{at:9}).error)
+  s=toss(s,[1,1])
+  assert.equal(s.buildAt,11)
+  assert.equal(play(s,1,'build',{at:11}).lands[11].level,1)
 })
 const offer={other:3,give:[0],take:[3],ask:100,pay:0}
 test('双方确认交易，不能重复接受、冒领、跟卖建筑或在锁定中变更资产',()=>{
@@ -203,7 +246,7 @@ test('本机房间的回执、重载、旧窗口、换局与旁观隔离',()=>{
   const room=createRoom({id:'property-tycoon',version:'0.2.0'},6)
   const watch=room({method:'view',seat:0}).view
   assert.equal(watch.me.seat,null);assert.equal(watch.canAct,false);assert.equal(watch.players[0].avatar,0)
-  const request={method:'act',seat:watch.data.turn,match:watch.matchId,body:{commandId:randomUUID(),window:1,action:{type:'roll'}}}
+  const request={method:'act',seat:watch.data.actor,match:watch.matchId,body:{commandId:randomUUID(),window:1,action:{type:'start',limit:0}}}
   assert.ok(room({...request,seat:0}).error)
   const first=room(request)
   assert.deepEqual(room(request).result,first.result)
@@ -242,7 +285,8 @@ function draw(s,i){
   assert.ok(deck.includes(i))
   deck.splice(deck.indexOf(i),1)
   s.card=i;s.phase='card'
-  return play(s,s.turn,'reveal')
+  const target=targets(s)?.[0]
+  return play(s,s.turn,'reveal',target===undefined?{}:{target})
 }
 const passes=cards.flatMap((c,i)=>c.pass?[i]:[])
 test('双骰结算后才加掷，第三次直接入狱且不移动领薪',()=>{
@@ -391,7 +435,7 @@ test('两副牌顺序私密，后退不发薪，出狱卡使用与移交后守�
   assert.equal(player(s,1).cash,1520)
   s.phase='debt';s.debt={debtor:1,to:0,amount:2000,reason:'税款'}
   const bank=play(s,1,'bankrupt')
-  assert.equal(bank.deck.fund.at(-1),passes[1])
+  assert.equal(bank.deck.news.at(-1),passes[1])
   s.debt.to=3
   const creditor=play(s,1,'bankrupt')
   assert.deepEqual(player(creditor,3).passes,passes)
@@ -452,30 +496,29 @@ function shortageFixture(hotel){
   }
   return s
 }
-test('最后一栋房屋或酒店有人争购时竞拍，无人争购才按标价建设',()=>{
+test('最后一栋只供本次落点，房屋和酒店用尽均禁止超建',()=>{
   for(const hotel of [true,false]){
-    const s=shortageFixture(hotel),kind=hotel?'hotels':'houses'
+    let s=shortageFixture(hotel)
+    const kind=hotel?'hotels':'houses'
     const first=groups[hotel?1:3][0],second=groups[4][0]
     assert.equal(stock(s)[kind],1)
-    const busy=play(s,1,'build',{at:first})
-    assert.equal(activeSeat(busy),3)
-    assert.equal(busy.phase,'auction')
-    assert.ok(attempt(busy,1,'bid',{at:first,price:30}).error)
-    assert.ok(attempt(busy,3,'bid',{at:first,price:30}).error)
-    assert.ok(attempt(busy,5,'bid',{at:second,price:30}).error)
-    const solo=play(busy,3,'pass')
-    assert.equal(player(solo,1).cash,1500-board[first].build)
-    assert.equal(stock(solo)[kind],0)
-    let duel=play(busy,3,'bid',{price:35,at:second})
-    duel=play(duel,1,'bid',{price:65,at:first})
-    duel=play(duel,3,'bid',{price:95,at:second})
-    duel=play(duel,1,'pass')
-    assert.equal(duel.phase,'roll')
-    assert.equal(player(duel,3).cash,1405)
-    assert.equal(duel.lands[second].level,hotel?5:1)
-    assert.equal(stock(duel)[kind],0)
-    assert.equal(duel.lands[first].level,s.lands[first].level)
+    s=play(arrive(s,first),1,'build',{at:first})
+    assert.equal(s.phase,'end')
+    assert.equal(stock(s)[kind],0)
+    s=arrive(s,second,3)
+    assert.ok(attempt(s,3,'build',{at:second}).error)
   }
+})
+test('房屋不足时整座售回绝不触碰同色的其他玩家',()=>{
+  let s=shortageFixture(false)
+  own(s,1,28);own(s,3,31)
+  s.lands[28].level=5;s.lands[31].level=1
+  assert.ok(attempt(s,1,'sell',{at:28}).error)
+  assert.ok(attempt(s,1,'clearGroup',{at:28}).error)
+  s=play(s,1,'clearLot',{at:28})
+  assert.equal(s.lands[28].level,0)
+  assert.equal(s.lands[31].level,1)
+  assert.equal(player(s,1).cash,1500+5*board[28].build/2)
 })
 test('骰子直接落在起点和卡片绕回起点都只领一次，入狱卡中止加掷',()=>{
   let s=initial()
@@ -569,7 +612,7 @@ test('机器人评估现金缓冲，成组地块优先于普通地块，竞拍�
   a.auction.price=1200
   assert.equal(robot(a).type,'pass')
 })
-test('机器人协商最后一块地，拒绝低价，成交后均衡建设，不循环发起报价',()=>{
+test('机器人协商最后一块地，拒绝低价，成交后须再落地才建设，不循环发起报价',()=>{
   const s=initial()
   own(s,1,0);own(s,3,1);s.phase='end'
   const plan=robot(s)
@@ -580,6 +623,8 @@ test('机器人协商最后一块地，拒绝低价，成交后均衡建设，�
   assert.equal(robot(play(s,1,'offer',{...plan,pay:1})).type,'decline')
   assert.equal(robot(play(ask,3,'decline')).type,'end')
   let bought=play(ask,3,'accept')
+  assert.notEqual(robot(bought).type,'build')
+  bought=arrive(bought,0)
   const build=robot(bought)
   assert.equal(build.type,'build')
   bought=play(bought,1,'build',build)
@@ -605,7 +650,9 @@ test('两人和六人从各席投影独立决策，行动合法直至最后一�
     s.turn=seats[0]
     for(const deck of Object.values(s.deck))deck.sort((a,b)=>a-b)
     let out
-    for(let i=0;i<5000&&!s.winner;i++){
+    // With one build per landing the six-seat classic fixture resolves after
+    // 5,290 commands. Use the same budget as the independent stress runner.
+    for(let i=0;i<16000&&!s.winner;i++){
       const seat=activeSeat(s)
       const action=robot(s,seat)
       assert.ok(action,s.phase)
@@ -623,23 +670,21 @@ const cardWhere=predicate=>{
   assert.notEqual(id,-1)
   return id
 }
-test('两副牌各 16 张，金额、移动、免狱和维修参数逐项核对',()=>{
-  const ids=kind=>cards.filter(c=>c.deck===kind)
-  const news=ids('news'),fund=ids('fund')
-  for(const deck of [news,fund]){
-    assert.equal(deck.length,16)
-    assert.equal(deck.filter(c=>c.pass).length,1)
-    assert.equal(deck.filter(c=>c.jail).length,1)
-    assert.equal(deck.filter(c=>c.to===START).length,1)
-  }
-  const amounts=deck=>deck.filter(c=>c.cash).map(c=>c.cash).sort((a,b)=>a-b)
-  assert.deepEqual(amounts(news),[-15,50,150])
-  assert.deepEqual(amounts(fund),[-100,-50,-50,10,20,25,50,100,100,100,200])
+test('城市快报只管事件、基金只管钱，两副牌分别保留原卡组的金额和效果',()=>{
+  const news=cards.filter(c=>c.deck==='news'),fund=cards.filter(c=>c.deck==='fund')
+  assert.equal(news.length,24)
+  assert.equal(fund.length,20)
+  assert.ok(news.every(c=>!c.cash&&!c.each&&!c.house&&!(c.effect==='tax')))
+  assert.ok(fund.every(c=>c.cash||c.each||c.house||(c.effect==='tax')))
+  assert.ok(fund.every(c=>!c.pass&&!c.jail&&!c.nearest&&!c.steps&&c.to==null))
+  assert.equal(news.filter(c=>c.pass).length,2)
+  assert.equal(news.filter(c=>c.jail).length,2)
+  assert.deepEqual(fund.filter(c=>c.cash).map(c=>c.cash).sort((a,b)=>a-b),[-150,-100,-50,-50,-15,10,20,25,50,50,100,100,100,150,200])
   assert.deepEqual(news.filter(c=>c.to!=null).map(c=>board[c.to].name).sort(),['明珠路','市政厅','日光湾','松园','江北站'].sort())
   assert.deepEqual(news.filter(c=>c.nearest).map(c=>c.nearest).sort(),['rail','rail','utility'])
   assert.deepEqual(news.filter(c=>c.steps).map(c=>c.steps),[-3])
-  assert.deepEqual(cards.filter(c=>c.each).map(c=>c.each),[-50,10])
-  assert.deepEqual(cards.filter(c=>c.house).map(c=>[c.house,c.hotel]),[[25,100],[40,115]])
+  assert.deepEqual(fund.filter(c=>c.each).map(c=>c.each),[-50,10])
+  assert.deepEqual(fund.filter(c=>c.house).map(c=>[c.house,c.hotel]),[[25,100],[40,115]])
 })
 test('前方车站按路线查找，可绕行领薪，双倍只适用这次，定点车站按原租金',()=>{
   const express=cardWhere(c=>c.nearest==='rail')
@@ -698,7 +743,7 @@ test('车站和水电卡对待售地触发购买或竞拍，自有或已抵押�
 test('后退三格能连抽基金并按顺序归还两张牌，不重复领薪',()=>{
   let s=initial()
   player(s,1).at=32
-  const back=cardWhere(c=>c.steps===-3),fund=cardWhere(c=>c.deck==='fund'&&c.to===START)
+  const back=cardWhere(c=>c.steps===-3),fund=cardWhere(c=>c.deck==='fund'&&c.cash===200)
   s.deck.fund=[fund,...s.deck.fund.filter(i=>i!==fund)]
   s=draw(s,back)
   assert.equal(s.deck.news.at(-1),back)
@@ -707,13 +752,13 @@ test('后退三格能连抽基金并按顺序归还两张牌，不重复领薪',
   assert.equal(player(s,1).cash,1500)
   s=play(s,1,'reveal')
   assert.equal(s.deck.fund.at(-1),fund)
-  assert.equal(player(s,1).at,START)
+  assert.equal(player(s,1).at,29)
   assert.equal(player(s,1).cash,1700)
   assert.ok(attempt(s,1,'reveal').error)
 })
 test('维修只算个人现有建筑，酒店与交回的房屋不重复，出售后账单不重算',()=>{
-  for(const [deck,cost] of [['news',200],['fund',275]]){
-    const id=cardWhere(c=>c.deck===deck&&c.house)
+  for(const [house,cost] of [[25,200],[40,275]]){
+    const id=cardWhere(c=>c.deck==='fund'&&c.house===house)
     assert.equal(player(draw(initial(),id),1).cash,1500)
     let s=initial()
     own(s,1,0,1);own(s,3,3,6)
@@ -791,22 +836,24 @@ test('生日送礼人破产并移交抵押地后继续收下一笔，最后一�
   assert.equal(s.winner,1)
   assert.ok(!('collection' in s))
 })
-test('建房取决于完整色组，不看棋子位置，抵押、非均衡建设均不可绕过',()=>{
-  for(const group of groups.slice(0,7)){
+test('全部颜色均可独立盖楼，检查本地抵押和余额，车站水电不可建',()=>{
+  for(const [at,...rest] of groups){
     let s=initial()
-    const [at,...rest]=group
-    player(s,3).at=at
-    own(s,3,at)
-    assert.ok(attempt(s,3,'build',{at}).error)
-    own(s,3,...rest)
-    player(s,3).at=START
+    own(s,3,at);own(s,5,...rest)
     s.lands[rest[0]].mortgaged=true
+    player(s,3).at=at
     assert.ok(attempt(s,3,'build',{at}).error)
-    s.lands[rest[0]].mortgaged=false
+    s=arrive(s,at,3)
+    if(board[at].kind!=='lot'){assert.ok(attempt(s,3,'build',{at}).error);continue}
+    s.lands[at].mortgaged=true
+    assert.ok(attempt(s,3,'build',{at}).error)
+    s=play(s,3,'redeem',{at})
+    player(s,3).cash=board[at].build-1
+    assert.ok(attempt(s,3,'build',{at}).error)
+    player(s,3).cash++
     s=play(s,3,'build',{at})
     assert.equal(s.lands[at].level,1)
-    assert.equal(s.turn,1)
-    assert.ok(attempt(s,3,'build',{at}).error)
+    assert.equal(player(s,3).cash,0)
   }
 })
 test('入狱起至出狱前所有地契免租，不询问业主，也不触发水电计租',()=>{
@@ -872,7 +919,7 @@ test('在押不准建房或升酒店，能卖房、抵押与赎回，且不受�
   Object.assign(player(s,3),{at:JAIL,jail:1})
   assert.ok(!canOffer(s,1))
   assert.ok(!canOffer(s,3))
-  s=play(s,1,'build',{at:0})
+  s=play(arrive(s,0),1,'build',{at:0})
   assert.ok(attempt(s,3,'build',{at:3}).error)
   s.lands[3].level=s.lands[6].level=4
   assert.ok(attempt(s,3,'build',{at:6}).error)
@@ -884,14 +931,7 @@ test('在押不准建房或升酒店，能卖房、抵押与赎回，且不受�
   assert.ok(!s.lands[6].mortgaged)
   assert.equal(player(s,3).jail,1)
 })
-test('在押不能通过短缺竞拍拿到建筑，仍可参加银行地契拍卖',()=>{
-  for(const hotel of [false,true]){
-    const s=shortageFixture(hotel)
-    Object.assign(player(s,3),{at:JAIL,jail:2})
-    const done=play(s,1,'build',{at:groups[hotel?1:3][0]})
-    assert.equal(done.auction,null)
-    assert.equal(stock(done)[hotel?'hotels':'houses'],0)
-  }
+test('在押可以正常参加银行地契拍卖',()=>{
   const s=purchase()
   Object.assign(player(s,3),{at:JAIL,jail:0})
   const a=play(s,1,'auction')
@@ -926,7 +966,8 @@ test('探监不受影响，付费、用卡或双骰出狱后立即恢复经营�
     assert.ok(rent(s,7)>0)
     assert.ok(canOffer(s,1))
     assert.ok(transferable(s,7))
-    assert.equal(play(s,1,'build',{at:0}).lands[0].level,1)
+    assert.ok(attempt(s,1,'build',{at:0}).error)
+    assert.equal(play(arrive(s,0),1,'build',{at:0}).lands[0].level,1)
   }
 })
 test('在押仍需付生日礼金，第三次未掷双数交费出狱并结算落点租金',()=>{
@@ -943,4 +984,210 @@ test('在押仍需付生日礼金，第三次未掷双数交费出狱并结算�
   assert.equal(s.phase,'rent')
   s=play(s,5,'claim')
   assert.equal(player(s,3).cash,1440-board[JAIL+3].rents[0])
+})
+
+function deal(s,effect,road){
+  const id=cardWhere(c=>c.effect===effect&&(road===undefined||c.road===road))
+  const deck=s.deck[cards[id].deck]
+  const index=deck.indexOf(id)
+  assert.ok(index>=0)
+  deck.splice(index,1);s.card=id;s.phase='card';s.buildAt=null
+  return s
+}
+test('四区停租对每位业主都生效，持续接下来三个玩家回合，加掷和管理不会消耗回合',()=>{
+  assert.ok(roadLots[0].includes(25)&&roadLots[1].includes(11)&&roadLots[2].includes(7)&&roadLots[3].includes(30))
+  assert.deepEqual(roadLots.flat().sort((a,b)=>a-b),groups.flat().sort((a,b)=>a-b))
+  for(let side=0;side<4;side++){
+    let s=initial()
+    const [first,other]=roadLots[side]
+    own(s,3,first);own(s,5,other)
+    own(s,3,roadLots[(side+1)%4][0])
+    s=play(deal(s,'seal',side),1,'reveal')
+    assert.equal(rent(s,first,7),0)
+    assert.equal(rent(s,other,7),0)
+    assert.ok(rent(s,roadLots[(side+1)%4][0],7)>0)
+    assert.equal(arrive(structuredClone(s),first).phase,'end')
+    assert.equal(arrive(structuredClone(s),other).phase,'end')
+    const event=s.streets[side]
+    assert.equal(event.until,4)
+    assert.deepEqual(driver.view.parse(driver.project(s,null)).streets,s.streets)
+    for(let k=1;k<=3;k++){
+      s=play(s,s.turn,'end')
+      assert.equal(rent(s,first,7),0)
+      player(s,s.turn).at=15
+      s=toss(s,[1,1])
+      assert.equal(s.streets[side].until,event.until)
+      s=toss(s,[4,5])
+    }
+    s=play(s,s.turn,'end')
+    assert.equal(s.streets[side],null)
+    assert.ok(rent(s,first,7)>0)
+  }
+})
+test('查封时特殊车站、水电也免租，涨价与查封互抵，其他路段不变',()=>{
+  let s=initial()
+  own(s,3,7,4)
+  s=play(deal(s,'seal',2),1,'reveal')
+  for(const kind of ['rail','utility']){
+    const copy=structuredClone(s)
+    player(copy,1).at=2
+    const result=draw(copy,cardWhere(c=>c.nearest===kind))
+    assert.equal(result.phase,'end')
+    assert.equal(result.claim,null)
+    assert.equal(result.specialRent,undefined)
+  }
+  s=play(deal(s,'boom'),1,'reveal',{target:2})
+  assert.equal(s.streets[2],null)
+  assert.equal(rent(s,7),30)
+  s=play(deal(s,'boom'),1,'reveal',{target:2})
+  assert.equal(rent(s,7),60)
+  assert.equal(rent(s,4,7),56)
+  s=play(deal(s,'seal',0),1,'reveal')
+  s=play(deal(s,'seal',2),1,'reveal')
+  assert.equal(s.streets[2],null)
+  assert.equal(s.streets[0].kind,'seal')
+})
+test('机器工人和拆除严格校验目标、操作者和库存，不允许多扣或重复获利',()=>{
+  let s=initial()
+  own(s,1,0,1);own(s,3,3)
+  s.lands[1].mortgaged=true
+  s.lands[3].level=3
+  player(s,1).cash=0
+  deal(s,'worker')
+  assert.deepEqual(targets(s),[0])
+  for(const target of [undefined,1,3,27])assert.ok(attempt(s,1,'reveal',{target}).error)
+  assert.ok(attempt(s,3,'reveal',{target:0}).error)
+  assert.ok(attempt(s,1,'reveal',{target:0,level:5}).error)
+  assert.deepEqual(robot(s),{type:'reveal',target:0})
+  s=play(s,1,'reveal',{target:0})
+  assert.equal(s.lands[0].level,1)
+  assert.equal(player(s,1).cash,0)
+  assert.ok(attempt(s,1,'reveal',{target:0}).error)
+  deal(s,'remove')
+  assert.ok(attempt(s,1,'reveal',{target:0}).error)
+  s=play(s,1,'reveal',{target:3})
+  assert.equal(s.lands[3].level,2)
+  s=play(deal(s,'monster'),1,'reveal',{target:3})
+  assert.equal(s.lands[3].owner,3)
+  assert.equal(s.lands[3].level,0)
+  assert.equal(player(s,3).cash,1500)
+  assert.equal(play(deal(s,'remove'),1,'reveal').phase,'end')
+})
+test('天使卡惠及整条路的不同业主，排除抵押地和在押者，不越界不突破库存',()=>{
+  let s=initial()
+  own(s,1,0,3,11);own(s,3,1);own(s,5,6)
+  player(s,5).jail=0
+  s.lands[3].mortgaged=true
+  s.lands[0].level=4
+  s=play(deal(s,'angel'),1,'reveal',{target:2})
+  assert.deepEqual([0,1,3,6,11].map(i=>s.lands[i].level),[5,1,0,0,0])
+  assert.deepEqual(stock(s),{houses:31,hotels:11})
+  s=shortageFixture(false)
+  s.lands[11].level=0
+  s.lands[11].mortgaged=true
+  own(s,1,23)
+  s.lands[23].level=4
+  s=play(deal(s,'angel'),1,'reveal',{target:1})
+  assert.equal(stock(s).houses,0)
+  assert.equal(s.lands[13].level,2)
+  assert.equal(s.lands[14].level,1)
+})
+test('抢夺卡只转移一张出狱卡，乌龟卡只改变三次移动，查税按现金取整守恒',()=>{
+  let s=initial()
+  s.turn=3;s=draw(s,passes[0]);s.turn=1
+  s=play(deal(s,'take'),1,'reveal',{target:3})
+  assert.deepEqual(player(s,1).passes,[passes[0]])
+  assert.equal(player(s,3).passes.length,0)
+  player(s,3).cash=109
+  s=play(deal(s,'tax'),1,'reveal',{target:3})
+  assert.deepEqual([player(s,1).cash,player(s,3).cash],[1521,88])
+  s=play(deal(s,'slow'),1,'reveal',{target:3})
+  s=play(s,1,'end')
+  for(let i=2;i>=0;i--){
+    player(s,3).at=16
+    s=toss(s,[6,6])
+    assert.equal(player(s,3).at,17)
+    assert.equal(player(s,3).slow,i)
+    assert.equal(s.doubles,0)
+    s.phase='roll'
+  }
+  assert.equal(player(toss(s,[1,2]),3).at,20)
+})
+test('快报真实落地允许一次普通建设，只有经过不能加盖',()=>{
+  let s=initial()
+  own(s,1,8,11)
+  player(s,1).at=2
+  s=draw(s,cardWhere(c=>c.to===11))
+  assert.equal(s.buildAt,11)
+  assert.ok(attempt(s,1,'build',{at:8}).error)
+  s=play(s,1,'build',{at:11})
+  assert.equal(s.lands[11].level,1)
+})
+
+test('开局仅指定真人决定模式，默认经典无上限，开局后无法重选',()=>{
+  const s=driver.setup({seats:[2,6,11],bots:[2,11]})
+  assert.equal(activeSeat(s),6)
+  assert.equal(s.limit,0)
+  assert.ok(attempt(s,2,'start',{limit:20}).error)
+  assert.ok(attempt(s,6,'start',{limit:5}).error)
+  assert.ok(attempt(s,6,'roll').error)
+  for(const limit of [0,20,40,60]){
+    const game=play(s,6,'start',{limit})
+    assert.equal(activeSeat(game),s.turn)
+    assert.equal(game.limit,limit)
+    assert.equal(game.phase,'roll')
+    assert.ok(attempt(game,6,'start',{limit:60}).error)
+  }
+  const classic=play(s,6,'start',{limit:0})
+  classic.round=200;classic.phase='end';classic.remaining=[classic.turn]
+  assert.equal(play(classic,classic.turn,'end').round,201)
+})
+test('限期按完整轮次结算，双骰不多算，抵押、酒店、并列及非连续席位计分正确',()=>{
+  let s=initial([1,4,8])
+  s.limit=20;s.round=20
+  own(s,1,0,1);s.lands[0].level=5;s.lands[1].mortgaged=true
+  assert.equal(assets(s,1),1910)
+  s.phase='end';s.doubles=1
+  assert.ok(attempt(s,1,'end').error)
+  s.doubles=0
+  s=play(s,1,'end')
+  assert.equal(s.phase,'roll')
+  assert.equal(s.round,20)
+  s.phase='end';s=play(s,4,'end')
+  s.phase='end'
+  player(s,8).cash=1910
+  const result=attempt(s,8,'end')
+  assert.deepEqual(result.out.scores,[1,0,1])
+  assert.deepEqual(result.views[0].winners,[1,8])
+  assert.equal(result.state.phase,'finished')
+  assert.ok(attempt(result.state,1,'roll').error)
+})
+test('末轮破产须先拍卖清算或承接抵押，结算后不能重领分',()=>{
+  for(const to of [0,3]){
+    let s=initial()
+    s.limit=20;s.round=20;s.remaining=[1]
+    own(s,1,0)
+    s.lands[0].mortgaged=true
+    s.phase='debt';s.debt={debtor:1,to,reason:'测试',amount:3000}
+    s=play(s,1,'bankrupt')
+    assert.equal(s.winner,null)
+    if(to===0){
+      assert.equal(s.phase,'auction')
+      s=play(s,activeSeat(s),'bid',{price:10})
+      const r=attempt(s,activeSeat(s),'pass')
+      assert.equal(r.state.phase,'finished')
+      assert.equal(r.out.scores[0],0)
+    }else{
+      assert.equal(s.phase,'inherit')
+      const r=attempt(s,3,'keep')
+      assert.deepEqual(r.out.scores,[0,1,0])
+    }
+  }
+})
+test('限期未到只剩一人立即获胜，不足一轮时也不再等候',()=>{
+  const s=initial([1,5])
+  s.limit=60;s.phase='debt';s.debt={debtor:1,to:5,reason:'租金',amount:2500}
+  const result=attempt(s,1,'bankrupt')
+  assert.equal(result.state.winner,5)
+  assert.deepEqual(result.out.scores,[0,1])
 })

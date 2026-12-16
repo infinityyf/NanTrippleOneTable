@@ -2,9 +2,11 @@
 // Seats cooperate on completing districts to exercise building and debt paths.
 import assert from 'node:assert/strict'
 import driver from '../rules.js'
-import {activeSeat,living,player,stock,cards,board,JAIL,groups} from '../table.js'
+import {activeSeat,living,player,stock,cards,board,JAIL} from '../table.js'
 import {plan} from './agent.mjs'
 const times=Number(process.argv[2]||10)
+const limit=Number(process.argv[3]??0)
+const bots=process.argv[4]==='bots'
 const actionsSeen=new Map()
 const fullDeck=cards.map((_,i)=>i)
 function checkState(s){
@@ -18,14 +20,15 @@ function checkState(s){
   assert.equal(s.phase==='card',s.card!==null)
   assert.equal(s.phase==='rent',!!s.claim)
   assert.ok(s.doubles>=0&&s.doubles<=2)
-  for(const group of groups){
-    const lots=group.map(i=>s.lands[i])
-    if(!lots.some(l=>l.level))continue
-    assert.equal(board[group[0]].kind,'lot')
-    assert.ok(lots.every(l=>!l.mortgaged&&l.owner&&l.owner===lots[0].owner))
-    const levels=lots.map(l=>l.level)
-    assert.ok(Math.max(...levels)-Math.min(...levels)<=1)
+  for(const [i,l] of s.lands.entries()){
+    assert.ok(l.level>=0&&l.level<=5)
+    if(l.level)assert.ok(board[i].kind==='lot'&&l.owner&&!l.mortgaged)
   }
+  if(s.buildAt!==null){
+    assert.equal(s.buildAt,player(s,s.turn).at)
+    assert.equal(s.lands[s.buildAt].owner,s.turn)
+  }
+  assert.ok(s.streets.every(e=>!e||e.until>=s.turns))
 }
 let total=0
 for(let n=2;n<=6;n++){
@@ -35,7 +38,8 @@ for(let n=2;n<=6;n++){
     const s=driver.setup({seats})
     while(!s.winner&&s.serial<16000){
       if(s.serial===3200)extended++
-      const a=driver.action.parse(plan(s))
+      const a=driver.action.parse(s.phase==='mode'?{type:'start',limit}:
+        bots?driver.bot(driver.project(s,activeSeat(s)),activeSeat(s)):plan(s))
       actionsSeen.set(a.type,(actionsSeen.get(a.type)??0)+1)
       const out=driver.reduce(s,{seat:activeSeat(s),action:a})
       checkState(s)
@@ -45,8 +49,11 @@ for(let n=2;n<=6;n++){
       assert.ok(inventory.houses>=0&&inventory.hotels>=0)
       if(s.serial%40===0||s.winner)driver.view.parse(driver.project(s,null))
       if(s.winner){
-        assert.equal(living(s).length,1)
-        assert.deepEqual(out.scores,seats.map(id=>Number(id===s.winner)))
+        if(living(s).length!==1){
+          assert.ok(limit&&s.round===limit)
+          assert.ok(!s.debt&&!s.auction&&!s.trade&&!s.inherit&&!s.collection)
+        }
+        assert.deepEqual(out.scores,seats.map(id=>Number(s.winners.includes(id))))
         finished++
       }
     }

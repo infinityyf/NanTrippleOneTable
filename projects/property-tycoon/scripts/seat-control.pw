@@ -9,7 +9,10 @@ async page=>{
     await p.route(origin+'/test-seat',r=>r.fulfill({contentType:'text/html',body:'<iframe src="/index.html" width="1100" height="700"></iframe>'}))
     const view=await page.evaluate(async()=>{
       const read=async seat=>(await (await fetch('/step',{method:'POST',body:JSON.stringify({method:'view',seat})})).json()).view
-      return read((await read(1)).data.actor)
+      const v=await read((await read(1)).data.actor)
+      // This fixture exercises control recovery at the first roll.
+      if(v.data.phase==='mode'){v.data.phase='roll';v.data.chooser=null}
+      return v
     })
     await p.addInitScript(view=>{
       if(window!==top||location.pathname!=='/test-seat')return

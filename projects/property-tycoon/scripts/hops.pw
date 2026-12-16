@@ -15,7 +15,7 @@ async page=>{
    for(let i=0;i<45;i++){
     const next=await run({method:'restart',seat:1,match:prev.matchId,body:{count:4}})
     const seat=next.data.actor
-    const before=await run({method:'view',seat})
+    const before=await run({method:'act',seat,match:next.matchId,body:{action:{type:'start',limit:0},window:next.window,commandId:crypto.randomUUID()}})
     const roll=await run({method:'act',seat,match:next.matchId,body:{action:{type:'roll'},window:before.window,commandId:crypto.randomUUID()}})
     prev=roll
     if(roll.data.phase!=='purchase'||roll.data.track.length>8||roll.data.track.length<4)continue

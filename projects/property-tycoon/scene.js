@@ -1,5 +1,5 @@
 import {advanceHop} from './playback.js'
-import {board,player,living,money,settings,activeSeat} from './table.js'
+import {roads,roadEvent,roadOf,board,player,living,money,settings,activeSeat} from './table.js'
 import {selectedRole,paints} from './characters.js'
 import {doll} from './dolls.js'
 import {renderer,batch} from './render.js'
@@ -59,6 +59,12 @@ export function scene(panel,portraits){
     houses(lots,v)
     spaces.forEach((el,i)=>{
       const l=s.lands[i]
+      const event=board[i].price&&roadEvent(s,i)
+      el.classList.toggle('seal',event?.kind==='seal')
+      el.classList.toggle('boom',event?.kind==='boom')
+      const title=event?roads[roadOf[i]]+'区 · '+(event.kind==='seal'?'停租':'双租')+'至第 '+event.until+' 回合':''
+      el.title=title
+      if(board[i].price)el.querySelector('small').textContent=event?(event.kind==='seal'?'停租':'双租'):money(board[i].price)
       el.classList.toggle('owned',!!l.owner)
       el.classList.toggle('mortgage',l.mortgaged)
       el.querySelector('i')?.remove()

@@ -1,4 +1,5 @@
-import {board,player,living,money,titles,activeSeat,nameOf,colorOf,districts,liquid,settings,cards,decks,describeCard,canBid,canOffer,utilityRate} from './table.js'
+import {targets} from './events.js'
+import {buildReason,roadEvent,roads,roadLots,roadLabel,rent,board,player,living,money,titles,activeSeat,nameOf,colorOf,districts,liquid,settings,cards,decks,describeCard,canBid,canOffer} from './table.js'
 import {make,button,$,bridge,toast} from './ui.js'
 import {panels} from './panels.js'
 import {animate,showDice,audioSwitch,fly,reduce,reduceMotion,cue} from './motion.js'
@@ -36,7 +37,7 @@ function people(){
     if(me()===p.seat)line.append(make('em','','我'))
     const spot=stat.out?'已破产':stat.jail!==null?'在押':titles(s,p.seat).length+' 张地契'+(stat.passes.length?' · 卡 × '+stat.passes.length:'')
     const balance=make('b','balance',stat.out?'—':money(stat.cash))
-    info.append(line,balance,make('small','',spot))
+    info.append(line,balance,make('small','',stat.slow&&!stat.out?'乌龟 · 还剩 '+stat.slow+' 次':spot))
     el.append(face,info)
     if(p.seat===current)el.append(icon('crown'))
     el.title=p.name+' · '+r.name+' · '+board[stat.at].name+' · '+spot
@@ -44,7 +45,13 @@ function people(){
   }
   const active=parent.querySelector('.selected')
   if(active&&active.offsetLeft+active.clientWidth>parent.offsetWidth)parent.scrollLeft=active.offsetLeft+active.clientWidth-parent.offsetWidth+8
-  $('#turns').textContent='第 '+s.turns+' 回合'
+  const alerts=$('#streets')
+  alerts.replaceChildren()
+  for(const [r,side] of roads.entries()){
+    const effect=roadEvent(s,roadLots[r][0])
+    if(effect)alerts.append(button(side+'区'+roadLabel(s,effect),()=>panel.news('news'),effect.kind))
+  }
+  $('#turns').textContent=s.phase==='mode'?'开局设置':(s.limit?s.round+'/'+s.limit+'轮 · ':'')+s.turns+'回合'
 }
 function prompt(){
   const s=v.data,who=activeSeat(s),you=who===me()&&v.canAct
@@ -58,6 +65,14 @@ function prompt(){
   let title=name(who),msg=''
   const tail=(text)=>{title+=' · '+text}
   switch(s.phase){
+    case 'mode':
+      title=you?'选择本局玩法':name(who)+' 正在选择玩法'
+      msg='经典玩到只剩一人。限期到点比总资产。'
+      if(you){
+        choice('经典开局',()=>act({type:'start',limit:0}),true)
+        choice('限期模式',panel.durationMenu)
+      }
+      break
     case 'roll':
       if(mover.jail!==null){
         tail('在监狱')
@@ -71,20 +86,29 @@ function prompt(){
         if(you)title='轮到你啦，'+name(who)
         else tail('准备掷骰')
         msg='现在在'+b.name+(you?'，掷骰出发吧！':'')
-        if(you)choice('掷骰子','roll',true)
+        if(mover.slow)msg='乌龟卡 · 每次走一格，还剩 '+mover.slow+' 次'
+        if(you)choice(mover.slow?'走一格':'掷骰子','roll',true)
       }
       break
     case 'end':
       tail(s.doubles?'双骰加掷':mover.jail!==null?'在监狱':'到达'+b.name)
       msg=s.log[0].replace(/@(\d+)/g,(_,n)=>name(Number(n)))
       if(you){
-        if(s.doubles)choice('再掷一次','roll',true)
-        else choice('结束回合','end',true)
+        const landed=s.buildAt===spot
+        const blocked=landed&&buildReason(s,who,spot)
+        if(landed){
+          const level=s.lands[spot].level
+          const multiplier=roadEvent(s,spot)?.kind==='boom'?2:1
+          msg=blocked||(roadEvent(s,spot)?.kind==='seal'?'路段停租，恢复后租金 '+money(b.rents[level+1])
+            :'租金 '+money(rent(s,spot))+' → '+money(b.rents[level+1]*multiplier))
+          if(!blocked)choice((level===4?'升酒店 ':'加盖 ')+money(b.build),()=>act({type:'build',at:spot}),true)
+        }
+        choice(s.doubles?'再掷一次':'结束回合',s.doubles?'roll':'end',!landed||!!blocked)
       }
       break
     case 'utility':
       title=b.name+(s.specialRent===spot?' · 水电巡检':' · 计租')
-      msg=name(who)+' 另掷两枚骰子，按点数 × '+utilityRate(s,spot)+' 计租'
+      msg=name(who)+' 另掷两枚骰子，按点数 × '+rent(s,spot,1)+' 计租'
       if(you)choice('掷骰计租','meter',true)
       break
     case 'rent':
@@ -114,32 +138,31 @@ function prompt(){
       break
     case 'auction':{
       const a=s.auction,min=Math.max(settings.openBid,a.price+1)
-      const inviting=a.supply&&!a.leader
-      title='竞拍 · '+(a.supply?(a.supply==='hotel'?'最后一栋酒店':'最后一栋房屋'):board[a.at].name)
+      title='竞拍 · '+board[a.at].name
       const bidder=canBid(s,me())&&v.canAct
-      msg=(inviting?'有人申请购买 · 参与竞拍 '+money(min)+' 起':a.leader?name(a.leader)+' 领先 '+money(a.price):'起拍 '+money(min))
+      msg=(a.leader?name(a.leader)+' 领先 '+money(a.price):'起拍 '+money(min))
       msg+='　'+name(bidder?me():who)+' 出价'
       if(bidder){
-        let target
-        if(a.supply){
-          target=make('select')
-          target.setAttribute('aria-label','建设位置')
-          for(const t of a.targets)if(t.seat===me())target.add(new Option(board[t.at].name,t.at))
-          box.append(target)
-        }
         const input=make('input')
         input.type='number';input.inputMode='numeric';input.min=min;input.max=player(s,me()).cash
         input.value=min;input.setAttribute('aria-label','竞拍金额')
         box.append(input)
-        choice('出价',()=>input.value&&input.checkValidity()?act({type:'bid',price:Number(input.value),...(target?{at:Number(target.value)}:{})}):toast('请输入有效报价'),true)
-        choice(inviting?'不参与':'退出','pass')
+        choice('出价',()=>input.value&&input.checkValidity()?act({type:'bid',price:Number(input.value)}):toast('请输入有效报价'),true)
+        choice('退出','pass')
       }
       break
     }
     case 'card':
       title=decks[cards[s.card].deck]+' · '+cards[s.card].title
       msg=describeCard(cards[s.card])
-      if(you)choice(cards[s.card].pass?'收下出狱卡':'执行卡片','reveal',true)
+      if(you){
+        const options=targets(s)
+        if(options?.length)choice('选择目标',()=>panel.news(cards[s.card].deck),true)
+        else{
+          if(options)msg='本次没有可用目标'
+          choice(options?'收起卡片':cards[s.card].pass?'收下出狱卡':'执行卡片','reveal',true)
+        }
+      }
       break
     case 'trade':
       title=me()===s.trade.other?name(s.trade.by)+' 想和你交易':name(s.trade.by)+' 提出交易'
@@ -155,8 +178,9 @@ function prompt(){
       }
       break
     case 'finished':
-      title=name(s.winner)+' 获胜'
-      msg='第 '+s.turns+' 回合结束 · 其余玩家均已破产'
+      title=s.winners.map(name).join('、')+(s.winners.length>1?' 并列获胜':' 获胜')
+      msg=living(s).length>1?'第 '+s.limit+' 轮结束 · 按总资产结算':'第 '+s.turns+' 回合结束 · 其余玩家均已破产'
+      choice('资产排行',panel.standings)
       choice('返回房间',link.back,true)
       break
   }
@@ -211,14 +235,14 @@ function say(line){
 function reaction(old){
   const s=v.data
   const sold=s.lands.findIndex((l,i)=>l.owner&&old.lands[i].owner!==l.owner)
-  const built=s.lands.findIndex((l,i)=>l.level>old.lands[i].level)
+  const built=s.lands.flatMap((l,i)=>l.level>old.lands[i].level?[i]:[])
   let kind=''
   if(sold>=0){
     fly(make('span','flyingDeed',board[sold].name),squares[sold],$('#player-'+s.lands[sold].owner))
     city.burst(sold,'buy')
     kind='buy'
   }
-  if(built>=0){kind='build';city.burst(built,'build')}
+  for(const i of built){kind='build';city.burst(i,'build')}
   for(const p of s.players){
     const delta=p.cash-player(old,p.seat).cash
     if(!delta)continue
@@ -250,7 +274,7 @@ function reaction(old){
   else if(s.track.length&&board[at].kind==='parking')say('歇一会儿，停车免费！')
   else if(line)say(line)
   if(kind==='buy')toast(name(s.lands[sold].owner)+' 拿到了「'+board[sold].name+'」地契')
-  if(kind==='build')toast(board[built].name+' 建好啦！')
+  if(kind==='build')toast(built.length===1?board[built[0]].name+' 建好啦！':built.length+' 块地产已加盖')
   if(old.phase==='trade'&&s.phase!=='trade')toast(s.log[0].replace(/@(\d+)/g,(_,n)=>name(Number(n))))
   city.setMood(kind==='sad'?'sad':['card','trade'].includes(kind)?'wow':'happy')
 }

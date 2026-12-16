@@ -1,4 +1,5 @@
-import {board,groups,player,titles,controls,liquid,settings,canBid,canOperate,canOffer,rent,transferable} from './table.js'
+import {targets} from './events.js'
+import {board,cards,roadLots,roadEvent,buildingBlock,groups,player,titles,controls,liquid,settings,canBid,canOperate,canOffer,rent,transferable} from './table.js'
 
 // The only dynamic input is a projected table. Card order and dice are never sampled.
 const family=i=>groups[board[i].g]
@@ -17,16 +18,36 @@ function worth(s,seat,i){
 function bid(s,p){
   const a=s.auction
   if(!canBid(s,p.seat))return {type:'pass'}
-  const i=a.supply?a.targets.filter(t=>t.seat===p.seat).map(t=>t.at)
-    .sort((x,y)=>yieldGain(s,y)-yieldGain(s,x))[0]:a.at
-  const value=a.supply?board[i].build+Math.round(yieldGain(s,i)*.6):worth(s,p.seat,i)
+  const value=worth(s,p.seat,a.at)
   const limit=Math.min(value,p.cash-Math.floor(reserve(s,p.seat)/2))
   if(limit<Math.max(settings.openBid,a.price+1))return {type:'pass'}
   const price=Math.min(limit,Math.max(settings.openBid,a.price+Math.ceil(value*.14)))
-  return a.supply?{type:'bid',price,at:i}:{type:'bid',price}
+  return {type:'bid',price}
 }
 function yieldGain(s,i){
   return board[i].rents[s.lands[i].level+1]-rent(s,i)
+}
+// Only public holdings and projected rents inform event choices.
+export function eventAction(s){
+  const c=cards[s.card],options=targets(s,c)
+  if(!options?.length)return {type:'reveal'}
+  const impact=i=>{
+    const l=s.lands[i],b=board[i]
+    if(c.effect==='worker')return yieldGain(s,i)
+    if(c.effect==='monster'||c.effect==='remove')
+      return b.rents[l.level]-b.rents[c.effect==='monster'?0:l.level-1]
+    if(c.effect==='angel'||c.effect==='boom'){
+      return roadLots[i].reduce((gain,j)=>{
+        const owner=s.lands[j].owner
+        if(!owner)return gain
+        const benefit=c.effect==='angel'?(buildingBlock(s,j)?0:yieldGain(s,j)):
+          rent(s,j,7)||(roadEvent(s,j)?.kind==='seal'?board[j].price/10:0)
+        return gain+(owner===s.turn?benefit:-benefit)
+      },0)
+    }
+    return player(s,i).cash
+  }
+  return {type:'reveal',target:options.sort((a,b)=>impact(b)-impact(a))[0]}
 }
 function invest(s,p){
   const budget=p.cash-reserve(s,p.seat)
@@ -41,14 +62,13 @@ function invest(s,p){
 }
 function raiseCash(s,p){
   if(liquid(s,p.seat)<s.debt.amount)return {type:'bankrupt'}
-  // Protect earning groups. Prefer pledging a low-yield isolated title,
-  // then sell evenly, including the hotel shortage fallback.
+  // Prefer the smallest rent loss per unit of cash raised.
   const options=[]
   for(const i of titles(s,p.seat)){
     const c=controls(s,p.seat,i),b=board[i],l=s.lands[i]
     if(c.mortgage)options.push({type:'mortgage',at:i,loss:rent(s,i,7)/b.loan})
     if(c.sell)options.push({type:'sell',at:i,loss:(rent(s,i)-b.rents[l.level-1])/(b.build/2)})
-    if(c.clearGroup)options.push({type:'clearGroup',at:i,loss:Infinity})
+    if(c.clearLot)options.push({type:'clearLot',at:i,loss:Infinity})
   }
   const {type,at}=options.sort((a,b)=>a.loss-b.loss)[0]
   return {type,at}
@@ -81,6 +101,7 @@ export function decide(s,seat){
   if(s.actor!==seat||s.winner!==null)return null
   const p=player(s,seat)
   switch(s.phase){
+    case 'mode':return {type:'start',limit:0}
     case 'trade':return reply(s,p)
     case 'auction':return bid(s,p)
     case 'debt':return raiseCash(s,p)
@@ -89,7 +110,7 @@ export function decide(s,seat){
       return {type:p.cash>=cost+reserve(s,seat)?'repay':'keep'}
     }
     case 'rent':return {type:canOperate(s,seat)?'claim':'waive'}
-    case 'card':return {type:'reveal'}
+    case 'card':return eventAction(s)
     case 'utility':return {type:'meter'}
     case 'purchase':{
       const cost=board[p.at].price

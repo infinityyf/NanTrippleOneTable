@@ -28,6 +28,7 @@ const check=(v,issue)=>{if(!v)throw Error(issue)}
 await page.setViewportSize({width:1440,height:868})
 await page.reload()
 await field(page,'.player').first().waitFor()
+if(await field(page,'body').getAttribute('data-phase')==='mode')await f(page).getByRole('button',{name:'经典开局'}).click()
 const count=await field(page,'.player').count()
 check([2,4,6].includes(count),'use a fresh 2, 4 or 6 player preview')
 const id=Number((await actor(page)).split('-')[1])
