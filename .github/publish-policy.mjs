@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { isDeepStrictEqual as same } from 'node:util'
 import { classify } from './classify.mjs'
 import { trustedBuild, standardRelease } from './trusted-review.mjs'
-import { actionsBot, capabilities } from '../tools/delivery/trust.js'
+import { actionsBot, capabilities, requiresOwner } from '../tools/delivery/trust.js'
 export const repo = 'infinityyf/NanTrippleOneTable'
 export const git = (...args) => execFileSync('git', args, { maxBuffer: 20 * 1024 * 1024 })
 export const str = (...args) =>
@@ -136,7 +136,7 @@ export function decide(pr, reviews, permissions, ownerOnly, allowBot = false) {
   }
   return null
 }
-export async function approval(pr, s, escalate = false, candidate = null) {
+export async function approval(pr, s, candidate = null) {
   if (!s || s.changes.length !== pr.changed_files || pr.base.repo.full_name !== repo) return null
   const reviews = await api('pulls/' + pr.number + '/reviews?per_page=100')
   const permissions = new Map()
@@ -155,10 +155,17 @@ export async function approval(pr, s, escalate = false, candidate = null) {
   const authors = JSON.parse(str('show', s.base + ':.github/game-authors.json'))
   const assigned = pr.user.id === pr.base.repo.owner.id || authors[s.id]?.includes(pr.user.id)
   const auto = classify(s.changes, s.before, assigned) === 'auto'
-  const ownerOnly = escalate || highRisk(s)
-  const ordinary = decide(pr, reviews, permissions, ownerOnly, auto)
-  if (ordinary || !candidate || ownerOnly || !standardRelease(s)) return ordinary
-  if (decide(pr, reviews, permissions, false, true) !== actionsBot) return null
+  return resolveApproval({ pr, s, reviews, permissions, auto, candidate, api })
+}
+
+export async function resolveApproval({ pr, s, reviews, permissions, auto, candidate, api }) {
+  const restricted = highRisk(s)
+  // An ordinary member review cannot authorize new capabilities, even for a trusted author.
+  const added = candidate && requiresOwner(capabilities(candidate.contract), capabilities(candidate.prior))
+  const ordinary = decide(pr, reviews, permissions, restricted || added, auto)
+  if (ordinary || !candidate || restricted || !standardRelease(s)) return ordinary
+  // Only the Actions approval can unlock the proof path. Ignore unrelated member approvals.
+  if (decide(pr, reviews, new Map(), false, true) !== actionsBot) return null
   const review = reviews.findLast(
     (r) => r.user.id === actionsBot && r.state === 'APPROVED' && r.commit_id === pr.head.sha,
   )
@@ -167,6 +174,7 @@ export async function approval(pr, s, escalate = false, candidate = null) {
   if (!runId || digest !== candidate.digest) return null
   const run = await api('actions/runs/' + runId)
   const proof = await trustedBuild({ pr, s, run, api, repo, prior: candidate.prior })
-  if (proof?.digest !== digest || proof.flags !== capabilities(candidate.contract)) return null
+  if (run.id !== Number(runId) || proof?.digest !== digest || proof.flags !== capabilities(candidate.contract))
+    return null
   return { reviewer: actionsBot, trustedAuthor: pr.user.id, proofRun: run.id }
 }
