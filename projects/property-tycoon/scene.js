@@ -1,7 +1,7 @@
 import {journey} from './atlas.js'
 import {night,premium} from './maps.js'
 import {landscape,animateMap} from './scenery.js'
-import {advanceHop} from './playback.js'
+import {advanceHop,pawnTile} from './playback.js'
 import {roads,roadEvent,mapOf,player,living,money,activeSeat} from './table.js'
 import {selectedRole,paints} from './characters.js'
 import {doll} from './dolls.js'
@@ -109,10 +109,10 @@ export function scene(panel,portraits){
     for(const item of stage.querySelectorAll('.space .pawn'))item.remove()
     pawns.clear()
     for(const stat of living(s)){
-      const p=person(stat.seat),el=button('',()=>{if(!ignore){greet(p.seat);panel.book(p.seat)}},'pawn')
+      const p=person(stat.seat),el=button('',()=>{if(!ignore){greet(p.seat);panel.deed(pawnTile(stat,trip))}},'pawn')
       el.dataset.role=role(p).id
       el.style.setProperty('--paint',paint(p))
-      el.setAttribute('aria-label',p.name+'的棋子 · '+role(p).name+' · 第'+p.seat+'席')
+      el.setAttribute('aria-label',p.name+'的棋子 · '+role(p).name+' · 第'+p.seat+'席，查看脚下地块')
       el.append(make('span','',String(p.seat)))
       if(!gl){
         const parent=spaces[stat.at]

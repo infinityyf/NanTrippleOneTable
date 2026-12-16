@@ -4,7 +4,7 @@ import {streetscape} from './buildings.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {needsControl,viewStream} from './seat.js'
-import {playback,advanceHop,hopTime} from './playback.js'
+import {playback,advanceHop,hopTime,pawnTile} from './playback.js'
 import {visibleFaces} from './dice.js'
 import {roles,selectedRole} from './characters.js'
 
@@ -15,6 +15,16 @@ function table(){
   return {gameId:'property-tycoon',matchId:'test-X',window:4,canAct:true,status:'active',players,
     me:players[0],data:{serial:3,turn:8,phase:'purchase',dice:[3,2]}}
 }
+test('点击棋子查看脚下地块，移动中跟随已落脚位置，不提前跳到终点',()=>{
+  const piece={seat:8,at:0},trip={seat:8,steps:[32,33,0],last:-1}
+  assert.equal(pawnTile(piece,null),0)
+  assert.equal(pawnTile(piece,trip),32)
+  trip.last=1
+  assert.equal(pawnTile(piece,trip),33)
+  assert.equal(pawnTile({seat:2,at:9},trip),9)
+  trip.last=2
+  assert.equal(pawnTile(piece,trip),0)
+})
 test('同名同头像也按席位判定接管，仅提示有待处理操作且无控制权的玩家',()=>{
   const v=table()
   v.data={players:v.players.map(p=>({seat:p.seat,out:false})),turn:2,phase:'roll'}

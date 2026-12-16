@@ -118,7 +118,8 @@ export function canOperate(s,seat){
   return !!p&&!p.out&&p.jail===null
 }
 const managementWindow=(s,seat)=>['roll','end','purchase'].includes(s.phase)||s.phase==='debt'&&s.debt.debtor===seat
-export const canOffer=(s,seat)=>managementWindow(s,seat)&&canOperate(s,seat)&&
+// Debt can make a different seat the active decision maker without passing the turn.
+export const canOffer=(s,seat)=>s.turn===seat&&managementWindow(s,seat)&&canOperate(s,seat)&&
   s.players.some(p=>p.seat!==seat&&canOperate(s,p.seat))
 export const passName=i=>'出狱卡 '+(cards.findIndex(c=>c.pass)===i?'Ⅰ':'Ⅱ')
 export const titles=(s,seat)=>s.lands.flatMap((l,i)=>l.owner===seat?[i]:[])

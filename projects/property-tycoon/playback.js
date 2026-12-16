@@ -31,6 +31,9 @@ export function playback(display){
     backlog:()=>pending.reduce((n,v)=>n+Number(!!v.data.track.length),0)}
 }
 
+// The snapshot already has the destination. Inspect the last tile shown during a hop.
+export const pawnTile=(piece,trip)=>trip?.seat===piece.seat?trip.steps[Math.max(0,trip.last)]:piece.at
+
 export const hopTime=375
 // Cap the amount of motion consumed by one rendered frame. A slow frame
 // must not swallow whole tiles. Only accelerate if more trips are queued.

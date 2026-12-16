@@ -14,6 +14,8 @@ main{isolation:isolate}
 #board,#world,#sparkle,#markers{position:absolute;inset:0;width:100%;height:100%}
 #board{touch-action:none;cursor:grab;overflow:hidden}
 #board:active{cursor:grabbing}
+/* Scaling a projected button also shifts its map coordinates on mouse down. */
+#board button{translate:none;scale:none}
 #sparkle,#markers{pointer-events:none;z-index:1}
 #markers{z-index:2}
 .space{position:absolute;left:0;top:0;width:calc(var(--unit)*.85);height:calc(var(--unit)*.64);border-radius:23%;display:flex;align-items:center;flex-direction:row;justify-content:center;gap:.32em;color:white;font-size:clamp(11px,calc(var(--unit)*.105),19px);white-space:nowrap;line-height:1.25;text-shadow:0 2px 2px #063467,1px 0 2px #063467,-1px -1px 1px #063467;transition:none;touch-action:none}

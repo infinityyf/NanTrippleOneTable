@@ -480,11 +480,12 @@ function reduce(s,{seat,action:a},toss){
   if(s.phase==='auction'){bid(s,seat,a);return {}}
   if(s.phase==='inherit'){inherit(s,seat,a.type);return {}}
   if(['mortgage','redeem','sell','build','clearLot'].includes(a.type)){manage(s,seat,a);return {}}
-  if(a.type==='offer'&&canOffer(s,seat)){
+  if(a.type==='offer'){
+    requireThat(canOffer(s,seat),seat!==s.turn?'只能在自己的回合发起交易':'当前不能发起交易')
     const {type,...offer}=a
     const proposal={...offer,by:seat,resume:s.phase}
     checkOffer(s,proposal)
-    if(seat===s.turn)s.offeredOn=s.turns
+    s.offeredOn=s.turns
     s.trade=proposal
     s.phase='trade'
     note(s,'@'+seat+' 向 @'+a.other+' 发起交易')
