@@ -10,6 +10,7 @@ import {createRoom} from './room.js'
 import {assets,roadLots,board,groups,rent,settings,stock,grid,player,START,JAIL,controls,cards,activeSeat,canBid,canOffer,nameOf,transferable} from './table.js'
 import {checkRoster,avatarIndex,playerTitle} from './identity.js'
 import {landmarks} from './landmarks.js'
+import './maps.test.js'
 const initial=(seats=[1,3,5])=>({...driver.setup({seats}),turn:1,phase:'roll',chooser:null})
 const attempt=(s,seat,type,extra={})=>run(driver,{op:'act',state:s,seats:s.players.map(p=>p.seat),seat,action:{type,...extra}})
 function play(s,seat,type,extra={}){

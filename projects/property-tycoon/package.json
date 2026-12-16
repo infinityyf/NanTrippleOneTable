@@ -9,7 +9,7 @@
   "scripts": {
     "pretest": "npm run build",
     "prestart": "npm run build",
-    "test": "node --test rules.test.js appearance.test.js maps.test.js",
+    "test": "node --test rules.test.js appearance.test.js",
     "build": "node build.js",
     "start": "node preview.js",
     "keygen": "node sign.js keygen",
