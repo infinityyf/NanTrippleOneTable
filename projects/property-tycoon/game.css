@@ -402,6 +402,41 @@ body[data-phase="mode"] #actions{max-width:57%}
 
 /* In list mode the WebGL canvas must never cover the grid's hit targets. */
 #board.flat #world{pointer-events:none}
+.cruiser{width:38px;color:#162651}
+#board[data-patrol] .pawn.acting span{top:0;transform:translate(-50%,-65%)}
+#board[data-patrol] .pawn.acting:before{display:none}
+.space b{pointer-events:auto}
+.placeName{text-decoration:underline dotted;text-underline-offset:3px;text-decoration-thickness:1.5px;cursor:help}
+button .placeName,label .placeName{cursor:inherit}
+.placeName:is(:hover,:focus-visible){background:#ffed83;color:#133967;text-shadow:none;border-radius:4px}
+#placeTip{position:fixed;z-index:12;pointer-events:none;width:min(247px,94vw);max-height:95dvh;overflow:hidden;color:var(--ink);background:linear-gradient(#e4f9ff,white);border:2px solid white;border-top:7px solid var(--district);padding:10px 14px 12px;border-radius:17px;box-shadow:0 4px #0c599c,0 10px 27px #00174470;font-size:13px;line-height:1.46}
+#placeTip header{display:flex;align-items:center;gap:10px;padding-bottom:6px;font-size:18px}
+#placeTip svg{width:39px;color:#173b68}
+#placeTip small{display:block;font-size:12px;color:#38638a}
+#placeTip>div{display:flex;justify-content:space-between;white-space:pre-line;gap:12px;padding:4px 0;border-top:1px solid #cde6f4}
+#placeTip b{text-align:right;max-width:70%;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#placeTip>div:last-child b{color:#007762}
+#throwRack{display:flex;align-items:center;gap:6px;padding:6px 0 3px}
+#throwRack strong{font-size:13px;color:#ffed9a;max-width:10em;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#throwRack button{gap:3px;flex:none;padding:3px 8px;font-size:12px;border-radius:12px;color:#112e59;background:linear-gradient(white,#b4edff);box-shadow:0 3px #2782c6}
+#throwRack svg{width:28px;height:28px;filter:drop-shadow(0 2px 1px #09254740)}
+#throwRack button:hover{background:linear-gradient(#fffccc,#ffc64e);box-shadow:0 3px #e9831a}
+.flatBadge{position:relative!important}
+.flatProp{position:absolute;width:32px;bottom:60%;left:0;color:#193355;z-index:3;pointer-events:none}
+.flatBadge.hit{outline:3px solid gold}
+#board[data-throw] .pawn.acting:before{display:none}
+#board[data-throw]:not(.flat) .space{visibility:hidden}
+@media(max-width:1100px),(max-height:540px){
+ .prompt:has(#throwRack:not([hidden])) #diceUnit{display:none}
+ .prompt:has(#throwRack:not([hidden])) .copy{grid-column:1/-1}
+ #throwRack{gap:4px}
+ #throwRack button{padding:4px 6px}
+ #throwRack strong{font-size:12px}
+ #throwRack svg{width:24px;height:24px}
+}
+@media(max-width:680px){
+ .prompt:has(#throwRack:not([hidden])) #actions{grid-column:1/-1;justify-content:flex-end}
+}
 #board.flat{padding-top:148px;scroll-padding-block:148px 160px}
 @media(max-width:680px){
   #board.flat{padding:168px 8px 240px;scroll-padding-block:168px 240px}

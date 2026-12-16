@@ -1,0 +1,155 @@
+async page=>{
+  const {origin,hostname}=new URL(page.url())
+  if(hostname!=='127.0.0.1')throw Error('local preview only')
+  const sample=await page.evaluate(async()=>(await (await fetch('/step',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({method:'view',seat:1})})).json()).view)
+  if(sample.data.map!=='city'||sample.players.length<2)throw Error('Open a fresh city preview first')
+  const p=await page.context().newPage(),errors=[],checks=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  p.setDefaultTimeout(9500)
+  try{
+    // Use the production client and SDK, feeding a deterministic public
+    // projection through the local MessageChannel. No host state is written.
+    await p.route(origin+'/lab.js',r=>r.fulfill({contentType:'text/javascript',body:`
+      addEventListener('message',e=>{
+        if(e.origin!==location.origin||e.data?.type!=='nan.ready')return
+        const ch=new MessageChannel()
+        e.source.postMessage({type:'nan.connect',sdk:1},location.origin,[ch.port2])
+        let current
+        window.sendView=view=>{current=view;ch.port1.postMessage({type:'view',view})}
+        ch.port1.onmessage=({data:{id,method,body}})=>{
+          if(method==='act')window.sent=body.action
+          ch.port1.postMessage({type:'reply',id,result:method==='view'?current:{}})
+        }
+      })
+    `}))
+    await p.addInitScript(()=>{
+      const connect=GainNode.prototype.connect
+      GainNode.prototype.connect=function(target,...rest){
+        if(target===this.context.destination){
+          const meter=this.context.createAnalyser(),samples=new Float32Array(1024)
+          connect.call(this,meter)
+          window.peak=0
+          setInterval(()=>{
+            meter.getFloatTimeDomainData(samples)
+            window.peak=Math.max(window.peak,...samples)
+          },15)
+        }
+        return connect.call(this,target,...rest)
+      }
+    })
+    await p.setViewportSize({width:1300,height:800})
+    await p.goto(origin)
+    await p.waitForFunction(()=>!!window.sendView)
+    const f=p.frameLocator('iframe'),body=f.locator('body'),rack=f.locator('#throwRack')
+    const snap=name=>p.screenshot({path:'output/playwright/tycoon10-'+name+'.png'})
+    const send=async v=>p.evaluate(v=>window.sendView(v),v)
+    const sound=async label=>{
+      const peak=await body.evaluate(()=>{const value=window.peak;window.peak=0;return value})
+      if(!(peak>.005))throw Error('silent '+label+' '+peak)
+      checks.push([label,peak.toFixed(3)])
+    }
+    let v=structuredClone(sample),s=v.data
+    v.window=10
+    Object.assign(s,{serial:9,phase:'end',actor:1,turn:1,chooser:null,track:[],dice:[3,4],log:['@1 向 @2 支付租金 ¥296','@1 到达明珠路','@2 购得榕巷'],paidRent:{from:1,to:2,amount:296}})
+    Object.assign(s.players[0],{role:'captain',at:33,cash:1204})
+    Object.assign(s.players[1],{role:'courier',at:15,cash:1796})
+    Object.assign(s.lands[33],{owner:2,level:2})
+    await send(v)
+    await rack.waitFor()
+    await f.locator('#decision .placeName').hover()
+    await f.locator('#placeTip').filter({hasText:'¥296'}).waitFor()
+    await snap('rent')
+    await f.locator('#history').click()
+    await f.locator('.entry .placeName').first().hover()
+    await f.locator('dialog #placeTip').filter({hasText:'林屿'}).waitFor()
+    await snap('history')
+    await f.locator('#close').click()
+    await f.locator('#news').click()
+    await f.locator('.price .placeName').filter({hasText:'明珠路'}).first().hover()
+    await f.locator('dialog #placeTip').filter({hasText:'明珠路'}).waitFor()
+    await f.locator('#close').click()
+    const bill=s.paidRent
+    for(const item of ['tomato','grenade','poop']){
+      if(item!=='tomato'){
+        v.window++;s.serial++;s.paidRent=bill
+        s.players[1].at=item==='grenade'?3:33
+        await send(v)
+        await rack.waitFor()
+      }
+      if(item==='poop'){
+        await p.setViewportSize({width:390,height:844})
+        await p.waitForTimeout(300)
+        await snap('mobile')
+      }
+      await rack.locator('[data-item='+item+']').click()
+      await p.waitForFunction(item=>window.sent?.item===item,item)
+      const act=await p.evaluate(()=>window.sent)
+      if(act.type!=='throwItem'||Object.keys(act).length!==2)throw Error('bad command')
+      await body.evaluate(()=>window.peak=0)
+      delete s.paidRent
+      s.lastThrow={fromAt:s.players[0].at,toAt:s.players[1].at,serial:++s.serial,item,from:1,to:2}
+      v.window++
+      await send(v)
+      await f.locator('#board[data-throw]').waitFor()
+      await rack.waitFor({state:'hidden'})
+      await f.locator('[data-throw-phase=flight]').waitFor()
+      if(await f.locator('#board canvas').count()!==2)throw Error('unexpected render surface')
+      await p.waitForTimeout(item==='tomato'?480:280)
+      await snap(item==='tomato'?'flight':item+'-flight')
+      await f.locator('[data-throw-phase=hit]').waitFor()
+      await p.waitForTimeout(155)
+      await snap(item)
+      await sound(item)
+      await f.locator('#board[data-throw]').waitFor({state:'detached'})
+      await send(v)
+      if(await f.locator('#board[data-throw]').count())throw Error('replay')
+    }
+    await p.setViewportSize({width:1300,height:800})
+    v.me={seat:null,id:'watch',avatar:0,name:'旁观者'}
+    v.canAct=false;v.window++;s.serial++;s.paidRent=bill
+    await send(v)
+    await f.locator('#summary').filter({hasText:'旁观中'}).waitFor()
+    if(await rack.isVisible())throw Error('spectator controls')
+    delete s.paidRent
+    s.lastThrow={fromAt:s.players[0].at,toAt:s.players[1].at,serial:++s.serial,item:'grenade',from:1,to:2}
+    v.window++
+    await send(v)
+    await f.locator('#board[data-throw]').waitFor()
+    await f.locator('#board[data-throw]').waitFor({state:'detached'})
+    v.me=v.players[0];v.canAct=true
+    function before(){
+      Object.assign(s.players[0],{at:21,jail:null})
+      Object.assign(s,{phase:'card',card:9,track:[],actor:1,turn:1})
+      v.window++;s.serial++
+    }
+    function arrest(){
+      Object.assign(s.players[0],{at:10,jail:0})
+      Object.assign(s,{phase:'end',card:null,track:[10],log:['@1 直接入狱，本回合结束']})
+      v.window++;s.serial++
+    }
+    before();await send(v)
+    await f.locator('#decision').filter({hasText:'入狱通知'}).waitFor()
+    await p.waitForTimeout(600)
+    await body.evaluate(()=>window.peak=0)
+    arrest();await send(v)
+    for(const phase of ['approach','board','drive','exit','leave']){
+      await f.locator('[data-patrol='+phase+']').waitFor()
+      if(phase==='board'||phase==='drive'){
+        await p.waitForTimeout(phase==='drive'?610:60)
+        await snap(phase)
+      }
+    }
+    await f.locator('#actions button').filter({hasText:'结束回合'}).waitFor()
+    await sound('patrol')
+    await snap('jail')
+    before();await send(v)
+    await f.locator('#decision').filter({hasText:'入狱通知'}).waitFor()
+    arrest();await send(v)
+    await f.locator('[data-patrol]').waitFor()
+    await f.locator('#skipMove').click()
+    await f.locator('#actions button').filter({hasText:'结束回合'}).waitFor()
+    if(await f.locator('[data-patrol]').count())throw Error('skip')
+    if(errors.length)throw Error(errors.join(' / '))
+    return {checks,errors}
+  }finally{await p.close()}
+}

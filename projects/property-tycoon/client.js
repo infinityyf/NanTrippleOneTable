@@ -2,7 +2,7 @@ import {auctionKey,bidEditor} from './auction.js'
 import {forecast,mayUse,harvest,supply,premium,winRule} from './maps.js'
 import {journey} from './atlas.js'
 import {targets} from './events.js'
-import {buildReason,roadEvent,roads,roadLabel,rent,mapOf,player,living,money,titles,activeSeat,nameOf,colorOf,liquid,settings,decks,describeCard,canBid,canOffer} from './table.js'
+import {buildReason,roadEvent,roads,roadLabel,rent,mapOf,player,living,money,titles,activeSeat,nameOf,colorOf,liquid,settings,decks,describeCard,canBid,canOffer,canThrow,throwItems} from './table.js'
 import {make,button,$,bridge,toast} from './ui.js'
 import {panels} from './panels.js'
 import {animate,showDice,audioSwitch,fly,reduce,reduceMotion,cue} from './motion.js'
@@ -12,6 +12,7 @@ import {selectedRole,roles,paints} from './characters.js'
 import {portraits} from './dolls.js'
 import {scene} from './scene.js'
 import {playback} from './playback.js'
+import {placeTips} from './place-tip.js'
 let v,animating=false
 const me=()=>v?.me.seat,get=()=>v,name=seat=>nameOf(v,seat)
 const can=()=>!!(v&&link.active()&&!player(v.data,me())?.out&&!animating)
@@ -20,6 +21,16 @@ const cast=portraits()
 const panel=panels({me,get,name,act,can,portraits:cast,reduce,toggle:()=>reduceMotion(!reduce()),hello:i=>cue('hello',i)})
 const city=scene(panel,cast)
 const squares=city.spaces
+const hidePlace=placeTips(get)
+const rack=$('#throwRack')
+for(const [item,label] of Object.entries(throwItems)){
+  const el=button(label,()=>act({type:'throwItem',item}))
+  el.prepend(icon(item))
+  el.dataset.item=item
+  rack.append(el)
+}
+const throwLabel=make('strong')
+rack.prepend(throwLabel)
 reduceMotion(reduce())
 for(const [id,symbol] of Object.entries({role:'paw',manage:'deeds',offer:'swap',news:'news',fund:'fund',camera:'camera',menu:'menu',history:'ledger',sound:'audio'}))
   $('#'+id).prepend(icon(symbol))
@@ -238,6 +249,11 @@ function locks(){
   const s=v.data
   $('#role').disabled=!can()
   $('#offer').disabled=!can()||!canOffer(s,me())
+  rack.hidden=animating||!v.canAct||v.status!=='active'||!canThrow(s,me())||!!link.status()
+  if(!rack.hidden){
+    throwLabel.textContent='扔给 '+name(s.paidRent.to)
+    for(const el of rack.querySelectorAll('button'))el.disabled=!can()
+  }
   const msg=$('#message')
   if(link.status()){msg.dataset.notice='1';msg.textContent=link.status()}
   else if(msg.dataset.notice&&!animating){delete msg.dataset.notice;prompt()}
@@ -311,11 +327,13 @@ function reaction(old){
   city.setMood(kind==='sad'?'sad':['card','trade'].includes(kind)?'wow':'happy')
 }
 function render(next,old){
+  hidePlace()
   const same=old?.matchId===next.matchId
   const stable=same&&next.me.id===old.me.id&&next.me.seat===old.me.seat&&old.status===next.status&&old.canAct===next.canAct&&JSON.stringify(old.players)===JSON.stringify(next.players)
   v=next
   const s=v.data,changed=same&&old.data.serial+1===s.serial
   const costume=stable&&old.data.serial===s.serial
+  const thrown=same&&s.lastThrow?.serial>old.data.serial&&!document.hidden
   city.sync(v)
   people()
   if(costume){
@@ -345,7 +363,17 @@ function render(next,old){
     animating=false
     document.body.classList.remove('rolling')
     prompt();locks()
-    if(changed)reaction(old.data)
+    if(changed&&s.lastThrow?.serial!==s.serial)reaction(old.data)
+  }
+  if(thrown){
+    const {from,to,item}=s.lastThrow
+    animating=true
+    $('#decision').textContent=name(from)+' 向 '+name(to)+' 扔了'+throwItems[item]
+    $('#message').textContent=''
+    $('#detail').hidden=true
+    $('#actions').replaceChildren()
+    city.toss(s.lastThrow,()=>{ready();timeline.finish()})
+    return true
   }
   if(changed&&(s.track.length||rolling&&!reduce())&&!document.hidden){
     animating=true
@@ -373,7 +401,9 @@ new ResizeObserver(([entry])=>{
 const timeline=playback(render)
 const link=bridge(timeline.push,locks,timeline.seek)
 $('#skipMove').onclick=city.skip
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&animating)timeline.seek()})
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden&&animating)timeline.seek()
+})
 $('#manage').onclick=()=>panel.book(me())
 $('#help').onclick=panel.rules
 $('#menu').onclick=panel.options
@@ -381,11 +411,16 @@ $('#history').onclick=panel.history
 for(const kind of Object.keys(decks))$('#'+kind).onclick=()=>panel.news(kind)
 $('#offer').onclick=()=>panel.trade()
 $('#role').onclick=panel.wardrobe
-$('#sound').onclick=()=>{
-  const mute=audioSwitch()
+function switchSound(manual){
+  const mute=audioSwitch(manual)
   $('#sound').title=mute?'开启音效':'关闭音效'
   $('#sound').setAttribute('aria-pressed',String(!mute))
-  toast(mute?'音效已关闭':'音效已开启')
+  if(manual)toast(mute?'音效已关闭':'音效已开启')
 }
+$('#sound').onclick=()=>switchSound(true)
+// Unlock Web Audio on the first gesture. An explicit mute always wins.
+document.addEventListener('click',e=>{
+  if(!e.target.closest('#sound'))switchSound(false)
+},{once:true,capture:true})
 $('#exit').onclick=()=>link.back()
 document.addEventListener('click',e=>{if(e.target.closest('button:not(#sound):not(:disabled)'))cue('tap')})

@@ -5,7 +5,7 @@ import {decide} from './bot.js'
 import {randomInt} from 'node:crypto'
 import {z} from 'zod'
 import {ensure} from './runtime.js'
-import {maps,maxTiles,mapOf,board,START,settings,cards,decks,rent,player,living,titles,controls,transferable,liquid,path,money,
+import {maps,maxTiles,mapOf,board,START,settings,throwItems,canThrow,cards,decks,rent,player,living,titles,controls,transferable,liquid,path,money,
   describeCard,activeSeat,canOperate,canOffer,canBid,roadEvent,roads,limits,ranking} from './table.js'
 import {roleIds} from './characters.js'
 const role=z.enum(roleIds)
@@ -18,7 +18,9 @@ const passes=z.array(cardId).max(2)
 const proposal={other:seat,give:list,take:list,pay:cash,ask:cash,giveCards:passes.optional(),takeCards:passes.optional(),redeem:list.optional()}
 const opt=(t,fields={})=>z.strictObject({type:z.literal(t),...fields})
 const mapId=z.enum(Object.keys(maps))
+const item=z.enum(Object.keys(throwItems))
 const action=z.discriminatedUnion('type',[
+  opt('throwItem',{item}),
   opt('chooseRole',{role}),opt('selectMap',{map:mapId}),opt('route',{via:z.boolean()}),opt('sellCrop'),opt('raiseTower'),opt('ticket',{steps:die}),
   opt('start',{map:mapId.optional(),limit:z.union([0,...limits].map(n=>z.literal(n)))}),
   ...['roll','end','buy','auction','pass','bankrupt','decline','cancel','bail','claim','waive','meter','keep','repay'].map(t=>opt(t)),
@@ -40,9 +42,11 @@ const view=z.strictObject({
   track:list,card:cardId.nullable(),doubles:z.int().min(0).max(2),meter:dice.nullable(),
   specialRent:index.optional(),
   claim:z.strictObject({owner:seat,amount:cash}).nullable(),
+  paidRent:z.strictObject({from:seat,to:seat,amount:cash}).optional(),
+  lastThrow:z.strictObject({from:seat,to:seat,fromAt:index,toAt:index,item,serial:z.int().positive()}).optional(),
   inherit:z.strictObject({seat,lots:list}).nullable(),
   trade:z.strictObject({...proposal,by:seat,resume:z.enum(phases)}).nullable(),
-  debt:z.strictObject({debtor:seat,to:z.int().min(0).max(12),amount:cash,reason:z.string(),resume:z.enum(['leave','inherit','collect','split']).optional()}).nullable(),
+  debt:z.strictObject({debtor:seat,to:z.int().min(0).max(12),amount:cash,reason:z.string(),resume:z.enum(['leave','inherit','collect','split','rent']).optional()}).nullable(),
   auction:z.strictObject({at:index,price:cash,leader:seat.nullable(),next:seat,passed:z.array(seat),queue:list,resume:z.enum(phases)}).nullable(),
   log:z.array(z.string().max(180)).max(60)
 })
@@ -85,6 +89,7 @@ function clockwise(s,after){
   return [...s.players.slice(i+1),...s.players.slice(0,i+1)].filter(p=>!p.out)
 }
 function next(s){
+  delete s.paidRent
   s.remaining=s.remaining.filter(id=>id!==s.turn&&!player(s,id).out)
   if(!s.remaining.length){
     if(s.limit&&s.round>=s.limit||wealthRace(s)&&ranking(s)[0].total>=5000)s.closing=true
@@ -145,6 +150,8 @@ function settle(s){
     note(s,'@'+debtor+' 向'+(to?' @'+to:'银行')+' 支付'+reason+' '+money(amount))
   }
   s.debt=null;s.phase='end'
+  // Only a settled rent invoice grants a throw, even when funded by a trade.
+  if(resume==='rent'&&amount>=settings.throwRent)s.paidRent={from:debtor,to,amount}
   if(resume==='leave'){p.jail=null;move(s,total(s.dice))}
   if(resume==='inherit')resumeInheritance(s)
   if(resume==='collect')collectNext(s)
@@ -164,6 +171,7 @@ function imprison(s){
   note(s,'@'+s.turn+' 直接入狱，本回合结束')
 }
 function roll(s,d){
+  delete s.paidRent
   const p=player(s,s.turn),pair=d[0]===d[1]
   s.buildAt=null
   if(p.slow&&p.jail===null){
@@ -538,6 +546,14 @@ function reduce(s,{seat,action:a},toss){
     case 'end/roll':
       requireThat(s.doubles,'本回合没有加掷机会')
       roll(s,toss());break
+    case 'end/throwItem':{
+      requireThat(canThrow(s,seat),'仅本次付清高额租金的玩家可以投掷一次')
+      const {from,to}=s.paidRent
+      delete s.paidRent
+      s.lastThrow={from,to,fromAt:p.at,toAt:player(s,to).at,item:a.item,serial:s.serial}
+      note(s,'@'+from+' 向 @'+to+' 扔了'+throwItems[a.item])
+      break
+    }
     case 'roll/bail':
       requireThat(p.jail!==null&&p.cash>=settings.bail,'未被关押或现金不足')
       p.cash-=settings.bail;p.jail=null
@@ -556,7 +572,7 @@ function reduce(s,{seat,action:a},toss){
       requireThat(canOperate(s,owner),'在押期间不能收租')
       delete s.specialRent
       s.claim=null
-      charge(s,amount,owner,'租金');break
+      charge(s,amount,owner,'租金','rent');break
     }
     case 'rent/waive':
       note(s,'@'+seat+' 未收取本次租金')

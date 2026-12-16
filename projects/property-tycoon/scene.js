@@ -8,6 +8,9 @@ import {doll} from './dolls.js'
 import {renderer,batch} from './render.js'
 import {inlays,tiles,houses} from './city.js'
 import {effects} from './effects.js'
+import {patrolCar,patrolRoute} from './patrol.js'
+import {drawThrow,throwPath,throwFrame,throwPose} from './throws.js'
+import {icon} from './icons.js'
 import {reduce,cue} from './motion.js'
 import {make,button,$} from './ui.js'
 const {sin,cos,PI}=Math
@@ -26,6 +29,7 @@ export function scene(panel,portraits){
     if(heroPerson.seat===seat)setMood('hello')
   }
   const c={scale:0,y:0},pawns=new Map(),spaces=[]
+  let shot
   const base=()=>player(v.data,v.data.turn).at
   const paint=p=>paints[v.players.indexOf(p)]
   const person=s=>v.players.find(p=>p.seat===s)
@@ -94,7 +98,7 @@ export function scene(panel,portraits){
       el.classList.toggle('seal',event?.kind==='seal')
       el.classList.toggle('boom',event?.kind==='boom')
       const title=event?roads[roadOf[i]]+'区 · '+(event.kind==='seal'?'停租':'双租')+'至第 '+event.until+' 回合':''
-      el.title=title||(boost>1?'地租 ×'+boost:'')
+      el.setAttribute('aria-description',title||(boost>1?'地租 ×'+boost:''))
       if(board[i].price)el.querySelector('small').textContent=event?(event.kind==='seal'?'停租':'双租'):money(board[i].price)+(boost>1?' ×'+boost:'')
       el.classList.toggle('owned',!!l.owner)
       el.classList.toggle('mortgage',l.mortgaged)
@@ -151,7 +155,7 @@ export function scene(panel,portraits){
   $('#recenter').onclick=()=>focus(true)
   $('#camera').onclick=()=>{overview=!overview;focus()}
   stage.onpointerdown=e=>{
-    if(!gl||!v||e.button!==0||overview||trip)return
+    if(!gl||!v||e.button!==0||overview||trip||shot)return
     ignore=false
     drag={x:e.clientX,y:e.clientY,a:c.x,b:c.z,id:e.pointerId}
   }
@@ -170,6 +174,56 @@ export function scene(panel,portraits){
     focus()
     flatStep(seat,steps[0])
     trip={steps,seat,begin,done,backlog,time:begin,progress:0,last:-1}
+    if(steps.length>1&&steps.at(-1)===map.JAIL&&player(v.data,seat).jail===0){
+      trip.patrol=patrolRoute(map,steps.at(-2))
+      trip.ms=0
+    }
+  }
+  function toss(event,done){
+    const path=throwPath(event,map)
+    shot={path,done,ms:0,time:performance.now()}
+    stage.dataset.throw=event.item
+    drag=null
+    if(!gl){
+      const badge=seat=>stage.querySelector('.flatBadge[data-seat="'+seat+'"]')
+      shot.source=badge(event.from)
+      shot.target=badge(event.to)
+      shot.prop=icon(event.item)
+      shot.prop.classList.add('flatProp')
+      shot.source?.append(shot.prop)
+    }
+  }
+  function clearThrow(){
+    shot?.prop?.remove()
+    shot?.target?.classList.remove('hit')
+    delete stage.dataset.throw
+    delete stage.dataset.throwPhase
+    shot=null
+  }
+  function throwing(now){
+    if(!shot)return
+    const {path,done,source,target,prop}=shot
+    const quiet=reduce()
+    shot.ms+=Math.max(0,Math.min(85,now-shot.time))
+    shot.time=now
+    if(shot.ms>=(quiet?850:path.duration)){
+      clearThrow()
+      done()
+      return
+    }
+    const frame=throwFrame(path,quiet?path.duration-700:shot.ms)
+    shot.frame=frame
+    if(frame.phase!==stage.dataset.throwPhase){
+      stage.dataset.throwPhase=frame.phase
+      if(frame.phase==='flight')cue('throw')
+      if(frame.phase==='hit')cue(path.item)
+    }
+    if(!gl&&source&&target){
+      const a=source.getBoundingClientRect(),b=target.getBoundingClientRect()
+      const {f,hit}=frame
+      prop.style.transform='translate('+((b.left-a.left)*f)+'px,'+((b.top-a.top)*f-98*f*(1-f))+'px) rotate('+(f*720)+'deg)'
+      target.classList.toggle('hit',hit>0)
+    }
   }
   function setMood(kind,duration=1650){
     if(kind==='hello')hello=performance.now()+duration
@@ -185,14 +239,64 @@ export function scene(panel,portraits){
     spaces[index].classList.add('here')
     spaces[index].append(badge)
   }
+  const cruiser=icon('patrol')
+  cruiser.classList.add('cruiser')
+  function clearRide(){
+    cruiser.remove()
+    delete stage.dataset.patrol
+  }
+  function escort(now,dt,quiet){
+    const {patrol,seat}=trip
+    trip.ms+=Math.min(85,dt)*(quiet?4:trip.backlog()?1.55:1)
+    if(trip.ms>=patrol.duration)return
+    // Reduced motion shows two stationary stops instead of a fast camera sweep.
+    const progress=quiet?(trip.ms<patrol.duration/2?740:patrol.duration-640):trip.ms
+    const r=patrol.sample(progress,c.yaw??0)
+    if(stage.dataset.patrol!==r.phase){
+      stage.dataset.patrol=r.phase
+      document.body.classList.remove('rolling')
+      $('#skipMove').hidden=false
+      $('#decision').textContent=person(seat).name+' · 警车押送'
+      $('#points').textContent='入狱'
+      $('#message').textContent={
+        approach:'警车赶来接人',board:'上车，准备出发',drive:'警车正在驶往监狱',exit:'到达监狱，准备下车',leave:'已送达监狱'
+      }[r.phase]
+      if(r.phase==='board'||r.phase==='exit'||quiet&&r.phase==='leave')cue('door')
+      if(quiet&&r.phase==='board')cue('siren')
+      if(r.phase==='drive')cue('engine')
+    }
+    if((r.phase==='approach'||r.phase==='drive')&&now>=(trip.siren??0)){
+      cue('siren')
+      trip.siren=now+530
+    }
+    trip.current=r.index
+    if(!gl){
+      flatStep(seat,r.index)
+      spaces[r.index].prepend(cruiser)
+    }
+    return {...r,seat,ride:r,jump:r.hop,lean:0,squash:0}
+  }
   function movement(now){
     if(!trip)return
     const {steps,begin,seat,done}=trip,n=steps.length-1
     if(!trip.skip&&now<begin&&!n)return
     const quiet=reduce()
+    const dt=Math.max(0,now-trip.time)
     if(now>=begin){
-      trip.progress=advanceHop(trip.progress,now-trip.time,trip.backlog(),quiet)
+      trip.progress=advanceHop(trip.progress,dt,trip.backlog(),quiet)
       trip.time=now
+    }
+    // Replace only the final forced jump. The walk to an arrest square
+    // still plays in full. Cards and triple doubles start at the pawn.
+    if(trip.patrol&&(trip.skip||now>=begin&&trip.progress>=n-1)){
+      if(!trip.skip){
+        const ride=escort(now,dt,quiet)
+        if(ride)return ride
+      }
+      clearRide()
+      trip.patrol=null
+      trip.current=map.JAIL
+      trip.progress=n
     }
     const elapsed=trip.skip?n:Math.min(n,trip.progress),k=Math.floor(elapsed),f=elapsed-k
     if(k>trip.last&&(now>=begin||trip.skip)){
@@ -204,7 +308,7 @@ export function scene(panel,portraits){
         $('#decision').textContent=person(seat).name+' 出发啦'
         const dice=v.data.dice
         if(dice)$('#points').textContent='合计 '+(dice[0]+dice[1])+' 点'
-        $('#message').textContent='第 '+(k+1)+' / '+n+' 步　'+board[steps[k+1]].name
+        $('#message').textContent='第 '+(k+1)+' / '+(trip.patrol?n-1:n)+' 步　'+board[steps[k+1]].name
         cue('hop',k)
       }else if(n){
         $('#skipMove').hidden=true
@@ -240,22 +344,34 @@ export function scene(panel,portraits){
     const top=portrait?143:short?41:62,bottom=portrait?214:short?76:122
     const width=w-right,height=Math.max(80,h-Math.max(bottom,barHeight+18)-top)
     const yaw=overview?(portrait?PI/2:0):-.53
-    const tilt=overview?.95:.692
+    const targetTilt=overview ? .95 : shot ? .91 : .692
+    const tilt=reduce()||!c.scale?targetTilt:c.tilt+(targetTilt-c.tilt)*(1-Math.exp(-dt/106))
     const spanX=Math.max(...positions.map(([x])=>Math.abs(x)))*2+1.32
     const spanZ=Math.max(...positions.map(([,z])=>Math.abs(z)))*2+1.32
-    const u=Math.max(12,overview?(portrait?Math.min((width-20)/spanZ,(height-20)/(spanX*.873)):Math.min((width-24)/spanX,(height-37)/(spanZ*.894))):
+    let u=Math.max(12,overview?(portrait?Math.min((width-20)/spanZ,(height-20)/(spanX*.873)):Math.min((width-24)/spanX,(height-37)/(spanZ*.894))):
       Math.min(width/(portrait?3.82:7.85),height/(portrait?3.66:3.67)))
     const aim=m?.aim??positions[v.data.auction?.at??base()]
-    const [x,z]=overview?[0,0]:pan??[aim[0]*(portrait?.93:.853),aim[1]*(aim[1]<0?.976:portrait?.868:.735)]
-    const f=reduce()||!c.scale||pan||trip?.skip?1:1-Math.exp(-dt/(m?61:158))
-    Object.assign(c,{w,h,cx:width*.51,cy:top+height*(overview&&!portrait?.51:.535),yaw,tilt,cos:cos(yaw),sin:sin(yaw),
+    let [x,z]=overview?[0,0]:pan??[aim[0]*(portrait?.93:.853),aim[1]*(aim[1]<0?.976:portrait?.868:.735)]
+    let cy=top+height*(overview&&!portrait?.51:.535)
+    if(shot){
+      const path=shot.path
+      x=path.x;z=path.z
+      const across=Math.abs(path.dx*cos(yaw)-path.dz*sin(yaw))
+      const depth=Math.abs(path.dx*sin(yaw)+path.dz*cos(yaw))*sin(tilt)
+      const high=Math.max(depth*.5+1.84,(path.height+1.1)*cos(tilt)+depth*.25+.62)
+      const low=depth*.5+1.05
+      u=Math.min(width/(across+3.5),height/(high+low),width/(portrait?3.9:6.5))
+      cy=top+height*.5+(high-low)*u*.5
+    }
+    const f=reduce()||!c.scale||pan&&!shot||trip?.skip?1:1-Math.exp(-dt/(shot?96:m?.ride?38:m?61:158))
+    Object.assign(c,{w,h,cx:width*.51,cy:(c.cy??cy)*(1-f)+cy*f,yaw,tilt,cos:cos(yaw),sin:sin(yaw),
       x:(c.x??x)*(1-f)+x*f,z:(c.z??z)*(1-f)+z*f,scale:c.scale*(1-f)+u*f})
     const dpr=Math.min(devicePixelRatio,portrait?1.8:1.35,Math.sqrt(2300000/(w*h)))
     const cw=Math.round(w*dpr),ch=Math.round(h*dpr)
     if(canvas.width!==cw||canvas.height!==ch){
       fx.width=canvas.width=cw;fx.height=canvas.height=ch
     }
-    const token=[w,h,height,c.x.toFixed(4),c.z.toFixed(4),c.scale.toFixed(3),overview,m?.index??v.data.auction?.at??base()].join()
+    const token=[w,h,height,c.x.toFixed(4),c.z.toFixed(4),c.scale.toFixed(3),c.tilt.toFixed(4),c.cy.toFixed(2),overview,m?.index??v.data.auction?.at??base()].join()
     if(token===lastMap)return
     lastMap=token
     stage.classList.toggle('wide',overview)
@@ -272,33 +388,46 @@ export function scene(panel,portraits){
   }
   function actors(m,t,now){
     const s=v.data,add=moving.group()
+    const path=shot?.path
+    const atOf=p=>p.seat===path?.from?path.fromAt:p.seat===path?.to?path.toAt:p.at
+    let origin,destination
+    if(m?.ride)patrolCar(moving,m.ride,t,reduce())
     const group=new Map()
     for(const p of living(s)){
-      if(!group.has(p.at))group.set(p.at,[])
-      if(p.seat!==m?.seat)group.get(p.at).push(p.seat)
+      const at=atOf(p)
+      if(!group.has(at))group.set(at,[])
+      if(p.seat!==m?.seat)group.get(at).push(p.seat)
     }
     const current=m?.seat??activeSeat(s)
+    const side=path&&(Math.sign(path.dx*c.cos-path.dz*c.sin)||
+      Math.sign(group.get(path.toAt)?.indexOf(path.to)-group.get(path.fromAt)?.indexOf(path.from))||1)
     for(const [seat,marker]of pawns){
-      const p=person(seat),self=current===seat,at=player(s,seat).at,all=group.get(at),n=all.length,idx=all.indexOf(seat)
+      const p=person(seat),self=current===seat,at=atOf(player(s,seat)),all=group.get(at),n=all.length,idx=all.indexOf(seat)
       const movingNow=m?.seat===seat
-      const scale=movingNow||n===1?(overview?.69:.99):n===2?.76:n===3?.577:n>=5?.51:.57
+      const scale=movingNow||n===1?(overview&&!shot ? .69 : .99):n===2?.76:n===3?.577:n>=5?.51:.57
       const back=n>=4&&idx<Math.floor(n/2),count=n<4?n:back?Math.floor(n/2):Math.ceil(n/2)
       const dx=movingNow?0:(idx-(n>=4&&!back?Math.floor(n/2):0)-(count-1)*.5)*scale*.91
       const dz=movingNow?0:(n>=4?(back?-.49:.39):s.lands[at].level?.22:0)
       const x=movingNow?m.x:positions[at][0]+dx*c.cos+dz*c.sin,z=movingNow?m.z:positions[at][1]-dx*c.sin+dz*c.cos
-      const y=movingNow?m.lift:0
+      const pose=path?throwPose(path,shot.frame,seat,side):null
+      const y=movingNow?m.lift:pose?.jump*.29||0
       const [px,py]=project(x,y,z)
       marker.hidden=px<-c.scale||px>c.w+c.scale||py<0||py>c.h+c.scale
       if(marker.hidden)continue
-      const size=scale*(self?1.06:1)
+      const aboard=movingNow&&m.ride?m.aboard:0
+      const size=scale*(self?1.06:1)*(1-.34*aboard)
+      if(seat===path?.from)origin={x,y,z,size}
+      if(seat===path?.to)destination={x,y,z,size}
       const waving=greetings.get(seat)>now&&!movingNow
-      const activeMood=waving?'happy':self&&emotionEnd>now?mood:''
-      add('shade','#051845',x,.012,z,.51*size,1,.41*size,0,0,0,-5.69+y*.35)
-      add('tube',paint(p),x,.042,z,.337*size,.043,.337*size)
-      add('hoop',self?'#fff894':'#fffaff',x,.085,z,.34*size,.024,.34*size,0,0,0,1)
-      if(self)add('hoop','#ffcf28',x,.032,z,.473*size+.031*sin(t*5),.018,.473*size+.031*sin(t*5),0,0,0,1)
+      const activeMood=movingNow&&m.ride?'sad':waving?'happy':self&&emotionEnd>now?mood:''
+      if(aboard<.45){
+        add('shade','#051845',x,.012,z,.51*size,1,.41*size,0,0,0,-5.69+y*.35)
+        add('tube',paint(p),x,.042,z,.337*size,.043,.337*size)
+        add('hoop',self?'#fff894':'#fffaff',x,.085,z,.34*size,.024,.34*size,0,0,0,1)
+        if(self)add('hoop','#ffcf28',x,.032,z,.473*size+.031*sin(t*5),.018,.473*size+.031*sin(t*5),0,0,0,1)
+      }
       doll(moving,p,role(p),paint(p),{x,y:y+.09,z,size,yaw:c.yaw,look:c.tilt*.81,t,
-        mood:activeMood,wave:waving&&!reduce()?1:0,...movingNow?{jump:m.jump,squash:m.squash,lean:m.lean}:{}})
+        mood:activeMood,wave:waving&&!reduce()?1:0,...movingNow?{jump:m.jump,squash:m.squash,lean:m.lean}:pose})
       marker.classList.toggle('acting',self)
       marker.classList.toggle('back',back&&!movingNow)
       marker.classList.toggle('crowd',n>=4&&!movingNow)
@@ -306,26 +435,30 @@ export function scene(panel,portraits){
       marker.style.height=Math.round(c.scale*size*1.22)+'px'
       marker.style.width=Math.round(c.scale*size*.76)+'px'
     }
+    if(origin&&destination)drawThrow(moving,path,shot.frame,c,origin,destination)
   }
   function draw(now){
     frame=requestAnimationFrame(draw)
     const dt=now-last
-    if(!v||document.hidden||dt<(trip||drag?12:reduce()?75:24))return
+    if(!v||document.hidden||dt<(trip||drag||shot?12:reduce()?75:24))return
     last=now
     const t=reduce()?0:now*.001
+    throwing(now)
     const m=movement(now)
+    // Finishing a queued trip can start a throw synchronously.
+    if(shot&&!shot.frame)throwing(now)
     if(gl){
       camera(m,dt)
       moving.reset()
       animateMap(moving,t,c,map,v.data)
       actors(m,t,now)
       gl.draw(c,t,[...environment,path,lots,moving])
-      particle.render(c,project,t,now)
+      particle.render(c,project,t,now,m?.ride)
     }
     if((!lastHero||!reduce()&&now-lastHero>77)&&heroCanvas instanceof HTMLCanvasElement){
       portraits.draw(heroCanvas,heroPerson,role(heroPerson),paint(heroPerson),false,t,emotionEnd>now?mood:'',hello>now&&!reduce()?1:0)
       lastHero=now
     }
   }
-  return {spaces,sync,move,burst,setMood,greet,focus,skip:()=>{if(trip)trip.skip=true},cancel:()=>{trip=null}}
+  return {spaces,sync,move,toss,burst,setMood,greet,focus,skip:()=>{if(trip)trip.skip=true},cancel:()=>{trip=null;clearRide();clearThrow()}}
 }

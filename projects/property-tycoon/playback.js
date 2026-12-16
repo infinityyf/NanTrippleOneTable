@@ -32,7 +32,7 @@ export function playback(display){
 }
 
 // The snapshot already has the destination. Inspect the last tile shown during a hop.
-export const pawnTile=(piece,trip)=>trip?.seat===piece.seat?trip.steps[Math.max(0,trip.last)]:piece.at
+export const pawnTile=(piece,trip)=>trip?.seat===piece.seat?(trip.current??trip.steps[Math.max(0,trip.last)]):piece.at
 
 export const hopTime=375
 // Cap the amount of motion consumed by one rendered frame. A slow frame

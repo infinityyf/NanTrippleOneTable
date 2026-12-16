@@ -21,10 +21,20 @@ export function effects(canvas){
     bursts.push({at,kind,time:performance.now()})
     if(bursts.length>10)bursts.shift()
   }
-  function render(c,project,t,now){
+  function render(c,project,t,now,ride){
     const {w,h,scale:u}=c
     g.setTransform(canvas.width/w,0,0,canvas.height/h,0,0)
     g.clearRect(0,0,w,h)
+    if(ride&&!reduce()){
+      const side=Math.sign(sin(t*16)),{heading,carX,carZ}=ride
+      const [x,y]=project(carX+.16*side*cos(heading)+.15*sin(heading),.86,carZ-.16*side*sin(heading)+.15*cos(heading))
+      const glow=g.createRadialGradient(x,y,0,x,y,.44*u)
+      glow.addColorStop(0,'#ffffff')
+      glow.addColorStop(.24,side>0?'#54deffdd':'#ff373ddd')
+      glow.addColorStop(1,side>0?'#008bff00':'#ff192000')
+      ellipse(g,x,y,.44*u,.44*u,glow)
+      star(g,x,y,.16*u,'#ffffff')
+    }
     // Gilded glints around the centrepiece.
     const [cx,cy]=project(0,.51,.81)
     for(let i=0;i<9;i++){

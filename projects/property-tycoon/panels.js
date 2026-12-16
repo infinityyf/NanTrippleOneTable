@@ -3,7 +3,8 @@ import {forecast,supply,premium,winRule,floorValue} from './maps.js'
 import {featureText,journey} from './atlas.js'
 import {make,button,$,toast} from './ui.js'
 import {targets,targetName} from './events.js'
-import {limits,ranking,mapOf,maps,roadEvent,roadLabel,roads,buildReason,controls,player,rent,stock,titles,money,railRents,living,settings,transferable,describeCard,decks,passName,utilityRate,canOperate,canOffer} from './table.js'
+import {limits,ranking,mapOf,maps,roadEvent,roadLabel,roads,buildReason,controls,player,stock,titles,money,railRents,living,settings,transferable,describeCard,decks,passName,canOperate,canOffer} from './table.js'
+import {housing,rentText,stopText} from './places.js'
 import {animate} from './motion.js'
 import {model} from './buildings.js'
 import {icon,symbolFor} from './icons.js'
@@ -17,15 +18,6 @@ const priceRow=(key,value)=>{
   const row=make('div','price')
   row.append(make('span','',key),make('strong','',value))
   return row
-}
-export const housing=n=>n===5?'酒店':n?'房屋 × '+n:'空地'
-function rentText(s,i){
-  const {board}=mapOf(s)
-  const e=roadEvent(s,i)
-  if(e?.kind==='seal')return '路段查封 · 免租'
-  if(s.lands[i].owner&&!canOperate(s,s.lands[i].owner))return '业主在押 · 免租'
-  if(!s.lands[i].mortgaged&&s.lands[i].owner&&board[i].kind==='utility')return '骰点 × '+utilityRate(s,i)*(e?.kind==='boom'?2:1)
-  return money(rent(s,i))
 }
 const label={build:'建设',sell:'卖出建筑',mortgage:'抵押',redeem:'赎回',clearLot:'整座售回'}
 function expandable(items){
@@ -48,7 +40,7 @@ export function panels(ctx){
     label()
     motion.onclick=()=>{ctx.toggle();label()}
     sheet.append(button('地图玩法',mapGuide),button('查看资产排行',standings))
-    sheet.append(text('拖动棋盘可以看远处的街区，点「全图」查看完整路线。点棋子可以看玩家，点地块可以看地契。'))
+    sheet.append(text('拖动棋盘可以看远处的街区，点「全图」查看完整路线。悬停在地名上可查看摘要，点棋子或地块可看详情。'))
   }
   function history(){
     open('对局记录')
@@ -77,21 +69,13 @@ export function panels(ctx){
     return el
   }
   function deed(i){
-    const {board,groups,roadOf,salary,districts}=mapOf(get().data)
+    const {board,groups,roadOf,districts}=mapOf(get().data)
     const s=get().data,l=s.lands[i],b=board[i],owner=l.owner
     open(b.price?'地契详情':b.name)
     const visitors=living(s).filter(p=>p.at===i).map(p=>name(p.seat))
     const occupants=visitors.length?text('停留玩家　'+visitors.join('、')):null
     if(!b.price){
-      const explain={
-        feature:b.kind==='feature'?featureText(mapOf(s),s,i):'',
-        start:'向前经过或抵达时领取 '+money(salary)+'。',
-        tax:'到达时向银行付款 '+money(b.amount??0)+'。',
-        parking:'免费停留，不收款也不发放奖金。',
-        jail:'正常落在这里只算探监。在押不能收租、交易或建设，仍可抵押。可付费、用卡或掷双骰出狱。',
-        arrest:'直接前往监狱，不领薪资，结束本回合。'
-      }
-      sheet.append(icon(symbolFor(b)),text(explain[b.kind]??('抵达后翻开一张'+b.name+'，按卡面结算。')))
+      sheet.append(icon(symbolFor(b)),text(stopText(s,i)))
       if(decks[b.kind])sheet.append(button('查看卡组',()=>news(b.kind)))
       if(occupants)sheet.append(occupants)
       return
@@ -416,6 +400,7 @@ export function panels(ctx){
       sub('监狱与停车场'),text('停在监狱只算探监。被送入狱时不领薪资，并结束回合。下次行动前可付 '+money(settings.bail)+' 或使用出狱卡，也可尝试掷双骰。成功就按点数移动，这次不加掷。第三次失败须付费，再按该次点数移动。在押期间名下街道、车站和水电均免租，不能与玩家交易、建房或升级酒店。仍可卖房、抵押、赎回和参与银行的地契拍卖。出狱立即恢复权限。免费停车不奖不罚。'),
       sub('买地和竞拍'),text('待售地可按标价购买。放弃购买则开拍，原玩家也能参与。起拍 '+money(settings.openBid)+'，每次至少加 1，退出后本次不再出价。自动换座依次提示买家，也可切到其他合资格座位主动加价。'),
       sub('收租与水电'),text('落在他人产权上，业主在押则免租，否则由业主决定是否收租。整组空地租金翻倍，车站按数量计租。水电另掷两骰，拥有一家收总点数的 4 倍，两家收 10 倍。计租不移动、不影响加掷。抵押地本身不收租。'),
+      sub('付租小互动'),text('单笔租金付清 '+money(settings.throwRent)+' 或以上，可以向收租人扔一次西红柿、手雷或便便。全桌可见，不扣钱。直接结束回合或加掷会放弃这次机会。'),
       sub('城市快报'),text('只触发事件。移动、出入狱、路段公告、拆建和道具按牌面执行。前进经过市政厅正常领薪，后退不领，停下按落点结算。出狱卡可保留或交易，用后归还快报。'),
       sub('社区基金'),text('只结算款项。包含收支、按建筑维修、多人收付款、查税和教育税。酒店维修不重复计入房屋。'),
       sub('路段公告'),text('以横屏全图为准，上北下南、左西右东，弯道以地契为准。竖屏会旋转全图，地契标明方位。查封停租，涨价双租，均影响整段所有业主，含车站和水电。立即生效，再持续接下来的 3 个玩家回合。双骰加掷不计新回合。相反公告抵消，同类刷新。'),

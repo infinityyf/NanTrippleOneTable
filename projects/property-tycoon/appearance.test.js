@@ -1,5 +1,9 @@
 import {auctionKey,bidEditor,quote} from './auction.js'
-import {board,groups} from './table.js'
+import {board,groups,maps,mapOf} from './table.js'
+import {placeMatches,placeInfo} from './places.js'
+import {patrolRoute,patrolCar} from './patrol.js'
+import {throwFrame,throwPath,drawThrow,arcPoint} from './throws.js'
+import {batch} from './render.js'
 import {streetscape} from './buildings.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -15,6 +19,80 @@ function table(){
   return {gameId:'property-tycoon',matchId:'test-X',window:4,canAct:true,status:'active',players,
     me:players[0],data:{serial:3,turn:8,phase:'purchase',dice:[3,2]}}
 }
+test('地名按本局地图最长命中，重名路线按格号解释，地租与实际状态一致',()=>{
+  const matches=(map,text)=>Array.from(placeMatches(map,text),m=>m[0])
+  assert.deepEqual(matches(maps.city,'前往监狱 · 监狱 · 前往明珠路，经市政厅'),['前往监狱','监狱','明珠路','市政厅'])
+  assert.deepEqual(matches(maps.farm,'田埂里和田埂，明珠路'),['田埂里','田埂'])
+  const v=table(),s=v.data=driver.setup({seats:[2,8]})
+  const info=(name,i)=>placeInfo(v,name,i)
+  Object.assign(s.lands[33],{owner:8,level:2})
+  assert.deepEqual(info('明珠路').rows.at(-1),['当前租金','¥296'])
+  s.streets[maps.city.roadOf[33]]={kind:'boom',until:5}
+  assert.equal(info('明珠路').rows.at(-1)[1],'¥592')
+  s.players[1].jail=0
+  assert.match(info('明珠路').rows.at(-1)[1],/在押/)
+  s.players[1].jail=null
+  s.lands[33].mortgaged=true
+  assert.match(info('明珠路').rows.at(-1)[1],/抵押/)
+  s.map='tech'
+  assert.notEqual(info('光门',4).text,info('光门',16).text)
+  for(const map of Object.values(maps)){
+    const data=driver.setup({seats:[2,8]})
+    driver.reduce(data,{seat:data.chooser,action:{type:'selectMap',map:map.id}})
+    v.data=data
+    assert.ok(info(map.name).text)
+    for(const [i,b] of mapOf(data).board.entries()){
+      assert.deepEqual(matches(map,b.name),[b.name])
+      assert.ok(b.price?info(b.name,i).rows.length:info(b.name,i).text)
+    }
+  }
+})
+test('远距、近距、同格投掷从付款人手边到收租人头部，全程在棋盘实例内绘制',()=>{
+  const mesh=batch(),camera={yaw:0,scale:62,tilt:.91,sin:0,cos:1}
+  for(const map of Object.values(maps))for(const item of ['tomato','grenade','poop']){
+    for(const toAt of [1,0,Math.floor(map.board.length/2)]){
+      const path=throwPath({from:8,to:2,item,fromAt:0,toAt},map)
+      const [x,z]=map.positions[0],[u,v]=map.positions[toAt]
+      const a={x:x+(toAt?0:.34),z,size:1,y:0},b={x:u-(toAt?0:.34),z:v,size:1,y:0}
+      const hand=[a.x+Math.sign(b.x-a.x||1)*.35,.72,z],head=[b.x,.82,v]
+      const middle=arcPoint(hand,head,.5,path.height)
+      assert.ok(middle[1]>head[1])
+      for(const [ms,point] of [[570,hand],[570+path.travel*.5,middle],[570+path.travel-.001,head]]){
+        const frame=throwFrame(path,ms)
+        assert.equal(frame.phase,'flight')
+        mesh.reset()
+        drawThrow(mesh,path,frame,camera,a,b)
+        const {buffer}=item==='poop'?mesh.data.ball:mesh.data.pearl
+        // The middle coil is 0.02 model units above the prop's pivot.
+        const base=item==='poop'?16:0
+        for(const [j,k] of [3,7,11].entries())assert.ok(Math.abs(buffer[base+k]-point[j])<.012)
+      }
+      const impact=throwFrame(path,path.duration-650)
+      assert.equal(impact.phase,'hit')
+      mesh.reset()
+      drawThrow(mesh,path,impact,camera,a,b)
+      for(const part of Object.values(mesh.data))assert.ok(part.buffer.every(Number.isFinite))
+    }
+  }
+})
+test('九图从任意格押送，接人、随车和下车对应本人及本图监狱，车身矩阵有效',()=>{
+  const mesh=batch()
+  for(const map of Object.values(maps))for(const [i,start] of map.positions.entries()){
+    const route=patrolRoute(map,i),phases=new Set()
+    for(let ms=0;ms<=route.duration;ms+=60){
+      const r=route.sample(ms,-.53)
+      phases.add(r.phase)
+      assert.ok(map.board[r.index]&&Number.isFinite(r.x+r.z+r.lift+r.heading))
+      if(r.phase==='drive')assert.equal(r.aboard,1)
+      if(r.phase==='approach')assert.deepEqual([r.x,r.z],start)
+      if(r.phase==='leave')assert.deepEqual([r.x,r.z],map.positions[map.JAIL])
+    }
+    assert.deepEqual([...phases],['approach','board','drive','exit','leave'])
+    mesh.reset()
+    patrolCar(mesh,route.sample(1700,0),1.7,false)
+    for(const part of Object.values(mesh.data))assert.ok(part.buffer.every(Number.isFinite))
+  }
+})
 test('点击棋子查看脚下地块，移动中跟随已落脚位置，不提前跳到终点',()=>{
   const piece={seat:8,at:0},trip={seat:8,steps:[32,33,0],last:-1}
   assert.equal(pawnTile(piece,null),0)

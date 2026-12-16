@@ -35,7 +35,13 @@ export const board=[
 ]
 export const START=board.findIndex(x=>x.kind==='start')
 export const JAIL=board.findIndex(x=>x.kind==='jail')
-export const settings={initial:1500,salary:200,houses:32,hotels:12,openBid:10,bail:50}
+export const settings={initial:1500,salary:200,houses:32,hotels:12,openBid:10,bail:50,throwRent:100}
+export const throwItems={tomato:'西红柿',grenade:'手雷',poop:'便便'}
+export function canThrow(s,seat){
+  const bill=s.paidRent
+  return !!bill&&s.phase==='end'&&s.turn===seat&&bill.from===seat&&bill.to!==seat&&
+    bill.amount>=settings.throwRent&&canOperate(s,seat)&&canOperate(s,bill.to)
+}
 export const groups=districts.map((_,g)=>board.flatMap((b,i)=>b.g===g?[i]:[]))
 export const railRents=[30,75,165]
 function price(b){
