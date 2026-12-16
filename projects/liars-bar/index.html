@@ -8,27 +8,27 @@
 </head>
 <body>
   <canvas id="canvas" aria-label="骗子酒馆 3D 牌桌"></canvas>
+  <div id="seat-plates" class="seat-plates" aria-label="对手牌数与状态"></div>
 
   <div id="hud">
     <header class="hud-top">
       <div class="hud-left">
-        <div id="table-badge" class="table-badge">
-          <div class="table-target">
-            <span id="target-glyph" class="target-glyph">?</span>
-            <div class="target-copy">
-              <div class="title-line">
-                <strong id="target-title">等待开桌</strong>
-                <span id="round-tag" class="round-tag"></span>
-              </div>
-              <div id="sub-line" class="sub-line" hidden>
-                <span id="mode-tag" class="tag" hidden></span>
-                <span id="pile-info" class="muted"></span>
-              </div>
+        <div id="self-badge" class="self-badge" hidden></div>
+        <div id="roster" class="roster" aria-label="酒客席位"></div>
+      </div>
+
+      <div id="table-badge" class="table-badge" hidden>
+        <div class="table-target">
+          <span id="target-glyph" class="target-glyph">?</span>
+          <div class="target-copy">
+            <div class="title-line">
+              <strong id="target-title">等待开桌</strong>
+              <span id="round-tag" class="round-tag"></span>
+              <span id="mode-tag" class="tag" hidden></span>
             </div>
           </div>
-          <div id="turn-track" class="fuse-track idle"><div id="turn-bar" class="fuse-bar"></div></div>
         </div>
-        <div id="roster" class="roster" aria-label="酒客席位"></div>
+        <div id="turn-track" class="fuse-track idle"><div id="turn-bar" class="fuse-bar"></div></div>
       </div>
 
       <div class="hud-right">
@@ -73,6 +73,7 @@
       </div>
 
       <div class="action-wrap">
+        <div id="pile-count" class="pile-count" hidden></div>
         <div id="action-btns" class="action-btns"></div>
         <div id="hand-strip" class="hand-strip" hidden></div>
       </div>

@@ -37,6 +37,7 @@ export function createSceneState() {
     muzzlePos: [0, 1.35, 0],
     camShake: 0,
     handRects: [],
+    seatAnchors: new Map(),
     lastVP: null,
   }
 }
@@ -194,6 +195,7 @@ export function buildFrame({
   drawList.push({ mesh: 'ashtray', model: mat4Transform(0.38, 0.775, 0.35, 0.8), castShadow: true })
 
   // --- Meshy 7.5 12-Bone GPU-Skinned Animal Patrons ---
+  scene.seatAnchors.clear()
   let gunOnTable = true
   const revolverActorSeat = inRoulette ? view?.roulette?.actorSeat : null
 
@@ -203,6 +205,22 @@ export function buildFrame({
     if (!isSpectator && slot === 0) continue
 
     const sc = SLOT_COORDS[slot]
+    // World-space diegetic HUD plate anchor right beside each patron's shoulder/head (never covering face!)
+    const aPos = slot === 1
+      ? [-0.66, 1.24, 0.04]
+      : slot === 2
+        ? [0.38, 1.38, -1.08]
+        : slot === 3
+          ? [0.66, 1.24, 0.04]
+          : [0.40, 1.36, 1.02]
+    const ap = projectPoint(vp, aPos)
+    if (ap && ap[2] < 1.05) {
+      scene.seatAnchors.set(p.seat, {
+        slot,
+        x: clamp((ap[0] + 1) * 0.5, 0.08, 0.92),
+        y: clamp((1 - ap[1]) * 0.5, 0.19, 0.72),
+      })
+    }
     const meshKey = `char_${CHAR_KEYS[p.character % 4]}`
     const joints = rigs?.[meshKey]
 
@@ -279,7 +297,7 @@ export function buildFrame({
       const handWorld = mat4Mul(charModel, pose.lHandMat)
       for (let ci = 0; ci < p.handCount; ci++) {
         const sp = (ci - (p.handCount - 1) / 2) * 0.14
-        const cm = mat4Mul(handWorld, mat4Transform(0.02 + sp * 0.18, 0.05, 0.04, sp, 1.35, 0, 0.85))
+        const cm = mat4Mul(handWorld, mat4Transform(0.02 + sp * 0.18, 0.11, 0.05, sp, 1.32, 0, 0.92))
         drawList.push({ mesh: 'card', model: cm, cardCell: CARD_CELLS.B, castShadow: false })
       }
     }

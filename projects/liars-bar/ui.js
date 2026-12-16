@@ -1,4 +1,4 @@
-// Stable-DOM Minimalist HUD & Modal Patch Engine for 《骗子酒馆》
+// Stable-DOM Option-1 Diegetic HUD & Modal Patch Engine for 《骗子酒馆》
 import { CHAR_NAMES } from './scene.js'
 
 const QUICK_LINES = ['全是真货。', '你手在抖。', '敢掀就来。', '轮到你了。', '别躲眼神。', '别眨眼。']
@@ -27,6 +27,9 @@ export function seatDisplayName(session, seat) {
 
 let rosterKey = ''
 const rosterRows = new Map()
+let plateKey = ''
+const plateNodes = new Map()
+let selfRefs = null
 let actKey = ''
 let actRefs = {}
 let handKey = ''
@@ -36,27 +39,121 @@ let setupRefs = {}
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 const CYL_PTS = [[10, 4.8], [14.5, 7.4], [14.5, 12.6], [10, 15.2], [5.5, 12.6], [5.5, 7.4]]
+function svgEl(t, a) {
+  const n = document.createElementNS(SVG_NS, t)
+  for (const [k, v] of Object.entries(a)) n.setAttribute(k, String(v))
+  return n
+}
 function makeCylinder() {
-  const s = document.createElementNS(SVG_NS, 'svg')
-  s.setAttribute('class', 'cyl')
-  s.setAttribute('viewBox', '0 0 20 20')
-  const mk = (t, a) => {
-    const n = document.createElementNS(SVG_NS, t)
-    for (const [k, v] of Object.entries(a)) n.setAttribute(k, String(v))
-    return n
-  }
-  s.append(mk('circle', { class: 'cyl-body', cx: 10, cy: 10, r: 8.6 }), mk('circle', { class: 'cyl-pin', cx: 10, cy: 10, r: 1.5 }))
+  const s = svgEl('svg', { class: 'cyl', viewBox: '0 0 20 20' })
+  s.append(svgEl('circle', { class: 'cyl-body', cx: 10, cy: 10, r: 8.6 }), svgEl('circle', { class: 'cyl-pin', cx: 10, cy: 10, r: 1.5 }))
   const holes = CYL_PTS.map(([cx, cy]) => {
-    const h = mk('circle', { class: 'cyl-h', cx, cy, r: 2.05 })
+    const h = svgEl('circle', { class: 'cyl-h', cx, cy, r: 2.05 })
     s.append(h)
     return h
   })
   return { svg: s, holes }
 }
+function makeCardIcon() {
+  const s = svgEl('svg', { class: 'card-ic', viewBox: '0 0 22 22', fill: 'none' })
+  s.append(
+    svgEl('rect', { x: 2.5, y: 4, width: 10, height: 14, rx: 1.5, fill: '#2a2117', stroke: '#b8904e', 'stroke-width': 1.1, transform: 'rotate(-10 7.5 11)' }),
+    svgEl('rect', { x: 8.5, y: 3.5, width: 10.5, height: 14.5, rx: 1.5, fill: '#362a1c', stroke: '#e8c27a', 'stroke-width': 1.2, transform: 'rotate(7 13.5 10.5)' }),
+    svgEl('circle', { cx: 13.7, cy: 10.8, r: 2.1, stroke: '#cfa35b', 'stroke-width': 0.9 }),
+  )
+  return s
+}
 
 export function renderRoster(session, view) {
-  const box = $('#roster')
   if (!view) return
+  const mySeat = session?.me?.seat
+  const inGame = view.phase !== 'setup' && view.phase !== 'finished'
+  const claim = view.lastPlay && (view.phase === 'turn' || view.phase === 'reveal') ? view.lastPlay : null
+
+  // 1) Top-Left Minimal Self Status (Desktop)
+  const sb = $('#self-badge')
+  const me = mySeat ? view.players.find((p) => p.seat === mySeat) : null
+  if (inGame && me) {
+    sb.hidden = false
+    if (!selfRefs) {
+      sb.replaceChildren()
+      const dot = el('i', 'self-dot')
+      const txt = el('span', '', '你 ·')
+      const cnt = el('span', 'self-cnt')
+      const { svg: ch, holes: dots } = makeCylinder()
+      sb.append(dot, txt, cnt, ch)
+      selfRefs = { cnt, ch, dots }
+    }
+    sb.classList.toggle('active', view.phase === 'turn' && view.turnSeat === mySeat)
+    sb.classList.toggle('dead', !me.alive)
+    const cTxt = me.alive ? `${me.handCount}张` : '出局'
+    if (selfRefs.cnt.textContent !== cTxt) selfRefs.cnt.textContent = cTxt
+    selfRefs.ch.style.display = me.alive ? '' : 'none'
+    if (me.alive) {
+      selfRefs.ch.classList.toggle('risk', me.shotsFired >= 4)
+      for (let i = 0; i < 6; i++) selfRefs.dots[i].classList.toggle('fired', i < me.shotsFired)
+    }
+  } else {
+    sb.hidden = true
+  }
+
+  // 2) Desktop 3D Character-Anchored Diegetic Plates (#seat-plates)
+  const pBox = $('#seat-plates')
+  const oppList = inGame ? view.players.filter((p) => !mySeat || p.seat !== mySeat) : []
+  const pKey = oppList.map((p) => p.seat).join(',')
+  if (pKey !== plateKey) {
+    plateKey = pKey
+    plateNodes.clear()
+    pBox.replaceChildren()
+    for (const p of oppList) {
+      const wrap = el('div', 'seat-plate')
+      const nameEl = el('div', 'sp-name')
+      const stats = el('div', 'sp-stats')
+      const cardIc = makeCardIcon()
+      const cntEl = el('span', 'sp-cnt')
+      const { svg: ch, holes: dots } = makeCylinder()
+      const deadEl = el('span', 'sp-dead', '出局')
+      stats.append(cardIc, cntEl, ch, deadEl)
+      const claimEl = el('div', 'sp-claim')
+      claimEl.hidden = true
+      wrap.append(nameEl, stats, claimEl)
+      pBox.append(wrap)
+      plateNodes.set(p.seat, { wrap, nameEl, cardIc, cntEl, ch, dots, deadEl, claimEl, lastSeq: 0 })
+    }
+  }
+  for (const p of oppList) {
+    const r = plateNodes.get(p.seat)
+    if (!r) continue
+    r.wrap.classList.toggle('active', view.phase === 'turn' && view.turnSeat === p.seat)
+    r.wrap.classList.toggle('dead', !p.alive)
+    const nm = seatDisplayName(session, p.seat)
+    if (r.nameEl.textContent !== nm) r.nameEl.textContent = nm
+    r.cardIc.style.display = p.alive ? '' : 'none'
+    r.cntEl.hidden = !p.alive
+    r.ch.style.display = p.alive ? '' : 'none'
+    r.deadEl.hidden = p.alive
+    if (p.alive) {
+      const cTxt = String(p.handCount)
+      if (r.cntEl.textContent !== cTxt) r.cntEl.textContent = cTxt
+      r.ch.classList.toggle('risk', p.shotsFired >= 4)
+      for (let i = 0; i < 6; i++) r.dots[i].classList.toggle('fired', i < p.shotsFired)
+    }
+    const isClaimer = Boolean(claim && claim.seat === p.seat)
+    r.claimEl.hidden = !isClaimer
+    if (isClaimer) {
+      const ct = `宣称 ${claim.count}×${claim.claimedCard}`
+      if (r.claimEl.textContent !== ct) r.claimEl.textContent = ct
+      if (r.lastSeq !== claim.seq) {
+        r.lastSeq = claim.seq
+        r.claimEl.style.animation = 'none'
+        void r.claimEl.offsetWidth
+        r.claimEl.style.animation = ''
+      }
+    }
+  }
+
+  // 3) Mobile-Only 2x2 Compact Roster (#roster)
+  const box = $('#roster')
   const key = view.players.map((p) => p.seat).join(',')
   if (key !== rosterKey) {
     rosterKey = key
@@ -66,23 +163,23 @@ export function renderRoster(session, view) {
       const row = el('div', 'seat-row')
       const nameEl = el('span', 'seat-name')
       const meta = el('span', 'seat-meta')
+      const claimEl = el('span', 'mob-claim')
+      claimEl.hidden = true
       const cntEl = el('span')
       const { svg: ch, holes: dots } = makeCylinder()
       const deadEl = el('span', 'dead-tag', '出局')
-      meta.append(cntEl, ch, deadEl)
+      meta.append(claimEl, cntEl, ch, deadEl)
       row.append(nameEl, meta)
       box.append(row)
-      rosterRows.set(p.seat, { row, nameEl, cntEl, ch, dots, deadEl })
+      rosterRows.set(p.seat, { row, nameEl, claimEl, cntEl, ch, dots, deadEl })
     }
   }
   for (const p of view.players) {
     const r = rosterRows.get(p.seat)
     if (!r) continue
-    const isTurn = view.phase === 'turn' && view.turnSeat === p.seat
-    const isMe = session?.me?.seat === p.seat
-    r.row.classList.toggle('active', isTurn)
+    r.row.classList.toggle('active', view.phase === 'turn' && view.turnSeat === p.seat)
     r.row.classList.toggle('dead', !p.alive)
-    r.row.classList.toggle('me', isMe)
+    r.row.classList.toggle('me', mySeat === p.seat)
     const nm = seatDisplayName(session, p.seat)
     if (r.nameEl.textContent !== nm) r.nameEl.textContent = nm
     r.cntEl.hidden = !p.alive
@@ -91,15 +188,36 @@ export function renderRoster(session, view) {
     if (p.alive) {
       const cTxt = `${p.handCount}张`
       if (r.cntEl.textContent !== cTxt) r.cntEl.textContent = cTxt
-      r.ch.setAttribute('aria-label', `${p.shotsFired}/6`)
       r.ch.classList.toggle('risk', p.shotsFired >= 4)
       for (let i = 0; i < 6; i++) r.dots[i].classList.toggle('fired', i < p.shotsFired)
+    }
+    const isClaimer = Boolean(claim && claim.seat === p.seat)
+    r.claimEl.hidden = !isClaimer
+    if (isClaimer) {
+      const ct = `${claim.count}×${claim.claimedCard}`
+      if (r.claimEl.textContent !== ct) r.claimEl.textContent = ct
+    }
+  }
+}
+
+export function positionSeatPlates(anchors, vw, vh) {
+  for (const [seat, r] of plateNodes) {
+    const a = anchors?.get(seat)
+    if (!a) {
+      r.wrap.style.opacity = '0'
+    } else {
+      r.wrap.style.opacity = ''
+      r.wrap.style.transform = `translate3d(${(a.x * vw).toFixed(1)}px,${(a.y * vh).toFixed(1)}px,0) translate(-50%,-50%)`
     }
   }
 }
 
 export function renderHeader(session, view) {
   if (!view) return
+  const badge = $('#table-badge')
+  const inGame = view.phase !== 'setup' && view.phase !== 'finished'
+  badge.hidden = !inGame
+
   const m = MODE_META[view.mode] ?? MODE_META.classic
   const modeEl = $('#mode-tag')
   const showMode = view.mode && view.mode !== 'classic'
@@ -108,7 +226,7 @@ export function renderHeader(session, view) {
 
   const ms = view.phase === 'turn' ? view.turnLeftMs : view.phaseLeftMs
   const sec = Math.ceil(ms / 1000)
-  const rTxt = view.phase === 'setup' ? '' : view.phase === 'finished' ? '结算' : `${sec}s`
+  const rTxt = inGame ? `· ${sec}s` : ''
   const roundEl = $('#round-tag')
   if (roundEl.textContent !== rTxt) roundEl.textContent = rTxt
 
@@ -130,12 +248,14 @@ export function renderHeader(session, view) {
   const tEl = $('#target-title')
   if (tEl.textContent !== tTxt) tEl.textContent = tTxt
 
-  const pTxt = view.lastPlay
-    ? `${seatDisplayName(session, view.lastPlay.seat)} ${view.lastPlay.count}×${view.lastPlay.claimedCard} · 堆${view.pileCount}`
-    : ''
-  const pEl = $('#pile-info')
-  if (pEl.textContent !== pTxt) pEl.textContent = pTxt
-  $('#sub-line').hidden = !showMode && !pTxt
+  // Center table pile count above action buttons ("桌心 4 张")
+  const pcEl = $('#pile-count')
+  const showPile = inGame && view.pileCount > 0 && view.phase === 'turn'
+  pcEl.hidden = !showPile
+  if (showPile) {
+    const pt = `桌心 ${view.pileCount} 张`
+    if (pcEl.textContent !== pt) pcEl.textContent = pt
+  }
 
   const ban = $('#banner')
   let msg = ''
@@ -175,12 +295,11 @@ export function renderHeader(session, view) {
   ban.classList.toggle('danger', danger)
 }
 
-function makeActionBtn(cls, label, kbd, onClick) {
+function makeActionBtn(cls, label, onClick) {
   const b = el('button', cls)
   b.type = 'button'
   const span = el('span', '', label)
   b.append(span)
-  if (kbd) b.append(el('kbd', '', kbd))
   b.onclick = onClick
   return { btn: b, span }
 }
@@ -192,7 +311,6 @@ export function renderActionBar({ session, view, canAct, busy, selected, onToggl
   const me = view?.players?.find((p) => p.seat === mySeat)
   const activePlay = Boolean(view && session && mySeat && me?.alive && canAct && view.phase !== 'setup' && view.phase !== 'finished')
 
-  // 1) Stable Hand Strip (mobile/touch via CSS; desktop pure 3D card click + 1-5)
   const nextHandKey = activePlay && view.myHand.length > 0 ? view.myHand.join('') : ''
   if (nextHandKey !== handKey) {
     handKey = nextHandKey
@@ -204,7 +322,6 @@ export function renderActionBar({ session, view, canAct, busy, selected, onToggl
         const sp = c === 'D' ? ' devil' : c === 'C' ? ' chaos' : c === 'M' ? ' master' : ''
         const chip = el('button', `hand-chip${sp}`, SHORT_CARD[c])
         chip.type = 'button'
-        chip.title = `${CARD_LABELS[c]} (${idx + 1})`
         chip.onclick = () => onToggleCard(idx)
         strip.append(chip)
         handChips.push(chip)
@@ -222,7 +339,6 @@ export function renderActionBar({ session, view, canAct, busy, selected, onToggl
     })
   }
 
-  // 2) Stable Action Buttons
   let nextActKey = 'none'
   let targets = null
   if (activePlay) {
@@ -245,20 +361,20 @@ export function renderActionBar({ session, view, canAct, busy, selected, onToggl
     if (nextActKey.startsWith('chaos:')) {
       actRefs.chaosBtns = []
       for (const t of targets) {
-        const { btn } = makeActionBtn('btn btn-crimson btn-pulse', `指 ${seatDisplayName(session, t.seat)} (${t.shotsFired}/6)`, '', () => onPull(t.seat))
+        const { btn } = makeActionBtn('btn btn-crimson btn-pulse', `指 ${seatDisplayName(session, t.seat)} (${t.shotsFired}/6)`, () => onPull(t.seat))
         btns.append(btn)
         actRefs.chaosBtns.push(btn)
       }
     } else if (nextActKey === 'pull') {
-      actRefs.pull = makeActionBtn('btn btn-crimson btn-pulse', '扣扳机', 'R', () => onPull())
+      actRefs.pull = makeActionBtn('btn btn-crimson btn-pulse', '扣扳机', () => onPull())
       btns.append(actRefs.pull.btn)
     } else if (nextActKey.startsWith('turn:')) {
       if (!view.mustCall) {
-        actRefs.play = makeActionBtn('btn btn-gold', '选牌', 'Space', onPlay)
+        actRefs.play = makeActionBtn('btn btn-gold', '选牌', onPlay)
         btns.append(actRefs.play.btn)
       }
       if (view.lastPlay) {
-        actRefs.liar = makeActionBtn(`btn btn-crimson${view.mustCall ? ' btn-pulse' : ''}`, '骗子！', 'L', onCall)
+        actRefs.liar = makeActionBtn(`btn btn-crimson${view.mustCall ? ' btn-pulse' : ''}`, '骗子！', onCall)
         btns.append(actRefs.liar.btn)
       }
     } else if (nextActKey === 'wait') {

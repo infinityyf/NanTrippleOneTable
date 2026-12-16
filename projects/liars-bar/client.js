@@ -16,6 +16,7 @@ import {
   renderHelpModal,
   renderVictoryModal,
   hideModal,
+  positionSeatPlates,
 } from './ui.js'
 
 const canvas = $('#canvas')
@@ -532,6 +533,7 @@ createRenderer(canvas).then((r) => {
       isSpectator: isSpectator(),
     })
     renderer.renderFrame(frame)
+    positionSeatPlates(sceneState.seatAnchors, canvas.clientWidth, canvas.clientHeight)
     requestAnimationFrame(loop)
   }
   requestAnimationFrame(loop)
