@@ -58,7 +58,7 @@ if (hasAsset('play/cards/001.webp')) {
 openDetail.onclick = () => { largeImage.src = asset('detail/cards/001.webp') }
 ```
 
-HTML 和 CSS 可以直接写 `src="nan-asset:boot/table.webp"` 或 `url("nan-asset:boot/table.webp")`。托管页面在返回前将逻辑名解析为不可变地址。平台在 head 中插入 boot 组 preload。其余分组仅返回索引，页面要在实际使用时才设置 src，长列表使用 loading="lazy"。游戏无需知道域名、会话或文件系统位置。只允许使用已声明的逻辑名。脚本中不要拼接任意外部路径，不要在首屏遍历所有文件触发下载。
+HTML 和 CSS 可以直接写 `src="nan-asset:boot/table.webp"` 或 `url("nan-asset:boot/table.webp")`。托管页面在返回前将逻辑名解析为不可变地址。平台优先提示浏览器并行获取入口脚本依赖的 /config.js。boot 组的图片使用低优先级预加载，字体按原规则预加载。大厅封面 boot/cover.webp 保留在资源索引中，不自动预加载。其余分组仅返回索引，页面要在实际使用时才设置 src，长列表使用 loading="lazy"。游戏无需知道域名、会话或文件系统位置。只允许使用已声明的逻辑名。脚本中不要拼接任意外部路径，不要在首屏遍历所有文件触发下载。
 
 ## 交付、安装与存储
 

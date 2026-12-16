@@ -175,11 +175,13 @@ export function resourceView(id, pack, base = '') {
   const prefix = base + '/assets/v1/' + id + '/'
   const entries = pack?.entries ?? []
   const urls = Object.fromEntries(entries.map((e) => [e.path, prefix + fileKey(e)]))
-  const preload = [...new Set(entries.filter((e) => e.path.startsWith('boot/')).map((e) => urls[e.path]))]
+  // The lobby owns the cover. Keep it addressable without competing with startup scripts.
+  const boot = entries.filter((e) => e.path.startsWith('boot/') && e.path !== 'boot/cover.webp')
+  const preload = [...new Set(boot.map((e) => urls[e.path]))]
     .map(
       (url) =>
         '<link rel="preload" as="' +
-        (url.endsWith('.woff2') ? 'font" crossorigin="anonymous' : 'image') +
+        (url.endsWith('.woff2') ? 'font" crossorigin="anonymous' : 'image" fetchpriority="low') +
         '" href="' +
         url +
         '">',

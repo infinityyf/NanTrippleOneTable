@@ -1,4 +1,4 @@
-import { gzipSync } from 'node:zlib'
+import { gzip, gzipSync } from 'node:zlib'
 import { hash } from './security.js'
 import { advance } from './operations.js'
 import { publisherRequest } from './sync.js'
@@ -14,7 +14,7 @@ import { api } from './schema.js'
 import { signIn, ensure, Problem, principal, sessionKey, duration } from './security.js'
 import { dispatch, gameCounts, sweep } from './lobby.js'
 import { SWEEP_MS } from './rooms.js'
-import { templates } from './catalog.js'
+import { bundlePrefix, templates } from './catalog.js'
 import { createRuntime } from './runtime.js'
 import { realtime } from './realtime.js'
 import { voiceRelay } from './voice.js'
@@ -49,6 +49,43 @@ function publicAssets(){
    files.set(path,{bytes,gzip:gzipSync(bytes),type:mime[name.split('.').pop()]})
  }
  return {files,html}
+}
+function wantsGzip(req) {
+  const items = (req.headers['accept-encoding'] ?? '').toLowerCase().split(',').map((s) => s.trim())
+  const item = items.find((s) => /^gzip(?:\s*;|$)/.test(s)) ?? items.find((s) => /^\*(?:\s*;|$)/.test(s))
+  if (!item) return false
+  const weight = item.match(/;\s*q\s*=\s*([\d.]+)/)
+  return !weight || Number(weight[1]) > 0
+}
+
+// Check exposure and maintenance before serving even cached representations.
+// Compression runs off the main thread, with a bounded cache per platform instance.
+function gameText() {
+  const cache = new Map()
+  return (req, res, name, body, policy, key) => {
+    res.setHeader('Content-Type', mime[name.split('.').pop()] + '; charset=utf-8')
+    res.setHeader('Vary', 'Accept-Encoding')
+    res.setHeader('Cache-Control', policy)
+    if (policy === 'no-cache') {
+      const etag = 'W/"' + hash(body) + '"'
+      res.setHeader('ETag', etag)
+      if (req.headers['if-none-match'] === etag) return res.writeHead(304).end()
+    }
+    if (!wantsGzip(req)) return res.end(body)
+    const send = (bytes) => {
+      res.setHeader('Content-Encoding', 'gzip')
+      res.end(bytes)
+    }
+    if (key && cache.has(key)) return send(cache.get(key))
+    gzip(body, (err, bytes) => {
+      if (err) return res.end(body)
+      if (key) {
+        if (cache.size >= 64) cache.delete(cache.keys().next().value)
+        cache.set(key, bytes)
+      }
+      if (!res.destroyed) send(bytes)
+    })
+  }
 }
 function asset(res, path) {
   const file = join(root, path)
@@ -109,6 +146,8 @@ export function platform({
   gameOrigin = 'http://localhost:' + gamePort,
 } = {}) {
   const assets=publicAssets()
+  const sendGameText = gameText()
+  const prefix = bundlePrefix(gameOrigin)
   const db = openStore(path)
   const transact = createRuntime(db, runtime)
   const automaticKey=delivery && process.env.NAN_AUTOMATIC_KEY ? readFileSync(process.env.NAN_AUTOMATIC_KEY) : null
@@ -322,7 +361,7 @@ export function platform({
         })),
       })
     if (pathname === '/health') return json(res, 200, { ok: db.one('SELECT 1 n').n === 1, api: 'v1' })
-    if (pathname === '/config.json') return json(res, 200, { gameOrigin, voice: audio.enabled })
+    if (pathname === '/config.json') return json(res, 200, { gameOrigin, bundlePrefix: prefix, voice: audio.enabled })
     const op = pathname.startsWith('/api/v1/') ? pathname.slice(8) : ''
     const spec = Object.hasOwn(api, op) ? api[op] : null
     ensure(spec, 'NOT_FOUND', '接口不存在', 404)
@@ -432,7 +471,8 @@ export function platform({
     const sub = host.endsWith('.' + front.host) ? host.slice(0, -front.host.length - 1) : ''
     const site =
       front.hostname === 'localhost' ? sub.match(/^([a-f0-9]{32})\.game-([a-z][a-z0-9-]{1,39})$/) : null
-    const bundle = site ? site[1] : sub
+    // Existing unprefixed URLs remain valid for tabs opened before the switch.
+    const bundle = site ? site[1] : prefix && sub.startsWith(prefix) ? sub.slice(prefix.length) : sub
     if (host !== front.host && !/^[a-f0-9]{32}$/.test(bundle)) return res.writeHead(403).end()
     const resource = resourceRoute.exec(req.url)
     if (resource && !bundle) {
@@ -469,22 +509,25 @@ export function platform({
         if (name === 'index.html') files[name] = media.html(files[name])
         if (name === 'game.css' && files[name]) files[name] = media.expand(files[name])
         if (name === 'config.js') {
-          res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': immutable })
-          return res.end(media.module + 'export default ' + JSON.stringify(origin))
+          return sendGameText(req, res, name, media.module + 'export default ' + JSON.stringify(origin), immutable, bundle + '/' + name)
         }
       }
-      if (name === 'sdk/resources.js') return asset(res, 'sdk/resources.js')
-      if (Object.hasOwn(files, name)) {
-        res.writeHead(200, { 'Content-Type': mime[name.split('.').pop()] + '; charset=utf-8' })
-        return res.end(files[name])
+      if (name === 'index.html') {
+        // Discover the module dependency with the document, before client.js has arrived.
+        if (files['client.js'].includes('/config.js'))
+          res.setHeader('Link', '</config.js>; rel=modulepreload; fetchpriority=high')
+        return sendGameText(req, res, name, files[name], 'no-store')
       }
-      if (!['/sdk/client.js', '/config.js'].includes(req.url)) return res.writeHead(404).end()
+      if (Object.hasOwn(files, name))
+        return sendGameText(req, res, name, files[name], immutable, bundle + '/' + name)
     }
-    if (req.url === '/sdk/client.js') return asset(res, 'sdk/client.js')
-    if (req.url === '/config.js') {
-      res.writeHead(200, { 'Content-Type': 'text/javascript' })
-      return res.end('export default ' + JSON.stringify(origin))
+    if (req.url === '/sdk/client.js' || (bundle && req.url === '/sdk/resources.js')) {
+      // These are platform files, not part of the signed bundle digest.
+      const name = req.url.slice(1)
+      return sendGameText(req, res, name, readFileSync(join(root, name)), 'no-cache')
     }
+    if (req.url === '/config.js')
+      return sendGameText(req, res, 'config.js', 'export default ' + JSON.stringify(origin), 'no-cache')
     res.writeHead(404).end()
   })
   let closing = false

@@ -125,6 +125,12 @@ npm run delivery -- approve my-game "$CANDIDATE" 1.0.0 3 "$SHA256" "$PUBLISHER_P
 
 平台审批密钥与每款游戏的签名密钥独立。签名清单绑定大厅、递增代次、项目、旧版本、修订、新版本、包摘要、提交、签名、bundleId 和 7 天有效期。审批不会修改源码分支。并发推送冲突时重新读取目标状态并复核，禁止强推。已绑定项目可按更新手册主动请求检查，维护者可启动 poll 服务。批准后撤销或人工回退后固定现状，使用 `npm run delivery -- observe my-game 1.0.0 "$CURRENT_RELEASE_DIGEST"` 发布更高代的只读基线。摘要取当前 releases.digest，不是 release.json 的文件哈希。撤销不能中断已开始执行的任务，紧急时先暂停两个计时器并确认任务停止，再检查 plan。
 
+## 游戏版本域名
+
+HTTPS 游戏站使用 nip.io 或 sslip.io 时，入口主机名为 `b-<bundleId>.<游戏站>`，避免 32 位十六进制标签被解析为 IPv6。签名、安装摘要和证书票据仍使用原 bundleId。其他站点继续使用原格式。宿主通过 /config.json 的 bundlePrefix 选择入口，旧地址继续接受。
+
+升级前为所有在用和需回退的版本准备带前缀的证书与虚拟主机，检查 A、AAAA、证书域名和上游 Host。保留原证书和旧入口。核对版本清单未变化，独立安装审核后的 deploy/certificate.mjs，与平台在同一更新锁保护下切换。检查每版新域名的 /.well-known/nan-bundle 返回原始摘要，再检查入口及脚本。回退平台时一并恢复旧证书助手，保留两套主机配置。
+
 ## 首次配置及平台更新
 
 - 首次由维护者在独立签名环境 `npm run delivery -- keygen`。私钥最小权限、离线加密备份、永不上传。只将 public.pem 安装为 /etc/nan-table/delivery.pem。轮换须单独审核公钥、清单代次和恢复路径。已有发布分支不可重新初始化。

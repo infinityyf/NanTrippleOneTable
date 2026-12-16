@@ -18,7 +18,8 @@ const canSeePeople = (view) => view?.status === 'active' || (view?.status === 'f
 export function Play({ matchId }) {
   const [view, setView] = useState(),
     [enabled, setEnabled] = useState(false),
-    [url, setURL] = useState(),
+    [config, setConfig] = useState(),
+    [retry, setRetry] = useState(false),
     [status, setStatus] = useState('正在恢复对局…'),
     [notice, setNotice] = useState(''),
     [online, setOnline] = useState(false)
@@ -207,7 +208,7 @@ export function Play({ matchId }) {
         const config = await res.json()
         if (closed) return
         setEnabled(!!config.voice)
-        setURL(config.gameOrigin)
+        setConfig(config)
       } catch {
         if (!closed) {
           setStatus('正在重新连接游戏服务…')
@@ -283,6 +284,8 @@ export function Play({ matchId }) {
     }
   }, [matchId])
   // Chrome partitions the HTTP cache by site. Keep per-release origins below a stable local game site.
+  const url = config?.gameOrigin
+  const prefix = config?.bundlePrefix === 'b-' ? 'b-' : ''
   const localSite =
     view?.game.resourceFormat === 1 && url && new URL(url).hostname === 'localhost'
       ? 'game-' + view.game.id + '.'
@@ -290,7 +293,7 @@ export function Play({ matchId }) {
   const src =
     view && url
       ? view.game.bundleId
-        ? url.replace('://', '://' + view.game.bundleId + '.' + localSite) + '/index.html'
+        ? url.replace('://', '://' + prefix + view.game.bundleId + '.' + localSite) + '/index.html'
         : view.game.entry || null
       : null
   const safe = src && new URL(src).origin !== location.origin
@@ -299,7 +302,19 @@ export function Play({ matchId }) {
   useEffect(() => {
     if (!safe) return
     const origin = new URL(src).origin
-    const timer = setTimeout(() => setStatus('游戏响应超时，可刷新或返回房间'), 12000)
+    setRetry(false)
+    setStatus('正在加载游戏…')
+    const slow = setTimeout(() => setStatus('游戏加载较慢，请稍候…'), 15000)
+    const wait = setTimeout(() => {
+      setStatus('仍在等待游戏响应，可以继续等待或重试。')
+      setRetry(true)
+    }, 30000)
+    const timeout = setTimeout(() => setStatus('游戏长时间未响应，请检查网络或返回房间。'), 60000)
+    function clearLoading() {
+      clearTimeout(slow)
+      clearTimeout(wait)
+      clearTimeout(timeout)
+    }
     const hello = (e) => {
       if (
         e.source !== frame.current?.contentWindow ||
@@ -308,7 +323,8 @@ export function Play({ matchId }) {
         e.data.sdk !== 1
       )
         return
-      clearTimeout(timer)
+      clearLoading()
+      setRetry(false)
       setStatus('')
       port.current?.close()
       const channel = new MessageChannel()
@@ -377,7 +393,7 @@ export function Play({ matchId }) {
     }
     window.addEventListener('message', hello)
     return () => {
-      clearTimeout(timer)
+      clearLoading()
       window.removeEventListener('message', hello)
       port.current?.close()
     }
@@ -419,7 +435,12 @@ export function Play({ matchId }) {
         {notice && <div class="maintenance" role="status">{notice}</div>}
       </header>
       {table.dialog}
-      {!!status && <div class="load">{status}</div>}
+      {!!status && (
+        <div class="load" role="status">
+          {status}
+          {retry && <button onClick={() => location.reload()}>重新加载游戏</button>}
+        </div>
+      )}
       {safe && (
         <iframe
           ref={frame}
