@@ -1,0 +1,24 @@
+[Unit]
+Description=Verify one NanTrippleOne owner deployment
+
+[Service]
+ExecStart=/usr/bin/python3 -I -B /opt/nan-platform-gate/platform_gate.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+StateDirectory=nan-platform-gate
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/nan-table /var/backups/nan-table /var/lib/nan-table/live
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+TasksMax=24
+MemoryMax=384M

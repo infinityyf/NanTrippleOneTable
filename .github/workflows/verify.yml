@@ -73,6 +73,8 @@ jobs:
           python -m pip install --no-cache-dir --only-binary=:all: --require-hashes --no-deps -r .github/imgbot-requirements.txt
       - name: Test the isolated ImgBot verifier
         run: python -B .github/test_imgbot.py
+      - name: Test platform deployment policy and rollback without credentials
+        run: python -B deploy/test_platform.py
       - name: Assemble and check runtime allowlist
         run: |
           npm run production -- ci
