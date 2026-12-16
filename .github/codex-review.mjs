@@ -3,6 +3,7 @@ import { setTimeout as pause } from 'node:timers/promises'
 
 const header = '<!-- codex-pull-request-review-summary -->'
 const marker = /^<!-- codex-review-state:v1 (\{.*\}) -->$/
+const official = (u) => u?.id === 199175422 && u.type === 'Bot' && u.login === 'chatgpt-codex-connector[bot]'
 
 function verdict(review, head) {
   if (review?.commit_sha !== head) return 'waiting'
@@ -13,15 +14,10 @@ function verdict(review, head) {
 }
 
 // GitHub supplies the author. Text, reactions and comments by other accounts cannot approve.
-export function codexState(comments, head) {
+export function codexState(comments, head, checkPriority = false) {
   if (!/^[a-f0-9]{40}$/.test(head) || !Array.isArray(comments) || comments.length >= 100) return 'unknown'
   const summaries = comments.filter(
-    ({ user, body }) =>
-      user?.id === 199175422 &&
-      user.type === 'Bot' &&
-      user.login === 'chatgpt-codex-connector[bot]' &&
-      typeof body === 'string' &&
-      body.startsWith(header),
+    ({ user, body }) => official(user) && typeof body === 'string' && body.startsWith(header),
   )
   if (!summaries.length) return 'waiting'
   if (summaries.length !== 1) return 'unknown'
@@ -32,18 +28,72 @@ export function codexState(comments, head) {
     const { code_review: code, security_review: security } = JSON.parse(match[1])
     if (!code?.commit_sha || !security || !Object.hasOwn(security, 'status')) return 'unknown'
     const state = verdict(code, head)
-    if (state !== 'passed') return state
-    // Security review is optional. A review of this head must also finish cleanly.
-    if (security.commit_sha === head) return verdict(security, head)
+    if (state !== 'passed' && state !== 'findings') return state
+    // A P3 code comment never clears a separate security review.
+    if (security.commit_sha === head && verdict(security, head) !== 'passed') return verdict(security, head)
     if (security.status !== null && !security.commit_sha) return 'unknown'
-    return 'passed'
+    if (
+      state === 'findings' &&
+      checkPriority &&
+      code.has_any_findings === true &&
+      typeof code.has_unresolved_findings === 'boolean'
+    )
+      return 'check-priority'
+    return state
   } catch {
     return 'unknown'
   }
 }
 
-export const readCodex = async (api, pr) =>
-  codexState(await api('issues/' + pr.number + '/comments?per_page=100'), pr.head.sha)
+// The summary contains booleans, not severities. Require an official review and
+// all of its inline findings, scoped to this exact head. Never parse developer text.
+const receipt = '<!-- codex-review-receipt:v1 -->'
+const finding = '<!-- codex-code-review-finding:v1 -->'
+const p3 =
+  /^\*\*<sub><sub>!\[P3 Badge\]\(https:\/\/img\.shields\.io\/badge\/P3-lightgrey\?style=flat\)<\/sub><\/sub>\s+/
+const priority = /!\[P\d+ Badge\]/g
+async function onlyP3(api, pr) {
+  const path = 'pulls/' + pr.number + '/reviews'
+  const rows = await api(path + '?per_page=100')
+  if (!Array.isArray(rows) || rows.length >= 100) return false
+  const reviews = rows.filter((r) => official(r.user) && r.commit_id === pr.head.sha)
+  if (!reviews.length) return false
+  for (const r of reviews) {
+    if (
+      !Number.isSafeInteger(r.id) ||
+      r.id < 1 ||
+      r.state !== 'COMMENTED' ||
+      !r.body?.startsWith(receipt) ||
+      r.body.match(priority)
+    )
+      return false
+    const items = await api(path + '/' + r.id + '/comments?per_page=100')
+    if (!Array.isArray(items) || !items.length || items.length >= 100) return false
+    if (
+      !items.every(
+        (c) =>
+          official(c.user) &&
+          c.pull_request_review_id === r.id &&
+          c.original_commit_id === pr.head.sha &&
+          !c.in_reply_to_id &&
+          typeof c.body === 'string' &&
+          p3.test(c.body) &&
+          c.body.match(priority)?.length === 1 &&
+          c.body.trimEnd().endsWith(finding),
+      )
+    )
+      return false
+  }
+  return true
+}
+
+export async function readCodex(api, pr) {
+  const state = codexState(await api('issues/' + pr.number + '/comments?per_page=100'), pr.head.sha, true)
+  if (state !== 'check-priority') return state
+  if (!(await onlyP3(api, pr))) return 'findings'
+  console.log('Verified P3-only Codex code review on #' + pr.number + ' ' + pr.head.sha)
+  return 'passed'
+}
 
 export function samePull(pr, current) {
   return (

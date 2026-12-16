@@ -1,0 +1,84 @@
+name: 部署平台
+run-name: platform ${{ inputs.build }} ${{ inputs.mode }}
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: 'Platform 成功构建的 Actions 运行号（网址 /runs/ 后的数字）'
+        type: string
+        required: true
+      mode:
+        description: 'preview 只验收，idle 空闲才部署，reconnect 保留对局并允许短暂重连'
+        type: choice
+        required: true
+        options: [preview, idle, reconnect]
+        default: preview
+permissions: {}
+jobs:
+  deploy:
+    if: >-
+      github.repository_id == '1495223160' && github.ref == 'refs/heads/main' &&
+      github.actor_id == '23354228' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    concurrency:
+      group: nan-platform-production
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      # Fresh runner, no checkout or PR code. Only the owner may request production.
+      - name: Verify immutable main artifact and request the selected operation
+        env:
+          BUILD: ${{ inputs.build }}
+          MODE: ${{ inputs.mode }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BUILD" =~ ^[1-9][0-9]{0,18}$ ]]
+          [[ "$MODE" =~ ^(preview|idle|reconnect)$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run="$(gh api "$api/runs/$BUILD")"
+          sha="$(jq -er 'select(.path==".github/workflows/verify.yml" and .head_branch=="main"
+            and (.event=="workflow_dispatch" or .event=="push") and .conclusion=="success"
+            and .head_repository.id==1495223160) | .head_sha' <<<"$run")"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          artifact="$(gh api "$api/runs/$BUILD/artifacts?name=platform-$sha" |
+            jq -ec --arg name "platform-$sha" 'select(.total_count==1) | .artifacts[0] |
+            select(.name==$name and .expired==false and .size_in_bytes<=8388608)')"
+          id="$(jq -er .id <<<"$artifact")"
+          sum="$(jq -er .digest <<<"$artifact")"
+          [[ "$id" =~ ^[1-9][0-9]+$ && "$sum" =~ ^sha256:[a-f0-9]{64}$ ]]
+          gh api "$api/artifacts/$id/zip" > platform.zip
+          echo "${sum#sha256:}  platform.zip" | sha256sum -c -
+          echo "Platform $sha · $MODE · $sum" >> "$GITHUB_STEP_SUMMARY"
+          export SHA="$sha" ZIP_SUM="$sum"
+          python3 - <<'PY'
+          import json, os, urllib.request as net, urllib.parse as url, urllib.error
+          env = os.environ
+          class NoRedirect(net.HTTPRedirectHandler):
+              def redirect_request(self, *args):
+                  return None
+          client = net.build_opener(NoRedirect)
+          audience = 'nan-platform:' + ':'.join(env[k] for k in ('BUILD','MODE','SHA','ZIP_SUM'))
+          oidc = net.Request(env['ACTIONS_ID_TOKEN_REQUEST_URL'] + '&' + url.urlencode({'audience': audience}),
+                             headers={'Authorization': 'Bearer ' + env['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})
+          with client.open(oidc, timeout=15) as response:
+              token = json.load(response)['value']
+          print('::add-mask::' + token, flush=True)
+          req = net.Request('https://table.2b81adad.nip.io/_ops/platform', open('platform.zip','rb').read(),
+                            headers={'Authorization':'Bearer '+token, 'Content-Type':'application/zip'})
+          try:
+              with client.open(req, timeout=240) as response:
+                  result = json.load(response)
+          except urllib.error.HTTPError as e:
+              raise SystemExit(f'Platform rejected HTTP {e.code}. Check the host journal for this run.') from None
+          if result.get('sha') != env['SHA'] or result.get('result') not in (
+              ('verified','current') if env['MODE']=='preview' else ('deployed','current')):
+              raise SystemExit('No matching confirmation')
+          with open(env['GITHUB_STEP_SUMMARY'],'a') as summary:
+              print('Host confirmed',result['result'],file=summary)
+          print('Host confirmed',result['result'])
+          PY

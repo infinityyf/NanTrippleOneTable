@@ -1080,7 +1080,7 @@ function Friends({ maintenance, data, mutate, note, roomId, r, moveToRoom, apply
               <button onClick={() => mutate('friends/accept', { userId: p.id })}>同意</button>
             )}
             {p.status === 'accepted' && !r?.members.some((m) => m.id === p.id && !m.away) && (
-              <button onClick={() => applyToRoom({ friendId: p.id })}>申请同房</button>
+              <button onClick={() => applyToRoom({ friendId: p.id })}>一起游戏</button>
             )}
             {p.status === 'accepted' && roomId && (
               <button

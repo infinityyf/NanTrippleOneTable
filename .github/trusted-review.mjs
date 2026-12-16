@@ -4,6 +4,7 @@ import {
   capabilities,
   requiresOwner,
   canReviewSupportingChange,
+  actionsBot,
 } from '../tools/delivery/trust.js'
 
 // A PR build publishes metadata only. Do not download, import or extract its artifacts here.
@@ -21,12 +22,60 @@ export function repositoryAuthor(pr, repo, permission) {
     !pr.labels.some((l) => l.name === 'manual-review')
   )
 }
-export async function verifiedAuthor(pr, run, repo, api) {
+export function verifiedAuthor(pr, run, repo, api) {
+  return checkAuthor(pr, run, repo, api, pr.base.sha)
+}
+// Only a subsequent sync can chain a previous merge. Its second parent must
+// match the immutable common ancestor GitHub computed for this new base/head.
+// Approval still requires the current main, never this historical exception.
+export function authorForSync(pr, run, repo, api, ancestor) {
+  return checkAuthor(pr, run, repo, api, ancestor)
+}
+async function checkAuthor(pr, run, repo, api, expectedParent) {
   if (!trustedAuthor(pr.user.id)) return false
   const permission = await api('collaborators/' + encodeURIComponent(pr.user.login) + '/permission')
-  return eligible(pr, run, repo, permission)
+  if (eligible(pr, run, repo, permission)) return true
+  if (
+    !matchingBuild(pr, run, repo, permission) ||
+    run.actor?.type !== 'Bot' ||
+    run.actor.id !== actionsBot ||
+    run.actor.login !== 'github-actions[bot]'
+  )
+    return false
+  // Never trust a bot by identity alone. Only our protected main sync can
+  // certify that a reviewed author's head was updated with GitHub's exact merge tree.
+  const name = 'sync-' + pr.number + '-' + pr.head.sha
+  const { artifacts, total_count } = await api('actions/artifacts?name=' + name)
+  if (
+    total_count !== 1 ||
+    artifacts?.length !== 1 ||
+    artifacts[0].name !== name ||
+    artifacts[0].expired ||
+    !artifacts[0].workflow_run?.id
+  )
+    return false
+  const source = await api('actions/runs/' + artifacts[0].workflow_run.id)
+  const commit = await api('git/commits/' + pr.head.sha)
+  return (
+    source.path === '.github/workflows/sync-main.yml' &&
+    source.head_branch === 'main' &&
+    source.repository?.full_name === repo &&
+    source.head_repository?.full_name === repo &&
+    ['workflow_run', 'push', 'workflow_dispatch'].includes(source.event) &&
+    source.conclusion === 'success' &&
+    commit.parents?.length === 2 &&
+    source.head_sha === commit.parents[1].sha &&
+    (pr.merged || (/^[a-f0-9]{40}$/.test(expectedParent) && source.head_sha === expectedParent))
+  )
 }
 export function eligible(pr, run, repo, permission) {
+  return (
+    matchingBuild(pr, run, repo, permission) &&
+    run.actor?.type === 'User' &&
+    (run.actor.id === pr.user.id || run.actor.id === pr.base.repo.owner.id)
+  )
+}
+function matchingBuild(pr, run, repo, permission) {
   return (
     repositoryAuthor(pr, repo, permission) &&
     run.event === 'pull_request' &&
@@ -36,10 +85,7 @@ export function eligible(pr, run, repo, permission) {
     run.head_repository?.full_name === repo &&
     run.repository?.full_name === repo &&
     run.head_branch === pr.head.ref &&
-    (run.pull_requests?.some((p) => p.number === pr.number) ||
-      (pr.merged && run.pull_requests?.length === 0)) &&
-    run.actor?.type === 'User' &&
-    (run.actor.id === pr.user.id || run.actor.id === pr.base.repo.owner.id)
+    (run.pull_requests?.some((p) => p.number === pr.number) || (pr.merged && run.pull_requests?.length === 0))
   )
 }
 export function proofOf(artifacts, id, prior = {}, authorId, ids = [id]) {
