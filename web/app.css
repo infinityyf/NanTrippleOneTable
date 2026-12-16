@@ -561,6 +561,23 @@ dialog::backdrop {
   background: #030e0cc9;
   backdrop-filter: blur(6px);
 }
+.room-heading {
+  flex-wrap: wrap;
+}
+.room-heading > div {
+  min-width: 145px;
+}
+.room-pending {
+  background: #183c33;
+  border: 1px solid #ccf68033;
+  padding: 10px 16px;
+  margin-bottom: 16px;
+  border-radius: 14px;
+}
+.room-pending span {
+  color: var(--lime);
+  font-size: 14px;
+}
 .alert {
   background: #422b24;
   color: #ffcab8;
@@ -651,6 +668,14 @@ iframe {
   nav button {
     font-size: 14px;
     padding: 0 3px;
+  }
+  .room-heading > div {
+    flex-basis: 100%;
+  }
+  .room-heading > button {
+    flex: 1;
+    justify-content: center;
+    padding-inline: 8px;
   }
   .main {
     padding-top: 20px;

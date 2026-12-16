@@ -2,7 +2,7 @@ import { routing } from './voice.js'
 import { admit } from './operations.js'
 import { ensure, uid, hash, subject } from './security.js'
 import { release } from './catalog.js'
-import { checkPreviousRoom, IDLE_MS, recordActivity, requireLive } from './rooms.js'
+import { closeRoom, checkPreviousRoom, IDLE_MS, recordActivity, requireLive } from './rooms.js'
 
 function validateState(data) {
   const s = JSON.stringify(data)
@@ -65,13 +65,19 @@ export function startMatch({ db, room, now, compute }) {
   if (bots.length) wakeBots(db, id, now)
   return { matchId: id }
 }
-export function finish(db, m, reason, now) {
+export function finish(db, m, reason, now, notify) {
   ensure(
     db.run('UPDATE matches SET ended=?,reason=? WHERE id=? AND ended IS NULL', now, reason, m.id).changes,
     'ENDED',
     '对局已经结束',
   )
   db.run('UPDATE rooms SET updated=max(updated+1,?),presence_due=0 WHERE id=?', now, m.room)
+  if (!notify) return
+  for (const { uid } of db.all('SELECT uid FROM participants WHERE match=?', m.id)) notify.user(uid)
+  const next = db.one('SELECT uid FROM members WHERE room=? ORDER BY joined,uid LIMIT 1', m.room)
+  if (!next) closeRoom(db, m.room, now, notify)
+  else db.run('UPDATE rooms SET host=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM members WHERE room=? AND uid=rooms.host)',
+    next.uid, m.room, m.room)
 }
 
 export function botProfile(seat) {
@@ -203,7 +209,7 @@ function commit({ db, notify, now }, game, m, seats, { state, views, out, voice 
         ? db.run('UPDATE participants SET score=? WHERE match=? AND uid=?', out.scores[i], m.id, row.uid)
         : db.run('UPDATE match_bots SET score=? WHERE match=? AND seat=?', out.scores[i], m.id, row.seat),
     )
-    finish(db, m, 'finished', now)
+    finish(db, m, 'finished', now, notify)
     if (game.voice) notify.voice?.(m.id)
   }
   if (!frame && !out.running && !ack.finished && game.bot) wakeBots(db, m.id, now, out.private ? actor : null)
@@ -302,7 +308,7 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute, pr
   }
   if (op === 'matches/abort') {
     ensure(room.host === user, 'HOST_ONLY', '仅房主可中止对局', 403)
-    finish(db, m, 'aborted', now)
+    finish(db, m, 'aborted', now, notify)
     if (game.voice) notify.voice?.(m.id)
     recordActivity(db, m.room, now)
     notify.room(m.room)

@@ -28,7 +28,7 @@
 
 ## 数据库模型
 
-[001.sql](../migrations/001.sql) 至 [010.sql](../migrations/010.sql) 为可执行基线。打开数据库时按文件名顺序，在 BEGIN IMMEDIATE 内应用 migrations 表未登记的编号。迁移只追加新编号。每个连接启用外键、WAL、FULL 同步与 5 秒忙等待。写事务内不能 await。
+[001.sql](../migrations/001.sql) 至 [012.sql](../migrations/012.sql) 为可执行基线。打开数据库时按文件名顺序，在 BEGIN IMMEDIATE 内应用 migrations 表未登记的编号。迁移只追加新编号。每个连接启用外键、WAL、FULL 同步与 5 秒忙等待。写事务内不能 await。
 
 | 表 | 权威职责 | 关键约束 |
 |---|---|---|
@@ -36,7 +36,7 @@
 | migrations | 记录已安装变更 | name 唯一 |
 | users、sessions | 账号、昵称、头像、口令派生值与会话摘要 | UUID 主键，登录名不区分大小写，令牌摘要唯一并设到期时间 |
 | friends | 双向关系和申请 | 对称唯一索引，不能添加自身 |
-| rooms、members | 好友房、房号、房主、选桌、房间活动和成员状态 | uid 同时只能属于一房，房内非空座次唯一。closed 标记关闭，last_activity 独立计时，presence_due 排定下次成员检查 |
+| rooms、members | 好友房、房号、房主、选桌、房间活动和成员状态 | uid 同时只有一个当前房间，房内非空座次唯一。暂离留座来自未结束对局的 participants，按 uid 去重计入容量。closed 标记关闭，last_activity 独立计时，presence_due 排定下次成员检查 |
 | room_expirations | 到期提示 | 每个账号至多保留一条本人上次过期的房间 ID，重新入房即清除 |
 | invites、requests、chat | 邀请与审批、最近聊天 | 链接只存摘要，兑换扣减与加入在同一事务。房间关闭清理相关记录 |
 | releases、game_owners | 已核准版本、入口、规则指纹、创作者 | game 与 version 组成主键，每款游戏至多一个当前版本 |

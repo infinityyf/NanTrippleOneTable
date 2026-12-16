@@ -5,7 +5,7 @@ import { randomInt } from 'node:crypto'
 import { ensure, uid, secret, hash } from './security.js'
 import { release } from './catalog.js'
 import { startMatch, matchCall, finish, botProfile } from './matches.js'
-import { checkPreviousRoom, closeRoom, currentRoom, expiredRoom, recordActivity, requireLive } from './rooms.js'
+import { IDLE_MS, cancelRequests, checkPreviousRoom, closeRoom, currentRoom, expiredRoom, recordActivity, requireLive } from './rooms.js'
 export { sweep } from './rooms.js'
 
 const profile = 'id,login,name,avatar'
@@ -20,15 +20,75 @@ function members(db, r) {
     r,
   )
 }
-function addMember(c, r, u) {
+// An explicit source guards against a stale invitation or another tab moving the user again.
+function checkSource(room, fromRoomId) {
+  ensure((room?.id ?? null) === (fromRoomId ?? null), 'STALE_ROOM', '当前房间已变化，请重新选择')
+}
+
+// Active participants keep their match seat even when another room owns their
+// current membership. Count the union once, including when the table is full.
+function checkDestination(db, id, user) {
+  const count = db.one(
+    `SELECT count(*) n FROM (
+      SELECT uid FROM members WHERE room=?
+      UNION SELECT p.uid FROM matches m JOIN participants p ON p.match=m.id
+      WHERE m.room=? AND m.ended IS NULL
+    ) WHERE uid<>?`, id, id, user,
+  ).n
+  ensure(count < 12, 'ROOM_FULL', '房间已满')
+}
+
+function awayPlayers(db, match) {
+  if (!match) return []
+  return db.all(
+    `SELECT u.id,u.login,u.name,u.avatar,p.seat FROM participants p
+     JOIN users u ON u.id=p.uid JOIN matches m ON m.id=p.match
+     WHERE p.match=? AND NOT EXISTS (SELECT 1 FROM members WHERE uid=p.uid AND room=m.room)
+     ORDER BY p.seat`, match,
+  ).map((p) => ({ ...p, ready: true, online: false, away: true }))
+}
+
+// Source and destination share one transaction. Revoke the device grant (also
+// stops the play clock), but never abort a game to move a single account.
+function depart({ db, now, notify, online }, room, user) {
+  const { id } = room
+  const match = active(db, id)
+  if (match) {
+    db.run('UPDATE participants SET controller=NULL,session=NULL WHERE match=? AND uid=?', match, user)
+    notify.voice?.(match)
+  }
+  notify.room(id)
+  touch(db, id, now)
+  recordActivity(db, id, now)
+  cancelRequests(db, user, notify)
+  db.run('DELETE FROM members WHERE uid=? AND room=?', user, id)
+  for (const { target } of db.all(
+    'SELECT target FROM invites WHERE room=? AND sender=? AND remaining>0 AND target IS NOT NULL', id, user,
+  )) notify.user(target)
+  db.run('UPDATE invites SET remaining=0 WHERE room=? AND sender=?', id, user)
+  const rest = members(db, id)
+  if (!rest.length && !match) closeRoom(db, id, now, notify)
+  else if (user === room.host) {
+    // A spectator must not inherit control over an absent player's game.
+    const candidates = match ? rest.filter((p) => p.seat) : rest
+    const next = candidates.find((p) => online(p.id)) ?? candidates[0]
+    if (next) db.run('UPDATE rooms SET host=? WHERE id=?', next.id, id)
+  }
+}
+
+function addMember(c, r, u, source) {
   const { db, now, notify, online } = c
-  const existing = currentRoom(c, u)
-  if (existing?.id === r.id) return false
-  ensure(!existing, 'ALREADY_IN_ROOM', '请先离开原房间')
-  ensure(db.one('SELECT count(*) n FROM members WHERE room=?', r.id).n < 12, 'ROOM_FULL', '房间已满')
-  db.run('INSERT INTO members(uid,room,joined,seen) VALUES(?,?,?,?)', u, r.id, now, online(u) ? 0 : now)
+  if (source?.id === r.id) return false
+  checkDestination(db, r.id, u)
+  const match = active(db, r.id)
+  const seat = match && db.one('SELECT seat FROM participants WHERE match=? AND uid=?', match, u)?.seat
+  if (source) depart(c, source, u)
+  else cancelRequests(db, u, notify)
+  db.run('INSERT INTO members(uid,room,joined,seen,seat,ready) VALUES(?,?,?,?,?,?)',
+    u, r.id, now, online(u) ? 0 : now, seat ?? null, Number(!!seat))
+  if (r.host && (!match || seat) && !db.one('SELECT 1 FROM members WHERE room=? AND uid=?', r.id, r.host))
+    db.run('UPDATE rooms SET host=? WHERE id=?', u, r.id)
   db.run('DELETE FROM room_expirations WHERE uid=?', u)
-  db.run('DELETE FROM requests WHERE uid=?', u)
   db.run('UPDATE invites SET remaining=0 WHERE target=? AND room=?', u, r.id)
   touch(db, r.id, now)
   recordActivity(db, r.id, now)
@@ -44,6 +104,15 @@ function getState({ db, user, room, now, online }) {
   const state = { me: null, games, room: null, friends: [], invitations: [], history: [] }
   if (!user) return state
   state.me = db.one('SELECT ' + profile + ' FROM users WHERE id=?', user)
+  state.resumable = db.all(
+    `SELECT m.id matchId,r.code,p.seat,json_extract(g.manifest,'$.name') name
+     FROM participants p JOIN matches m ON m.id=p.match JOIN rooms r ON r.id=m.room
+     JOIN releases g ON g.game=m.game AND g.version=m.version
+     WHERE p.uid=? AND m.ended IS NULL AND r.closed IS NULL AND r.last_activity>? AND r.id<>?
+     ORDER BY r.updated DESC,m.id`, user, now - IDLE_MS, room?.id ?? '',
+  )
+  const pending = db.one('SELECT room roomId,expires FROM requests WHERE uid=? AND expires>? ORDER BY expires DESC LIMIT 1', user, now)
+  if (pending) state.pendingRoom = pending
   state.friends = db
     .all(
       `SELECT u.id,u.login,u.name,u.avatar,f.accepted,f.sender FROM friends f JOIN users u
@@ -74,17 +143,21 @@ function getState({ db, user, room, now, online }) {
     return state
   }
   const { id, code, host, game, version, updated } = room
+  const matchId = active(db, id)
   state.room = {
     id,
     code,
     host,
     revision: updated,
-    matchId: active(db, id),
+    matchId,
     game: game ? release(db, game, version) : null,
     bots: db
       .all('SELECT seat FROM room_bots WHERE room=? ORDER BY seat', id)
       .map(({ seat }) => ({ ...botProfile(seat), ready: true })),
-    members: members(db, id).map((p) => ({ ...p, online: online(p.id), ready: !!p.ready })),
+    members: [
+      ...members(db, id).map((p) => ({ ...p, online: online(p.id), ready: !!p.ready })),
+      ...awayPlayers(db, matchId),
+    ],
     requests:
       host !== user
         ? []
@@ -133,11 +206,12 @@ function invitations(c) {
       roomId: r.id,
       code: r.code,
       sender: db.one('SELECT name FROM users WHERE id=?', invite.sender).name,
-      count: members(db, r.id).length,
+      count: members(db, r.id).length + awayPlayers(db, active(db, r.id)).length,
       game: r.game ? release(db, r.game, r.version).name : null,
       expires: invite.expires,
     }
-  if (addMember(c, r, user) && !invite.target)
+  checkSource(c.room, b.fromRoomId)
+  if (addMember(c, r, user, c.room) && !invite.target)
     db.run('UPDATE invites SET remaining=remaining-1 WHERE id=?', invite.id)
   return ok
 }
@@ -201,7 +275,7 @@ export function dispatch(c) {
   if (op.startsWith('matches/') || op.startsWith('saves/')) return matchCall(c)
   if (op === 'rooms/create') {
     ensure(!db.one('SELECT 1 FROM site_maintenance WHERE deadline>0'),'GAME_MAINTENANCE','平台已安排升级，暂时不能创建房间')
-    ensure(!room, 'ALREADY_IN_ROOM', '你已在房间中')
+    checkSource(room, b.fromRoomId)
     const id = uid()
     let code
     do {
@@ -219,18 +293,53 @@ export function dispatch(c) {
       now,
       now,
     )
-    addMember(c, { id }, user)
+    addMember(c, { id }, user, room)
     if (game) db.run('UPDATE members SET seat=1,ready=1 WHERE uid=?', user)
     return { roomId: id, code }
   }
+  if (op === 'rooms/resume') {
+    checkSource(room, b.fromRoomId)
+    const r = db.one(
+      'SELECT r.* FROM rooms r JOIN matches m ON m.room=r.id JOIN participants p ON p.match=m.id ' +
+        'WHERE m.id=? AND p.uid=? AND m.ended IS NULL AND r.closed IS NULL',
+      b.matchId, user,
+    )
+    ensure(r && r.id !== room?.id, 'NO_MATCH', '原局已结束或席位不可用', 404)
+    requireLive(r, now)
+    admit(db, r.game, { continuing: true, now })
+    addMember(c, r, user, room)
+    // Bind the new controller to the tab making this explicit request. Other tabs
+    // observing the move can only perform an ifFree claim after commit.
+    return matchCall({ ...c, room: r, op: 'matches/claim' })
+  }
+  if (op === 'rooms/cancel') {
+    const removed = db.run('DELETE FROM requests WHERE room=? AND uid=? AND expires=?', b.roomId, user, b.expires)
+    if (removed.changes) notify.user(db.one('SELECT host FROM rooms WHERE id=?', b.roomId).host)
+    notify.user(user)
+    return ok
+  }
   if (op === 'rooms/apply') {
-    ensure(!room, 'ALREADY_IN_ROOM', '请先离开原房间')
-    const r = db.one('SELECT id,host,game,last_activity FROM rooms WHERE code=? AND closed IS NULL', b.code)
-    ensure(r, 'ROOM_GONE', '找不到房间', 404)
+    checkSource(room, b.fromRoomId)
+    let r
+    if (b.friendId) {
+      ensure(db.one(
+        'SELECT 1 FROM friends WHERE accepted=1 AND ((sender=? AND recipient=?) OR (sender=? AND recipient=?))',
+        user, b.friendId, b.friendId, user,
+      ), 'NOT_FRIEND', '只能申请加入好友的房间', 403)
+      r = db.one('SELECT r.* FROM rooms r JOIN members m ON r.id=m.room WHERE m.uid=? AND r.closed IS NULL', b.friendId)
+      ensure(r, 'ROOM_GONE', '好友目前不在房间里', 404)
+    } else {
+      r = db.one('SELECT * FROM rooms WHERE code=? AND closed IS NULL', b.code)
+      ensure(r, 'ROOM_GONE', '找不到房间', 404)
+    }
+    ensure(r.id !== room?.id, 'ALREADY_IN_ROOM', '你已经在这个房间了')
     requireLive(r, now)
     if (r.game) admit(db, r.game, { now })
-    db.run('INSERT OR REPLACE INTO requests VALUES(?,?,?)', r.id, user, now + 300000)
+    checkDestination(db, r.id, user)
+    cancelRequests(db, user, notify)
+    db.run('INSERT INTO requests VALUES(?,?,?)', r.id, user, now + 300000)
     notify.user(r.host)
+    notify.user(user)
     return ok
   }
   if (!room) checkPreviousRoom(db, user, b.roomId)
@@ -250,8 +359,9 @@ export function dispatch(c) {
       '申请已失效',
       404,
     )
-    if (b.allow) addMember(c, room, b.userId)
+    if (b.allow) addMember(c, room, b.userId, currentRoom(c, b.userId))
     else recordActivity(db, id, now)
+    notify.user(b.userId)
     notify.user(user)
     return ok
   }
@@ -332,7 +442,7 @@ export function dispatch(c) {
     if (same && !db.one('SELECT 1 FROM room_bots WHERE room=?', id)) return ok
     // One transaction: a rejected destination can never cost the room its live match.
     if (playing) {
-      finish(db, { id: playing, room: id }, 'aborted', now)
+      finish(db, { id: playing, room: id }, 'aborted', now, notify)
       notify.voice?.(playing)
     } else touch(db, id, now)
     recordActivity(db, id, now)
@@ -347,7 +457,11 @@ export function dispatch(c) {
       db.run('UPDATE members SET seat=?,ready=? WHERE uid=?', to, Number(to !== null), uid)
     return ok
   }
-  ensure(!playing || (op === 'rooms/leave' && me.seat === null), 'PLAYING', '对局进行中')
+  if (op === 'rooms/leave') {
+    depart(c, room, user)
+    return ok
+  }
+  ensure(!playing, 'PLAYING', '对局进行中')
   if (op === 'rooms/ready') {
     ensure(me.seat, 'NO_SEAT', '请先入座')
     return ok
@@ -360,17 +474,6 @@ export function dispatch(c) {
       hostOnly(room, user)
       closeRoom(db, id, now, notify)
       break
-    case 'rooms/leave': {
-      db.run('DELETE FROM members WHERE uid=?', user)
-      db.run('UPDATE invites SET remaining=0 WHERE room=? AND sender=?', id, user)
-      const rest = all.filter((p) => p.id !== user)
-      if (!rest.length) {
-        if (playing) finish(db, { id: playing, room: id }, 'aborted', now)
-        closeRoom(db, id, now, notify)
-      } else if (user === room.host)
-        db.run('UPDATE rooms SET host=? WHERE id=?', (rest.find((p) => online(p.id)) ?? rest[0]).id, id)
-      break
-    }
     case 'rooms/bot':
     case 'rooms/seat': {
       const game = room.game && release(db, room.game, room.version)
@@ -397,6 +500,8 @@ export function dispatch(c) {
     }
     case 'rooms/start':
       hostOnly(room, user)
+      // A newly started match invalidates a move requested in the waiting room.
+      for (const p of all) if (p.seat) cancelRequests(db, p.id, notify)
       return startMatch(c)
     default:
       throw Error('unknown operation')

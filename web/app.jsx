@@ -88,7 +88,7 @@ function App() {
     }
   }
   useEffect(() => {
-    if (!assigned) return
+    if (!assigned || tab === 'hop') return
     const follow = () => {
       if (document.hidden || !navigator.onLine) return
       document.removeEventListener('visibilitychange', follow)
@@ -208,6 +208,7 @@ function App() {
     setError('')
     afterAuth.current = null
     if (tab.startsWith('invite/')) go('home')
+    if (tab === 'hop') go('room')
   }
   function protect(fn) {
     if (!me) {
@@ -256,6 +257,55 @@ function App() {
       stale = true
     }
   }, [tab, me?.id, !!data])
+  useEffect(() => {
+    if (tab === 'hop' && me) open('join')
+  }, [tab, me?.id])
+  // A delayed approval can arrive in any tab. Dismiss controls bound to
+  // the previous room and discard its unsent chat and invitation links.
+  const lastState = useRef()
+  useEffect(() => {
+    const prev = lastState.current
+    lastState.current = data
+    if (!me || prev?.me?.id !== me.id) return
+    if (prev.room?.id && prev.room.id !== roomId) {
+      entering.current = null
+      setModal(null)
+      setError('')
+      if (prev.room.matchId) sessionStorage.removeItem(prev.room.matchId)
+    }
+    const pending = prev.pendingRoom
+    if (!pending || data.pendingRoom) return
+    if (pending.roomId === roomId) {
+      setModal(null)
+      go('room')
+      note('申请已通过，已进入 ' + r.code + ' 号房')
+    }
+  }, [data])
+  useEffect(() => {
+    const until = data?.pendingRoom?.expires
+    if (!until) return
+    const timer = setTimeout(() => refresh(), Math.max(1000, until - Date.now() + 250))
+    return () => clearTimeout(timer)
+  }, [data?.pendingRoom?.expires])
+  function applyToRoom(target) {
+    mutate('rooms/apply', { ...target, fromRoomId: roomId }, () => {
+      close()
+      note('已申请，房主通过后会自动进入')
+    })
+  }
+  function moveToRoom(op, target) {
+    mutate(op, { ...target, fromRoomId: roomId }, () => {
+      setModal(null)
+      go('room')
+    })
+  }
+  function resume(matchId) {
+    run(async () => {
+      const grant = await call('rooms/resume', { matchId, fromRoomId: roomId })
+      sessionStorage.setItem(matchId, grant.controller)
+      location.replace('/play/' + matchId)
+    })
+  }
   if (!data)
     return (
       <div class="load">{error ? <button onClick={refresh}>{error} · 重试</button> : '正在加载游戏库…'}</div>
@@ -269,7 +319,11 @@ function App() {
       open('create', { game: g })
       return
     }
-    if (!owner || (r.game?.id === g.id && r.game.version === g.version)) {
+    if (!owner && (r.game?.id !== g.id || r.game.version !== g.version)) {
+      open('create', { game: g })
+      return
+    }
+    if (r.game?.id === g.id && r.game.version === g.version) {
       close()
       go('room')
       return
@@ -305,8 +359,8 @@ function App() {
   }
   const notices = data.invitations.length + data.friends.filter((f) => f.status === 'incoming').length
   const maintenance = data.catalog?.find((g) => g.id === r?.game?.id && g.mode !== 'online')
-  const common = { maintenance, data, r, me, owner, guard, roomId, mutate, open, run, note, choose, protect, joinGame }
-  const home = !me || !['room', 'friends', 'account'].includes(tab)
+  const common = { moveToRoom, applyToRoom, maintenance, data, r, me, owner, guard, roomId, mutate, open, run, note, choose, protect, joinGame }
+  const home = !me || !['room', 'friends', 'account', 'hop'].includes(tab)
   return (
     <>
       <header class="top">
@@ -349,6 +403,24 @@ function App() {
             {error}
           </div>
         )}
+        {data.pendingRoom && (
+          <div class="person room-pending" role="status">
+            <span class="grow">等待房主批准 · 通过后自动进房</span>
+            <button onClick={() => mutate('rooms/cancel', data.pendingRoom)}>撤回申请</button>
+          </div>
+        )}
+        {!!data.resumable?.length && (
+          <section class="room-pending" aria-label="可返回的对局">
+            <div class="actions">
+              <strong>为你保留的座位</strong>
+              {data.resumable.map((m) => (
+                <button key={m.matchId} onClick={() => resume(m.matchId)}>
+                  <Icon i="armchair" />回到{m.name} · {m.code} · {m.seat} 号位
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
         {home ? (
           <Home {...common} />
         ) : tab === 'friends' ? (
@@ -356,7 +428,7 @@ function App() {
         ) : tab === 'account' ? (
           <Account {...common} logout={logout} />
         ) : (
-          <Room {...common} />
+          <Room key={roomId} {...common} />
         )}
       </main>
       {modal && (
@@ -366,7 +438,7 @@ function App() {
             {
               login: '登录南桌游社',
               register: '创建账号',
-              join: '加入房间',
+              join: r ? '换房' : '加入房间',
               create: '创建好友房',
               preview: '收到好友房邀请',
               invite: '邀请好友',
@@ -417,31 +489,41 @@ function App() {
             </form>
           )}
           {modal.type === 'join' && (
-            <form
-              onSubmit={(e) =>
-                mutate('rooms/apply', read(e), () => {
-                  close()
-                  go('room')
-                  note('已向房主申请，批准后可在我的房间查看')
-                })
-              }
-            >
-              <label>
-                六位房号
-                <input name="code" required pattern="[0-9]{6}" inputMode="numeric" placeholder="请输入房号" />
-              </label>
-              <button class="primary">申请加入</button>
-            </form>
+            <>
+              {r && <p>当前在 {r.code} 号房。{assigned
+                ? '通过后自动换房。原局继续进行，座位保留至本局结束。'
+                : '等待时可留在这里，通过后自动换房。'}</p>}
+              <form onSubmit={(e) => applyToRoom(read(e))}>
+                <label>
+                  六位房号
+                  <input name="code" required pattern="[0-9]{6}" inputMode="numeric" placeholder="请输入房号" />
+                </label>
+                <button class="primary">{data.pendingRoom ? '改为申请此房间' : '申请加入'}</button>
+              </form>
+              {data.resumable?.map((m) => (
+                <button key={m.matchId} class="wide" onClick={() => resume(m.matchId)}>
+                  <Icon i="armchair" />回到{m.name} · {m.code} · {m.seat} 号位
+                </button>
+              ))}
+              {data.invitations.map((i) => (
+                <button key={i.id} class="wide" onClick={() => moveToRoom('invites/accept', { inviteId: i.id })}>
+                  接受 {i.sender} 的邀请 · {i.code}
+                </button>
+              ))}
+              {r && (
+                <div class="actions">
+                  <button onClick={() => { close(); go('friends') }}><Icon i="users-three" />找好友</button>
+                  <button onClick={() => open('create')}><Icon i="plus" />另开新房</button>
+                </div>
+              )}
+            </>
           )}
           {modal.type === 'create' && (
             <form
               onSubmit={(e) => {
                 const { game } = read(e)
                 const g = data.games.find((v) => v.id === game)
-                mutate('rooms/create', g ? { game: pick(g) } : {}, () => {
-                  close()
-                  go('room')
-                })
+                moveToRoom('rooms/create', g ? { game: pick(g) } : {})
               }}
             >
               <label>
@@ -455,7 +537,7 @@ function App() {
                   ))}
                 </select>
               </label>
-              <p>好友房仅限受邀或获得房主批准的玩家进入。</p>
+              <p>{assigned ? '开房后原局继续进行，你可以随时回到原座位。' : r ? '创建成功后，你将离开 ' + r.code + ' 号房并进入新房间。' : '好友房仅限受邀或获得房主批准的玩家进入。'}</p>
               <button class="primary">创建房间</button>
             </form>
           )}
@@ -495,18 +577,13 @@ function App() {
               </p>
               <button
                 class="primary wide"
-                onClick={() =>
-                  mutate('invites/accept', { token: modal.token }, () => {
-                    setModal(null)
-                    go('room')
-                  })
-                }
+                onClick={() => moveToRoom('invites/accept', { token: modal.token })}
               >
                 进入房间
               </button>
             </>
           )}
-          {modal.type === 'invite' && r && <Invite key={r.game?.id + '@' + r.game?.version} {...common} />}
+          {modal.type === 'invite' && r && <Invite key={roomId + ':' + r.game?.id + '@' + r.game?.version} {...common} />}
           {error && (
             <div role="alert" class="alert">
               {error}
@@ -560,6 +637,7 @@ function Home({ maintenance, r, data, open, protect, choose, run, joinGame }) {
                   <Icon i="door-open" />
                   进入房间
                 </button>
+                <button onClick={() => open('join')}><Icon i="sign-in" />换房</button>
                 {r.matchId ? (
                   <button onClick={() => run(() => joinGame(r.matchId))}>继续游戏</button>
                 ) : (
@@ -656,11 +734,12 @@ function Room({ maintenance, data, r, me, owner, roomId, guard, open, run, mutat
     <div class="columns">
       <div class="stack">
         <section class="pane">
-          <div class="line">
-            <div>
+          <div class="line room-heading">
+            <div class="grow">
               <small>好友房 · {r.members.length} / 12 人</small>
               <h2>房间 {r.code}</h2>
             </div>
+            <button onClick={() => open('join')}><Icon i="sign-in" />换房</button>
             <button disabled={!!maintenance} onClick={() => open('invite')}>
               <Icon i="user-plus" />
               邀请好友
@@ -714,7 +793,7 @@ function Room({ maintenance, data, r, me, owner, roomId, guard, open, run, mutat
                       <Avatar p={p} />
                       <b>{p.name}</b>
                       <small>
-                        {seat} 号 · {r.matchId ? '对局中' : '已入座'}
+                        {seat} 号 · {p.away ? '暂离留座' : r.matchId ? '对局中' : '已入座'}
                       </small>
                     </div>
                   )
@@ -823,12 +902,12 @@ function Room({ maintenance, data, r, me, owner, roomId, guard, open, run, mutat
               p={p}
               note={[
                 p.id === r.host ? '房主' : '成员',
-                p.online ? '在线' : '离线',
+                p.away ? '暂离留座' : p.online ? '在线' : '离线',
                 p.seat ? p.seat + ' 号位' : '旁观',
               ].join(' · ')}
             >
-              {p.id!==me.id&&<FriendButtons status={data.friends.find(f=>f.id===p.id)?.status} send={op=>mutate('friends/'+op,{userId:p.id,...(op==='request'?{roomId}:{})})}/>}
-              {owner && p.id !== me.id && (
+              {!p.away&&p.id!==me.id&&<FriendButtons status={data.friends.find(f=>f.id===p.id)?.status} send={op=>mutate('friends/'+op,{userId:p.id,...(op==='request'?{roomId}:{})})}/>}
+              {owner && !p.away && p.id !== me.id && (
                 <button
                   onClick={() =>
                     confirm('转让房主给 ' + p.name + '？', () =>
@@ -842,15 +921,16 @@ function Room({ maintenance, data, r, me, owner, roomId, guard, open, run, mutat
             </Person>
           ))}
           <div class="actions">
-            {(!r.matchId || !self.seat) && (
-              <button
-                onClick={() =>
-                  confirm('确定离开当前房间？', () => mutate('rooms/leave', guard, () => go('home')))
-                }
-              >
-                离开房间
-              </button>
-            )}
+            <button
+              onClick={() =>
+                confirm(
+                  r.matchId && self.seat ? '原局继续进行，座位保留至本局结束。确定暂离？' : '确定离开当前房间？',
+                  () => mutate('rooms/leave', guard, () => go('home')),
+                )
+              }
+            >
+              {r.matchId && self.seat ? '暂离房间' : '离开房间'}
+            </button>
             {owner && !r.matchId && (
               <button
                 onClick={() =>
@@ -949,7 +1029,7 @@ function Invite({ maintenance, data, r, roomId, mutate, note }) {
     </div>
   )
 }
-function Friends({ maintenance, data, mutate, note, roomId }) {
+function Friends({ maintenance, data, mutate, note, roomId, r, moveToRoom, applyToRoom }) {
   return (
     <div class="columns">
       <section class="pane">
@@ -961,7 +1041,7 @@ function Friends({ maintenance, data, mutate, note, roomId }) {
             </span>
             <button
               class="primary"
-              onClick={() => mutate('invites/accept', { inviteId: i.id }, () => go('room'))}
+              onClick={() => moveToRoom('invites/accept', { inviteId: i.id })}
             >
               接受
             </button>
@@ -980,6 +1060,9 @@ function Friends({ maintenance, data, mutate, note, roomId }) {
           >
             {p.status === 'incoming' && (
               <button onClick={() => mutate('friends/accept', { userId: p.id })}>同意</button>
+            )}
+            {p.status === 'accepted' && !r?.members.some((m) => m.id === p.id && !m.away) && (
+              <button onClick={() => applyToRoom({ friendId: p.id })}>申请同房</button>
             )}
             {p.status === 'accepted' && roomId && (
               <button

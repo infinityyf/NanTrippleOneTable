@@ -14,8 +14,17 @@ export function recordActivity(db, id, now) {
   db.run('UPDATE rooms SET last_activity=? WHERE id=? AND last_activity<? AND closed IS NULL', now, id, now)
 }
 
+export function cancelRequests(db, user, notify) {
+  for (const { room } of db.all('DELETE FROM requests WHERE uid=? RETURNING room', user)) {
+    const target = db.one('SELECT host FROM rooms WHERE id=?', room)
+    if (target) notify.user(target.host)
+  }
+}
+
 export function closeRoom(db, id, now, notify) {
   notify.room(id)
+  for (const { uid } of db.all('SELECT uid FROM members WHERE room=?', id)) cancelRequests(db, uid, notify)
+  for (const { uid } of db.all('SELECT uid FROM requests WHERE room=?', id)) notify.user(uid)
   for (const row of db.all('SELECT DISTINCT target FROM invites WHERE room=? AND target IS NOT NULL', id))
     notify.user(row.target)
   db.run('DELETE FROM members WHERE room=?', id)
@@ -37,7 +46,10 @@ function expireRoom(db, id, now, notify) {
     now,
     id,
   )
-  if (match) notify.release?.(match.id)
+  if (match) {
+    notify.release?.(match.id)
+    for (const { uid } of db.all('SELECT uid FROM participants WHERE match=?', match.id)) notify.user(uid)
+  }
   db.run('INSERT OR REPLACE INTO room_expirations(uid,room) SELECT uid,room FROM members WHERE room=?', id)
   closeRoom(db, id, now, notify)
 }
@@ -82,6 +94,7 @@ function checkPresence({ db, online, notify, now }, { id, host }) {
       if (playing) continue
       if (now < p.seen + 600000) due = Math.min(due, p.seen + 600000)
       else {
+        cancelRequests(db, p.uid, notify)
         db.run('DELETE FROM members WHERE uid=?', p.uid)
         db.run('DELETE FROM invites WHERE room=? AND sender=?', id, p.uid)
         changed = true

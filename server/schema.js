@@ -48,7 +48,7 @@ export const files = obj({
   'game.css': str.max(60000).optional(),
 })
 const player = obj({ id, login: str, name: str, avatar: int, portrait:id.optional() })
-const member = player.extend({ seat: int.nullable(), ready: bool, online: bool })
+const member = player.extend({ seat: int.nullable(), ready: bool, online: bool, away: z.literal(true).optional() })
 const room = obj({
   id,
   code: str,
@@ -67,6 +67,8 @@ const lobby = obj({
   games: z.array(game),
   room: room.nullable(),
   expiredRoomId: id.optional(),
+  resumable: z.array(obj({ matchId: id, code: str, name: str, seat: int })).optional(),
+  pendingRoom: obj({ roomId: id, expires: int }).optional(),
   friends: z.array(player.extend({ online: bool, status: z.enum(['accepted', 'incoming', 'outgoing']) })),
   invitations: z.array(obj({ id, roomId: id, code: str, sender: str, expires: int })),
   history: z.array(
@@ -105,6 +107,7 @@ const session = { matchId: id },
   control = { ...session, controller: id }
 const tablePlayer=obj({...session,seat:int.min(1).max(12),playerId:str.regex(/^[0-9a-f]{32}$/)})
 const contact=z.union([obj({userId:id}),tablePlayer])
+const move = { fromRoomId: id.optional() }
 const ticket = z.union([obj({ inviteId: id }), obj({ token })])
 const invite = obj({ id, token: token.nullable(), expires: int })
 const choice = obj({ id: gameId, version })
@@ -166,10 +169,15 @@ export const api = {
   'account/time':spec('个人累计和分游戏时长（毫秒）',obj({}),obj({ms:int,games:z.array(obj({game:gameId,ms:int,sessions:int}))})),
   'rooms/create': spec(
     '新建好友房，可预选游戏',
-    obj({ game: choice.optional() }),
+    obj({ ...move, game: choice.optional() }),
     obj({ roomId: id, code: str }),
   ),
-  'rooms/apply': spec('凭房号申请加入', obj({ code: str.regex(/^[0-9]{6}$/) })),
+  'rooms/apply': spec('凭房号或已确认好友申请加入', z.union([
+    obj({ code: str.regex(/^[0-9]{6}$/), fromRoomId: id.optional() }),
+    obj({ friendId: id, fromRoomId: id.optional() }),
+  ])),
+  'rooms/resume': spec('返回本人仍在进行的对局，恢复原席位与控制权', obj({ ...move, ...session }), obj({ controller: id })),
+  'rooms/cancel': spec('撤回本人入房申请', obj({ ...roomId, expires: int })),
   'rooms/review': spec('处理入房申请', obj({ ...roomId, userId: id, allow: bool }), ok, 'host'),
   'rooms/invite': spec(
     '发送好友邀请或创建分享链接',
@@ -181,7 +189,7 @@ export const api = {
     ticket,
     obj({ roomId: id, code: str, sender: str, count: int, game: str.nullable(), expires: int }),
   ),
-  'invites/accept': spec('兑换邀请进入房间', ticket),
+  'invites/accept': spec('兑换邀请进入或切换房间', z.union([obj({ ...move, inviteId: id }), obj({ ...move, token })])),
   'invites/revoke': spec('撤销或拒绝邀请', obj({ inviteId: id })),
   'rooms/select': spec(
     '保留真人座位并移除机器人，局中换游戏须确认当前局号',
@@ -194,7 +202,7 @@ export const api = {
   'rooms/ready': spec('兼容旧版，入座自动就绪，此请求不改变状态', obj({ ...guarded, ready: bool })),
   'rooms/chat': spec('发送同房短消息', obj({ ...roomId, text: trimmed(180) })),
   'rooms/transfer': spec('转移房主', obj({ ...guarded, userId: id }), ok, 'host'),
-  'rooms/leave': spec('退出房间，进行中的玩家须先结束对局', obj(guarded)),
+  'rooms/leave': spec('退出房间，未结束的对局保留本人席位', obj(guarded)),
   'rooms/close': spec('解散等待室', obj(guarded), ok, 'host'),
   'rooms/start': spec('冻结版本和座次，创建唯一活动对局', obj(guarded), obj(session), 'host'),
   'matches/abort': spec('中止本房当前对局', obj(session), ok, 'host'),

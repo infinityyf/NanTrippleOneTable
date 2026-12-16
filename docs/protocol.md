@@ -38,7 +38,9 @@ fields 只在参数校验失败时出现。客户端依据 code 分支，中文 
 | 好友邀请 | `rooms/invite {roomId,target}` | target 为已确认好友 ID，接收者用 invitations[].id 兑换 |
 | 链接邀请 | `rooms/invite {roomId,uses:1}` | uses 默认为 1，范围 1 至 12。返回 token 仅此一次，放入 `/#invite/<token>`。链接和好友邀请 30 分钟失效 |
 | 预览与加入 | `invites/preview` 和 `invites/accept` 各传 `{token}` 或 `{inviteId}` | 二选一，链接须持有令牌。目标好友、房主或发送者可用 revoke 撤销适用的邀请 |
-| 房号申请 | `rooms/apply {code}` → 房主 `rooms/review {roomId,userId,allow}` | code 是六位字符串，申请保留 5 分钟，审批列表只发给房主 |
+| 申请入房 | `rooms/apply {code}` 或 `{friendId}` → 房主 `rooms/review {roomId,userId,allow}` | 六位房号或已确认的好友 ID。申请保留 5 分钟，审批列表只发给房主 |
+| 撤回申请 | `rooms/cancel {roomId,expires}` | 传本人 `state.pendingRoom`，不撤销其他账号或后来不同到期时间的申请 |
+| 回到原局 | `rooms/resume {matchId,fromRoomId?}` | 从自己的 `state.resumable` 选择。成功返回新 controller，只有发起操作的标签页保存到对应局号 |
 | 选游戏 | `rooms/select {roomId,revision,game:{id,version},abortMatchId?}` | 仅房主。首次选游戏房主坐 1 号位。换桌保留可用真人席、清空机器人。局中切换须明示确认中止的当前局号 |
 | 选座 | `rooms/seat {roomId,revision,seat}` | 从 1 开始，null 旁观。落座即就绪。旧 rooms/ready 请求兼容无操作 |
 | 机器人 | `rooms/bot {roomId,revision,seat,add}` | 房内成员在等待时指定空位添加或指定机器人移除。须 game.bot=1。room.bots 独立于真人成员 |
@@ -49,9 +51,14 @@ fields 只在参数校验失败时出现。客户端依据 code 分支，中文 
 | 查回执 | `matches/receipt {matchId,commandId}` | 仅本局本人的已提交命令，在仍是房间成员时可用 |
 | 结算与返回 | 驱动返回 scores 自动结束，或房主 `matches/abort {matchId}` | 结果写入开局名单。中止不计分。成员留在原房，原有座位保持就绪 |
 | 房主管理 | `rooms/transfer {roomId,revision,userId}` | 接收者须为当前成员。主动离房时优先交给在线成员 |
-| 离开与解散 | `rooms/leave` 或房主 `rooms/close`，均传 `{roomId,revision}` | 活动对局只允许旁观者主动离房。游戏玩家可返回等待页面，结束后再离房。最后一人离开即关闭 |
+| 离开与解散 | `rooms/leave` 或房主 `rooms/close`，均传 `{roomId,revision}` | 参赛者暂离保留当局座位。无活动局的空房关闭，房主只能解散等待室 |
 
-访客点击邀请先登录，登录后回到邀请预览。若受邀者已在别的房间，先由本人决定是否离开。平台每个账号同时只加入一个房间，每房最多 12 名成员。进行中加入者不自动补位。每一场有独立 matchId，当前房间成员可按权限查询已知局号的视图。
+### 直接换房与原局留座
+
+- 访客先登录再预览。已有房间时，`rooms/create`、`rooms/apply`、`invites/accept` 和 `rooms/resume` 均附加 `fromRoomId: state.room.id`。无房时省略。当前房间已变化时返回 `STALE_ROOM`，重新读取状态后由本人选择。同房重复兑换仍幂等。创建、兑换、审批通过或恢复入座均在同一事务切换，无须先调用 leave。满员、过期、维护或邀请失效不丢原房。
+- 同时只保留最近一份申请。申请期间留在原房，通过后自动换房。撤回、拒绝、改换目标、离房或作为参赛者开新局都会取消旧申请。好友关系仅用于定位房间，不代替审批。入房后默认旁观，在该局已有座位时自动恢复。
+- 同一账号只有一个当前房间。原局参赛者暂离后显示为 `away:true`，保留原座号并占用 12 人容量，其他人不能补位。原局照常运行，不代打、不暂停游戏计时。只有当前房间可操作、发言或累计游玩时长。切出即撤销旧控制权。原房主暂离优先交接给仍在房内的真人参赛者。
+- `state.resumable` 只列本人尚未结束且不在当前房间的对局，可包含多局。返回按登录账号和 matchId 校验，无须重复申请。所有人暂离也保留原局。正常结算、房主中止、房间连续 60 分钟无活动释放或维护结束旧局后，留座随之失效。等待室座位和观众席不参与留座。此能力由平台宿主提供，游戏 SDK v1 不接触其他房间。
 
 ### 开局与原房切换
 
