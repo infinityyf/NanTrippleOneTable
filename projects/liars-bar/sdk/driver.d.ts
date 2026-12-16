@@ -1,0 +1,25 @@
+import type { ZodType } from 'zod'
+/** Sorted seats on both axes. Null denies publication, 0 blocks delivery. Never project. */
+export type VoicePolicy = { channel: string; rows: (number[] | null)[] }
+/** Server side only. Runs in isolation. The platform commits accepted results separately. */
+export interface RuleDriver<State, Action, View> {
+  voice?(state: State, seats: number[]): VoicePolicy
+  min: number
+  max: number
+  action: ZodType<Action>
+  view: ZodType<View>
+  /** Decide using only the private view for this seat. Null waits for the next update. */
+  bot?(view: View, seat: number): Action | null
+  /** realtime:1. Validate each command independently. All times are server milliseconds. */
+  frame?(
+    state: State,
+    batch: { now: number; inputs: { seat: number; received: number; action: unknown }[] },
+  ): { scores?: number[] }
+  setup(context: { seats: number[]; bots?: number[] }): State
+  project(state: State, seat: number | null): View
+  /** Mutate only state. Private responses must leave every other view unchanged. */
+  reduce(
+    state: State,
+    command: { seat: number; action: Action },
+  ): { private?: false; running?: true; scores?: number[] } | { private: true; scores?: never }
+}
