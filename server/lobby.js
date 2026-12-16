@@ -108,12 +108,17 @@ export function gameCounts(db, now) {
   )
 }
 
+// The initial document and state must use the same order and the exact active release.
+export function onlineGames(db, limit = -1) {
+  return db.all(
+    `SELECT r.manifest, c.cover FROM releases r JOIN game_ops o ON r.game=o.game
+     LEFT JOIN release_checks c ON r.game=c.game AND r.version=c.version AND c.exposed IS NOT NULL
+     WHERE r.active=1 AND o.mode='online' ORDER BY r.published,r.game LIMIT ?`,
+    limit,
+  ).map(({ manifest, cover }) => cover ? { ...JSON.parse(manifest), cover } : JSON.parse(manifest))
+}
 function getState({ db, user, room, now }) {
-  const games = db
-    .all(
-      "SELECT manifest FROM releases r JOIN game_ops o ON r.game=o.game WHERE active=1 AND mode='online' ORDER BY published,r.game",
-    )
-    .map((r) => JSON.parse(r.manifest))
+  const games = onlineGames(db)
   const state = { me: null, games, gameCounts: gameCounts(db, now), room: null, friends: [], invitations: [], history: [] }
   if (!user) return state
   state.me = db.one('SELECT ' + profile + ' FROM users WHERE id=?', user)

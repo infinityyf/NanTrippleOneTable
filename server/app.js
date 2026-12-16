@@ -12,7 +12,7 @@ import { ZodError } from 'zod'
 import { root, openStore } from './db.js'
 import { api } from './schema.js'
 import { signIn, ensure, Problem, principal, sessionKey, duration } from './security.js'
-import { dispatch, gameCounts, sweep } from './lobby.js'
+import { dispatch, gameCounts, onlineGames, sweep } from './lobby.js'
 import { SWEEP_MS } from './rooms.js'
 import { bundlePrefix, templates } from './catalog.js'
 import { createRuntime } from './runtime.js'
@@ -49,6 +49,15 @@ function publicAssets(){
    files.set(path,{bytes,gzip:gzipSync(bytes),type:mime[name.split('.').pop()]})
  }
  return {files,html}
+}
+// Start only the first row while the client is loading. Never preload game art on /play.
+function lobbyDocument(db, html) {
+  const hints = onlineGames(db, 3).map(({ id, cover }, index) => {
+    if (!cover || !/^[a-z][a-z0-9-]{1,39}$/.test(id) || !/^[a-f0-9]{64}$/.test(cover)) return ''
+    const media = index ? ' media="(min-width: 741px)"' : ''
+    return '<link rel="preload" as="image" fetchpriority="low" href="/game-covers/' + id + '/' + cover + '.webp"' + media + '>'
+  })
+  return html.replace('</head>', hints.join('') + '</head>')
 }
 function wantsGzip(req) {
   const items = (req.headers['accept-encoding'] ?? '').toLowerCase().split(',').map((s) => s.trim())
@@ -290,7 +299,7 @@ export function platform({
     if (pathname === '/voice.md') return asset(res, 'docs/voice.md')
     if (pathname === '/' || isPlay){
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'})
-      return res.end(assets.html)
+      return res.end(isPlay ? assets.html : lobbyDocument(db, assets.html))
     }
     const file=assets.files.get(pathname)
     if(file){

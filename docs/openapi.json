@@ -2689,6 +2689,10 @@
                 "bundleId": {
                   "type": "string",
                   "pattern": "^[0-9a-f]{32}$"
+                },
+                "cover": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
                 }
               },
               "required": [

@@ -8,13 +8,27 @@ import { Play } from './play.jsx'
 import './app.css'
 
 const legacyCovers = new Map(__COVER_URLS__)
-function GameCover({ game, counts }) {
+function GameCover({ game, counts, firstRow }) {
+  const frame = useRef(null)
+  const [near, setNear] = useState(firstRow)
+  const eager = firstRow || !('IntersectionObserver' in window)
+  // Native lazy loading can start every cover on the page, over a thousand pixels ahead.
+  useEffect(() => {
+    if (near || eager) return
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setNear(true)
+    }, { rootMargin: '24px 0px' })
+    observer.observe(frame.current)
+    return () => observer.disconnect()
+  }, [near, eager])
   const [failed, setFailed] = useState(false)
   const url = game.cover ? '/game-covers/' + game.id + '/' + game.cover + '.webp' : legacyCovers.get(game.id)
   const src = failed ? null : url
   return (
-    <div class={'cover ' + (src ? 'illustrated' : game.theme || 'cubes')}>
-      {src ? <img class="art" src={src} onError={() => setFailed(true)} alt="" loading="lazy" decoding="async" /> : <Art kind={game.theme} />}
+    <div ref={frame} class={'cover ' + (src ? 'illustrated' : game.theme || 'cubes')}>
+      {!src ? <Art kind={game.theme} /> : (near || eager) &&
+        <img class="art" fetchpriority={eager ? 'high' : 'auto'} src={src}
+          onError={() => setFailed(true)} alt="" decoding="async" />}
       <span class="badge">
         <Icon i="users" size={16} />
         {count(game)}
@@ -639,7 +653,7 @@ function gameListings({ games, catalog }) {
     available.delete(row.id)
     if (current && current.version !== row.game.version) listings.push(current)
     else if (row.mode !== 'online') listings.push({ ...row.game, cover: row.cover, maintenance: row })
-    else if (current) listings.push({ ...current, cover: row.cover })
+    else if (current) listings.push(current.cover ? current : { ...current, cover: row.cover })
   }
   return [...listings, ...available.values()]
 }
@@ -648,6 +662,7 @@ function Home({ maintenance, r, data, open, protect, choose, run, joinGame }) {
   const [query, setQuery] = useState(''),
     [players, setPlayers] = useState('')
   const counts = new Map(data.gameCounts?.map((g) => [g.id, g]))
+  const columns = matchMedia('(min-width: 741px)').matches ? 3 : 1
   const games = gameListings(data).filter(
     (g) =>
       (!query || (g.name + g.genre).includes(query)) &&
@@ -720,13 +735,14 @@ function Home({ maintenance, r, data, open, protect, choose, run, joinGame }) {
         </div>
       </div>
       <div class="grid">
-        {games.map((g) => (
+        {games.map((g, index) => (
           <button
+            key={g.id}
             class="game"
             disabled={!!g.maintenance}
             onClick={() => choose(g)}
           >
-            <GameCover key={g.id + ':' + (g.cover ?? '')} game={g} counts={counts.get(g.id)} />
+            <GameCover key={g.id + ':' + (g.cover ?? '')} game={g} counts={counts.get(g.id)} firstRow={index < columns} />
             <div class="info">
               <div class="line">
                 <GameTitle game={g} label="上架版" />

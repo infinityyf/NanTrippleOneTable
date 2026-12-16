@@ -81,7 +81,7 @@ fields 只在参数校验失败时出现。客户端依据 code 分支，中文 
 
 独立发布者的 `POST /api/v1/games/sync` 使用 publisher 权限，按[更新手册](game-updates.md#开发者主动同步)签名。它不接受会话代替签名，不属于局内 SDK。自动空闲切换可能一次提交两个发布修订，收到 catalog 后始终重新读取完整状态。
 
-发现文档 updates 指向 [维护协议](game-updates.md)。GET `/api/v1/games/status` 返回可展示的在线、即将维护和维护中版本。state.games 仅列可选项。游戏页可给实时连接加 `?match=<matchId>`，收到 `{"type":"catalog","gameId":"my-game","revision":7}` 后重新拉取。revision 是该游戏的发布修订号，与房间、对局和存档修订号相互独立。宿主处理 GAME_DRAINING、RELEASE_CHANGED（409），GAME_MAINTENANCE（503），MATCH_RELEASED、GAME_OFFLINE（410）。旧局终止后清除控制权并返回房间。只有本局参赛者可在维护截止前重连。
+发现文档 updates 指向 [维护协议](game-updates.md)。GET `/api/v1/games/status` 返回可展示的在线、即将维护和维护中版本。state.games 仅列可选项。已公开签名封面的条目可带 cover 字段，为该版本 WebP 的 64 位小写十六进制 SHA-256，缺失时可使用同版目录信息。游戏页可给实时连接加 `?match=<matchId>`，收到 `{"type":"catalog","gameId":"my-game","revision":7}` 后重新拉取。revision 是该游戏的发布修订号，与房间、对局和存档修订号相互独立。宿主处理 GAME_DRAINING、RELEASE_CHANGED（409），GAME_MAINTENANCE（503），MATCH_RELEASED、GAME_OFFLINE（410）。旧局终止后清除控制权并返回房间。只有本局参赛者可在维护截止前重连。
 
 ## 4　实时通知与断开
 

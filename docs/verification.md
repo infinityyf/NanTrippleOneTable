@@ -2,6 +2,8 @@
 
 ## 在线状态、好友游戏和封面人数
 
+构建后运行 `node tests/cover-browser.js`。脚本使用本机 Chrome 和独立临时库，生成 14 个已签名的测试条目。阻塞目录响应时核对桌面和手机首排加载，恢复后检查重复请求、滚动、搜索与刷新缓存。`tests/resources.test.js` 另查新图正式开放前、切换、游戏页和回退时的封面地址。
+
 构建并生成契约后运行 `npm test`。其中 `tests/people.test.js` 使用隔离库与真实连接检查好友权限、账户离线偏好、多连接、断开、跨房、开局结束、统计推送和过期房间。`tests/room-switch.test.js` 检查换桌后的分组、旁观者和机器人计数。
 
 按下文浏览器路径启动使用全新 `NAN_DB` 的 `tests/preview.js`，打开 14310 后执行 `playwright-cli run-code --filename tests/browser-presence.js`。隔离的两个浏览器账号互加好友，检查开局、离线、刷新、恢复在线、关房后另一端卡片更新，以及 320 到 1250 像素宽度下的封面角标。截图保存在 `output/playwright/presence-*.png`。

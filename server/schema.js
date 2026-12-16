@@ -64,9 +64,10 @@ const room = obj({
 })
 const presence = z.enum(['online', 'offline'])
 const visiblePlayer = player.extend({ online: bool, playing: obj({ id: gameId, name: str }).optional() })
+const coverHash = str.regex(/^[a-f0-9]{64}$/)
 const lobby = obj({
   me: visiblePlayer.extend({ presence }).nullable(),
-  games: z.array(game),
+  games: z.array(game.extend({ cover: coverHash.optional() })),
   gameCounts: z.array(obj({ id: gameId, rooms: int.nonnegative(), players: int.nonnegative() })),
   room: room.nullable(),
   expiredRoomId: id.optional(),
@@ -127,7 +128,7 @@ const spec = (summary, input, output = ok, access = 'member', method = 'POST') =
 const statusItem = obj({
   id: gameId,
   game,
-  cover: str.regex(/^[a-f0-9]{64}$/).nullable(),
+  cover: coverHash.nullable(),
   mode: z.enum(['online', 'draining', 'maintenance']),
   revision: int,
   deadline: int.nullable(),

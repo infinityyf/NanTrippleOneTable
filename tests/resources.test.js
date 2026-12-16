@@ -213,12 +213,23 @@ test('signed delivery, rollback, cross-game isolation, cache, stable hashes and 
   const live = deploy(pkg('1.0.1', second))
   const key = second.entries.find((e) => e.path === 'boot/cover.webp').sha256
   const cover = app.origin + '/game-covers/alpha/' + key + '.webp'
+  const home = () => fetch(app.origin).then((r) => r.text())
+  const state = () => fetch(app.origin + '/api/v1/state').then((r) => r.json())
+  assert.equal((await state()).games[0].cover, undefined)
+  assert(!(await home()).includes(key))
   assert.equal((await fetch(cover)).status, 404)
   assert.equal(
     JSON.parse((await get('/.well-known/nan-bundle', live.bundleId + '.localhost:14674')).buf).bundleId,
     live.bundleId,
   )
   await promote(db, 'alpha', '1.0.1')
+  const listing = (await state()).games[0]
+  assert.equal(listing.version, '1.0.1')
+  assert.equal(listing.cover, key)
+  const hint = 'href="/game-covers/alpha/' + key + '.webp"'
+  assert((await home()).includes(hint))
+  const play = await fetch(app.origin + '/play/00000000-0000-0000-0000-000000000000')
+  assert(!(await play.text()).includes(hint))
   const image = await fetch(cover)
   assert.equal(image.status, 200)
   assert.match(image.headers.get('cache-control'), /immutable/)
@@ -236,6 +247,8 @@ test('signed delivery, rollback, cross-game isolation, cache, stable hashes and 
   assert.equal(db.one('select count(*) as n from resource_objects').n, 4)
   await promote(db, 'alpha', '1.0.0', 'rollback')
   assert.equal((await fetch(app.origin + '/api/v1/games/status').then((r) => r.json())).games[0].cover, null)
+  assert.equal((await state()).games[0].cover, undefined)
+  assert(!(await home()).includes(key))
   assert.deepEqual(release(db, 'alpha', '1.0.0', true), old)
   assert.ok((await get('/config.js', oldHost)).buf.includes(next))
   transition(db, 'alpha', 'maintain', { revision: plan(db, 'alpha').revision })
