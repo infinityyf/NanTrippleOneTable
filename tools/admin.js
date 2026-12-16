@@ -4,14 +4,20 @@ import { existsSync, readFileSync } from 'node:fs'
 import { openStore } from '../server/db.js'
 import { stageWeb } from '../server/catalog.js'
 import { bind, installSigned, loadPacket } from '../server/packages.js'
-import { advance, plan, transition, record } from '../server/operations.js'
+import { advance, plan, transition, record, siteMaintenance, cancelGamePlan } from '../server/operations.js'
 import { verifyRelease } from '../server/preflight.js'
 const [op, id, ver, arg1, arg2, arg3] = process.argv.slice(2)
 const reviewed = process.argv.includes('--reviewed')
 const emit = (x) => console.log(JSON.stringify(x, null, 2))
 const db = openStore()
 try {
-  if (op === 'stage' || op === 'install') {
+  if (['site-schedule', 'site-cancel', 'site-finish'].includes(op)) {
+    if (!reviewed) throw Error('平台维护需要所有者专门审核 --reviewed')
+    emit(siteMaintenance(db, op.slice(5), id))
+  } else if (op === 'cancel-game-plan') {
+    if (!reviewed) throw Error('取消任务需要明确 --reviewed')
+    db.transaction(() => cancelGamePlan(db, id, 'CANCELED'))
+  } else if (op === 'stage' || op === 'install') {
     const version = installSigned(
       db,
       id,

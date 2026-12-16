@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { openStore } from '../../server/db.js'
 import { ensure } from '../../server/security.js'
-import { readChannel, branch, repository } from './channel.js'
+import { readChannel, branch, automaticBranch, repository } from './channel.js'
 import { synchronize, due } from './updater.js'
 const { NAN_DB, NAN_ORIGIN, NAN_GAME_ORIGIN, NAN_APPROVAL_KEY, NAN_CERT_QUEUE } = process.env
 const mode = process.argv[2]
@@ -65,23 +65,36 @@ function certificate(g) {
   const path = join(NAN_CERT_QUEUE, [g.bundleId, g.expires, token].join('.'))
   if (!existsSync(path)) writeFileSync(path, '', { flag: 'wx' })
 }
+async function upstream(name, key, auto = false) {
+  const head = JSON.parse(await get('https://api.github.com/repos/' + repository + '/git/ref/heads/' + name))
+    .object.sha
+  ensure(/^[a-f0-9]{40}$/.test(head), 'BAD_HEAD', 'Expected commit')
+  const root = 'https://raw.githubusercontent.com/' + repository + '/' + head + '/'
+  const snapshot = readChannel(await get(root + 'index.json'), readFileSync(key), NAN_ORIGIN, auto)
+  return { head, snapshot, download: (sha, n) => get(root + sha, n) }
+}
 const db = openStore(NAN_DB)
 try {
   const only = mode === 'queue' ? due(db) : null
   if (!only || only.size) {
-    const head = JSON.parse(
-      await get('https://api.github.com/repos/' + repository + '/git/ref/heads/' + branch),
-    ).object.sha
-    ensure(/^[a-f0-9]{40}$/.test(head), 'BAD_HEAD', 'Expected commit')
-    const root = 'https://raw.githubusercontent.com/' + repository + '/' + head + '/'
-    const snapshot = readChannel(await get(root + 'index.json'), readFileSync(NAN_APPROVAL_KEY), NAN_ORIGIN)
+    const manual = await upstream(branch, NAN_APPROVAL_KEY)
+    const auto = process.env.NAN_AUTOMATIC_KEY
+      ? await upstream(automaticBranch, process.env.NAN_AUTOMATIC_KEY, true)
+      : null
     const result = await synchronize(
       db,
-      snapshot,
-      { healthy, certificate: NAN_CERT_QUEUE ? certificate : null, download: (sha, n) => get(root + sha, n) },
+      manual.snapshot,
+      {
+        healthy,
+        certificate: NAN_CERT_QUEUE ? certificate : null,
+        download: manual.download,
+        automatic: auto?.snapshot,
+        downloadAutomatic: auto?.download,
+        poll: mode === 'poll',
+      },
       only,
     )
-    console.log(mode, head, result)
+    console.log(mode, manual.head, auto?.head ?? '', result)
     if (result.failures) process.exitCode = 1
   }
 } finally {

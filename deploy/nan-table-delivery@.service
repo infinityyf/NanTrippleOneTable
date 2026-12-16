@@ -10,6 +10,7 @@ Group=nantable
 WorkingDirectory=/opt/nan-table/current
 EnvironmentFile=/etc/nan-table/site.env
 Environment=NAN_APPROVAL_KEY=/etc/nan-table/delivery.pem
+Environment=NAN_AUTOMATIC_KEY=/etc/nan-table/automatic.pem
 Environment=NAN_CERT_QUEUE=/var/lib/nan-table-delivery/requests
 ExecStart=/usr/bin/flock -w 300 /var/lib/nan-table/live/delivery.lock /opt/nan-table/runtime/bin/node tools/delivery/run.js %i
 TimeoutStartSec=15min

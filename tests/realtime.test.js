@@ -163,3 +163,45 @@ test('异常帧隔离与超时回收', async () => {
     }
   }
 })
+
+test('长帧仅复用相同的上一帧，输入字段顺序不变，旧请求重试会重新传输', async (t) => {
+  const worker = `
+    globalThis.nanFrame = (req) => {
+      req.state.tick++
+      return {state:req.state,views:[{}, {keys:Object.keys(req)}],out:{}}
+    }
+  `
+  const live = stream(worker)
+  t.after(() => live.close())
+  const req = {
+    op: 'frame',
+    seats: [1],
+    state: { tick: 0, map: '水'.repeat(16000) },
+    inputs: [],
+    now: 100,
+  }
+  const start = live.inputBytes
+  const first = await live.run(req)
+  const full = live.inputBytes
+  const second = await live.run({
+    ...req,
+    state: structuredClone(first.state),
+    now: 150,
+  })
+  const delta = live.inputBytes - full
+  assert.ok(full - start >= 48000 && delta > 0 && delta < 200)
+  assert.deepEqual(second.views[1].keys, Object.keys(req))
+  assert.equal(first.state.tick, 1)
+  assert.equal(second.state.tick, 2)
+  const retry = await live.run(req)
+  assert.ok(live.inputBytes - full - delta >= 48000)
+  assert.deepEqual(retry, first)
+  // The match scheduler passes the committed JSON alongside a null placeholder.
+  const fromDB = { ...req, state: null }
+  const startDB = live.inputBytes
+  assert.deepEqual(await live.run(fromDB, JSON.stringify(first.state)), second)
+  assert.ok(live.inputBytes - startDB < 200)
+  const rollback = await live.run(fromDB, JSON.stringify(req.state))
+  assert.deepEqual(rollback, first)
+  assert.ok(live.inputBytes - startDB >= 48000)
+})

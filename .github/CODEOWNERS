@@ -1,13 +1,4 @@
-# Runtime, signing policy and game integrations remain under maintainer review.
+# All non-game changes still require the site owner. The protected gate and
+# independent signer enforce additional game-specific escalation.
 * @infinityyf
-# Narrow exceptions still require one approving review plus gate. The trusted
-# reviewer only approves matching project owners and version-only metadata.
-/projects/*/README.md
-/projects/*/VERIFICATION.md
-/projects/*/MAPS.md
-/projects/*/COVER.md
-/projects/*/game.css
-/projects/*/resources/
-/projects/*/game.json
-/projects/*/package.json
-/projects/*/package-lock.json
+/projects/**

@@ -8,6 +8,7 @@ const make=(seats=[1,3,5],dice=[])=>{
  const d=makeDriver(()=>dice.shift()??3)
  const s=d.setup({seats})
  const act=(type,fields={},seat=s.turn)=>d.reduce(s,{seat,action:{type,...fields}})
+ act('oldest',{seat:seats[0]})
  function setup(starts=[3,3,3]){
    act('bid',{amount:1})
    while(s.phase==='auction')act('bid',{amount:0})
@@ -17,6 +18,51 @@ const make=(seats=[1,3,5],dice=[])=>{
  const fill=()=>{while(s.phase==='place')act('place',{spot:'pass'})}
  return {d,s,act,setup,fill}
 }
+test('平台开局只选真人，跨空座顺时针竞拍，起拍人不改变座位与手牌',()=>{
+ const d=makeDriver(),seats=[1,2,4,5],bots=[1,4]
+ const {state,views}=run(d,{op:'setup',seats,bots})
+ assert.equal(state.phase,'opening');assert.equal(state.turn,2)
+ assert.deepEqual(views[0].humans,[2,5]);assert.equal(views[0].stock,null)
+ const choose=(seat,p)=>run(d,{op:'act',state,seats,seat,action:{type:'oldest',seat:p}})
+ assert.equal(choose(5,2).error.code,'TURN')
+ assert.equal(choose(2,4).error.code,'SEAT')
+ assert.equal(choose(2,3).error.code,'SEAT')
+ assert.equal(run(d,{op:'act',state,seats,seat:2,action:{type:'bid',amount:1}}).error.code,'PHASE')
+ const picked=choose(2,5)
+ assert.equal(picked.state.turn,5);assert.deepEqual(picked.state.seats,seats)
+ assert.deepEqual(picked.state.hands,state.hands)
+ const next=run(d,{op:'act',state:picked.state,seats,seat:5,action:{type:'bid',amount:1}})
+ assert.equal(next.state.turn,1)
+ assert.equal(run(d,{op:'bot',seats,seat:1,view:next.views[1]}).action.type,'bid')
+ const solo=run(d,{op:'setup',seats,bots:[1,2,4]}).state
+ assert.equal(solo.phase,'auction');assert.equal(solo.turn,5)
+})
+test('最高报价必须始终可付，拒绝超额赎回后最后一人仍可退出',()=>{
+ const {s,d,act}=make()
+ act('loan');act('bid',{amount:54});act('bid',{amount:0})
+ const before=structuredClone(s)
+ const result=run(d,{op:'act',seats:s.seats,state:s,seat:1,action:{type:'redeem'}})
+ assert.equal(result.error.code,'BID_RESERVED')
+ assert.deepEqual(s,before)
+ act('bid',{amount:0})
+ assert.equal(s.phase,'buy');assert.equal(s.captain,1)
+ assert.equal(s.cash[1],0);assert.equal(s.debt[1],2)
+})
+test('恰能支付时允许赎回，被超价后解除限制，非领先者不受影响',()=>{
+ for(const amount of [51,52]){
+   const {s,act}=make()
+   act('loan');act('bid',{amount})
+   if(amount===52){
+     assert.throws(()=>act('redeem',{},1),{code:'BID_RESERVED'})
+     act('bid',{amount:53})
+   }
+   act('redeem',{},1)
+   assert.equal(s.cash[1],27);assert.equal(s.debt[1],0)
+   while(s.phase==='auction')act('bid',{amount:0})
+   assert.equal(s.captain,amount===51?1:3)
+   assert.equal(s.cash[s.captain],amount===51?0:1)
+ }
+})
 test('竞价加价、退出、付款、购股与分配起点',()=>{
  const {d,s,act}=make()
  assert.throws(()=>act('bid',{amount:1},3),{code:'TURN'})
@@ -102,7 +148,7 @@ test('所有投影视图隔离，牌数守恒，电脑完整对局 150 局',()=>
  const d=makeDriver()
  for(let i=0;i<150;i++){
   const seats=[1,3,5,6,9].slice(0,3+i%3)
-  let {state:s,views}=run(d,{op:'setup',seats})
+  let {state:s,views}=run(d,{op:'setup',seats,bots:seats})
   assert.equal(views[0].stock,null);assert(!('hands' in views[0]))
   assert.deepEqual(views[2].stock,s.hands[3])
   let steps=0
@@ -129,12 +175,111 @@ test('首航不擅自指派港务长，后续无人出价由上任留任',()=>{
  assert.throws(()=>act('bid',{amount:0}),{code:'RULING'})
  assert.throws(()=>act('bid',{amount:0,agreed:2}),{code:'RULING'})
  act('bid',{amount:0,agreed:3})
+ assert.equal(s.phase,'consent');assert.equal(s.captain,null)
+ act('consent',{accept:true});act('consent',{accept:true})
  assert.equal(s.captain,3)
  act('buy',{cargo:null});act('plan',{cargo:[0,1,2],starts:[3,3,3]})
  fill();act('roll');act('roll');act('roll');act('next')
  assert.equal(s.turn,3)
  for(let j=0;j<3;j++)act('bid',{amount:0})
  assert.equal(s.captain,3)
+})
+test('首航协商有人反对时从原起拍人重拍，不重发股票',()=>{
+ const seats=[1,2,4,5],d=makeDriver()
+ let {state:s}=run(d,{op:'setup',seats,bots:[2]})
+ const hands=structuredClone(s.hands)
+ const submit=action=>{
+   const result=run(d,{op:'act',state:JSON.parse(JSON.stringify(s)),seat:s.turn,seats,action})
+   assert(!result.error,result.error?.message);s=result.state
+ }
+ submit({type:'oldest',seat:4})
+ for(const p of [4,5,1,2]){
+   assert.equal(s.turn,p)
+   submit({type:'bid',amount:0,...(p===2?{agreed:1}:{})})
+ }
+ assert.equal(s.turn,4);assert.equal(s.proposal,1)
+ submit({type:'consent',accept:true})
+ assert.equal(s.turn,5)
+ submit({type:'consent',accept:false})
+ assert.equal(s.phase,'auction');assert.equal(s.turn,4);assert.equal(s.first,4)
+ assert.equal(s.round,1);assert.equal(s.proposal,null);assert.deepEqual(s.pass,[])
+ assert.deepEqual(s.hands,hands)
+ submit({type:'bid',amount:1});assert.equal(s.turn,5)
+})
+test('提案发起者和电脑不重复确认，只有在座真人可确认',()=>{
+ const seats=[1,2,3,4],d=makeDriver()
+ const s=d.setup({seats,bots:[2,3]})
+ const play=(seat,action)=>d.reduce(s,{seat,action})
+ play(1,{type:'oldest',seat:1})
+ for(const p of [1,2,3])play(p,{type:'bid',amount:0})
+ play(4,{type:'bid',amount:0,agreed:1})
+ assert.equal(s.turn,1)
+ for(const p of [null,4,2])assert.throws(()=>play(p,{type:'consent',accept:true}),{code:'TURN'})
+ play(1,{type:'consent',accept:true})
+ assert.equal(s.phase,'buy');assert.equal(s.captain,1);assert.equal(s.cash[1],30)
+})
+test('2005 年救济按全部可用额度判定，交余款可派海盗，不能借机拿保险',()=>{
+ for(const cash of [0,1,2]){
+   const {s,act,setup}=make()
+   setup()
+   // Leave the cheapest charged space at 2.
+   s.boats[0].crew=[3]
+   s.cash[1]=cash
+   assert(vacancies(s,1).some(a=>a.key==='insure'))
+   s.debt[1]=s.counts[1]
+   const options=vacancies(s,1)
+   if(cash===2){
+     assert(options.some(a=>a.key==='insure'))
+     assert(!options.some(a=>a.key==='pirate'))
+     act('place',{spot:'boat0'})
+   }else{
+     assert(!options.some(a=>a.key==='insure'))
+     assert(options.every(a=>a.relief&&a.cost===cash))
+     assert.throws(()=>act('place',{spot:'insure'}),{code:'POSITION'})
+     act('place',{spot:'pirate'})
+     assert.deepEqual(s.pirates,[1])
+   }
+   assert.equal(s.cash[1],0)
+ }
+})
+test('五人局两掷后全部抵港，收费位全满时仍可正常投保',()=>{
+ const {s,setup,act}=make([1,2,3,4,5],Array(6).fill(6))
+ setup()
+ for(const side of ['dock','yard']){
+   for(const spot of [side+'0',side+'1',side+'2','pirate',side==='dock'?'pilot1':'pilot2'])act('place',{spot})
+   act('roll')
+ }
+ assert(s.boats.every(b=>b.dest==='dock'))
+ assert.deepEqual(vacancies(s,1).map(a=>a.key),['insure'])
+ const before=s.cash[1]
+ act('place',{spot:'insure'})
+ assert.equal(s.cash[1],before+10)
+})
+test('三、四、五人各派满全部帮手，领航先小后大，三掷后整航分账',()=>{
+ for(const count of [3,4,5]){
+   const {s,act,setup}=make([1,2,3,4,5].slice(0,count),[3,3,3,3,3,3,4,4,4])
+   const spots=['pilot1','pilot2','insure','dock0','dock1','dock2','yard0','yard1','yard2','boat0','boat1','boat2','boat0','boat1','boat2']
+   setup()
+   const turns=[]
+   for(let roll=0;roll<3;roll++){
+     const expected=roll===0&&count===3?2*count:count
+     for(let i=0;i<expected;i++){
+       assert.equal(s.phase,'place');assert.equal(s.turn,1+i%count)
+       turns.push(s.turn);act('place',{spot:spots.shift()})
+     }
+     if(roll===2){
+       assert.equal(s.turn,1);act('pilot',{moves:[1,0,0]})
+       assert.equal(s.turn,2);act('pilot',{moves:[0,-1,0]})
+     }
+     assert.equal(s.phase,'roll');act('roll')
+   }
+   assert.equal(turns.length,count===3?12:3*count)
+   assert.equal(s.phase,'ledger')
+   assert.deepEqual(s.boats.map(b=>b.dest),['dock','yard','dock'])
+   assert.deepEqual(s.prices,[5,0,5,0])
+   // In a four-player game seat 3 also occupies the first repair berth.
+   assert.equal(s.repairs,count===4?0:6)
+ }
 })
 test('持股者等待中可抵押赎回，行动权不变，观众不能借款',()=>{
  const {s,act}=make()
@@ -143,9 +288,9 @@ test('持股者等待中可抵押赎回，行动权不变，观众不能借款',
  assert.equal(s.cash[3],opening.cash+advance*opening.handSize);assert.equal(s.turn,1)
  assert.throws(()=>act('loan',{},3),{code:'DEBT'})
  act('redeem',{},3);assert.equal(s.debt[3],opening.handSize-1);assert.equal(s.cash[3],opening.cash+advance*opening.handSize-repay)
- assert.equal(s.turnId,0)
- act('bid',{amount:2})
  assert.equal(s.turnId,1)
+ act('bid',{amount:2})
+ assert.equal(s.turnId,2)
 })
 
 test('开局现金、股数、空位报价和海盗登船上限来自同一配置',()=>{
@@ -202,6 +347,7 @@ test('泊位表的门槛、实际费用预览及保险人自占船坞',async()=>
 
 
 test('基础经济表与实际开局、库存和最低购股价一致',()=>{
+ assert.deepEqual(goods.map(g=>g.reference),['人参','丝绸','玉石','肉豆蔻'])
  assert.deepEqual(opening,{cash:30,sharesPerCargo:5,dealPoolPerCargo:3,handSize:2})
  assert.deepEqual([minimumPrice,advance,repay],[5,12,15])
  assert.deepEqual(prices,[0,5,10,20,30])

@@ -154,7 +154,7 @@ dialog{padding:24px 28px;border-radius:18px;width:min(550px,95%);max-height:85dv
 dialog::backdrop{background:#001922ad;backdrop-filter:blur(4px)}
 dialog .wide+.wide{margin-top:10px}
 dialog h2{font-size:23px;line-height:44px}
-dialog .guide>h2{background:linear-gradient(90deg,#042b38e6,transparent 72%),url("nan-asset:detail/cover.webp") center 48%/cover;border-radius:11px;padding:16px 14px;margin:0 0 12px;text-shadow:0 1px 3px #042535}
+dialog .guide>h2{background:linear-gradient(90deg,#042b38e6,transparent 72%),url("nan-asset:boot/cover.webp") center 48%/cover;border-radius:11px;padding:16px 14px;margin:0 0 12px;text-shadow:0 1px 3px #042535}
 dialog .guide>h2 small{display:block;line-height:1.3;color:#ffe2a5;letter-spacing:.12em}
 dialog p{margin:10px 0 14px;color:#d5e8df;line-height:1.8;overflow-wrap:anywhere}
 dialog b,.log b{color:var(--gold)}

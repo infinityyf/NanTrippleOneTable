@@ -7,6 +7,8 @@ export const stockValue=(shares,prices)=>shares.reduce((total,count,i)=>total+co
 export const net=(cash,debt,shares,prices)=>cash+stockValue(shares,prices)-repay*debt
 export const price=(s,id)=>Math.max(minimumPrice,s.prices[id])
 export const credit=(s,p)=>s.cash[p]+(s.counts[p]-s.debt[p])*advance
+// A redeemed share can be pledged again. Only the interest reduces available credit.
+export const breaksBid=(s,p)=>s.phase==='auction'&&s.bidder===p&&credit(s,p)-repay+advance<s.bid
 export const freight=(s,i)=>goods[s.boats[i].cargo].purse
 export const positions=[
  ...['码头','船坞'].flatMap((name,side)=>moorage.map((pay,i)=>({
@@ -27,13 +29,14 @@ export function vacancies(s,p){
   list.push({key:'boat'+i,cost:cargo.fees[next-1],name:cargo.name+'船',hint})
  })
  for(const a of positions)if(a.key==='pirate'?s.pirates.length<2:!s.jobs[a.key])list.push(a)
- const funds=credit(s,p),poor=!list.some(a=>a.cost>0&&a.cost<=funds)
+ const funds=credit(s,p),paid=list.filter(a=>a.cost>0)
+ const poor=funds===0||(paid.length>0&&paid.every(a=>a.cost>funds))
  return list.flatMap(a=>poor?(a.cost>0?[{...a,cost:funds,relief:true}]:[]):a.cost<=funds?[a]:[])
 }
 export const canBoard=(s,i)=>s.boats[i].dest==='sea'&&s.boats[i].pos===routes[i].line&&s.boats[i].crew.length<capacity(s.boats[i])
 export const hazard=(s,i)=>s.boats[i].dest==='sea'&&s.boats[i].pos===routes[i].line
 export const inc=(n)=>n>0?'+'+n:String(n)
-export const phases={auction:'竞拍港务长',buy:'购入股份',plan:'装货排船',place:'派遣帮手',roll:'掷骰行船',board:'海盗登船',pilot:'领航调船',raid:'分配劫船',ledger:'本航结算',end:'最终结算'}
+export const phases={opening:'确认首拍',auction:'竞拍港务长',consent:'商定港务长',buy:'购入股份',plan:'装货排船',place:'派遣帮手',roll:'掷骰行船',board:'海盗登船',pilot:'领航调船',raid:'分配劫船',ledger:'本航结算',end:'最终结算'}
 export const unresolvedPass=s=>s.round===1&&!s.bidder&&s.pass.length===s.seats.length-1
 export const totalRounds=s=>s.seats.length===3?4:3
 export function legalMoves(s,moves){

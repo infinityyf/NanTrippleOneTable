@@ -2,7 +2,7 @@ import {destinations,thresholds,berthInfo,berthChoice,berthHelp} from './berths.
 import {ic,safe,avatar} from './shared.js'
 import {instructions} from './play-guide.js'
 import {asset} from './sdk/resources.js'
-import {prices,finish,minimumPrice,goods,routes,positions,phases,credit,advance,repay,net,price,freight,vacancies,canBoard,legalMoves,inc,stockValue,totalRounds,unresolvedPass} from './market.js'
+import {prices,finish,minimumPrice,goods,routes,positions,phases,credit,breaksBid,advance,repay,net,price,freight,vacancies,canBoard,legalMoves,inc,stockValue,totalRounds,unresolvedPass} from './market.js'
 
 const $=id=>document.getElementById(id)
 // Small counters are pictorial. Prices stay readable at a glance, including in the account dialog.
@@ -97,13 +97,18 @@ export function mount(submit,back){
   if(key==='guide')body=instructions.replace('</h2>','</h2>'+glyphKey())
   else if(key==='berths')body=berthHelp
   else if(key==='log')body=`<h2>航行记录</h2><div class="log">${s.log.slice().reverse().map(e=>`<p>${e.seat?'<b>'+name(e.seat)+'</b>':''}${safe(e.text)}</p>`).join('')}</div>`
+  else if(key==='oldest'){
+    if(!active||s.phase!=='opening')return dialog('')
+    body=`<h2>谁最年长？</h2><p>请和同桌确认。选中后从该玩家开始依次叫价，不记录年龄。</p>
+     ${s.humans.map(p=>btn('oldest:'+p,pawn(p)+' '+p+' 号 · '+name(p),'outline wide')).join('')}`
+  }
   else if(key==='agreed'){
     if(!active||s.phase!=='auction'||!unresolvedPass(s))return dialog('')
-    body=`<h2>首航无人竞价</h2><p>首航没有上任港务长可留任。规则书未指定人选，系统不会代选。请与同桌商定后再记录，也可以返回竞拍。</p>
-     ${v.players.map(p=>btn('agreed:'+p.seat,'记录为 '+name(p.seat),'outline wide')).join('')}
+    body=`<h2>首航无人竞价</h2><p>首航没有前任。请提名一位港务长，其余真人全部同意后免费就任。有人不同意就按原顺序重新竞拍。</p>
+     ${s.seats.map(p=>btn('agreed:'+p,'提名 '+p+' 号 · '+name(p),'outline wide')).join('')}
      ${btn('close','返回竞拍','plain wide')}`
   }
-  else if(key==='stock')body=`<h2>商会持股</h2>${me?`<div class="wallet-line"><span>现金 ${money(s.cash[me])}</span><span>可再借 ${money(available()-s.cash[me])}</span><span>欠款 ${money(s.debt[me]*repay)}</span></div>`:''}${account()}<p>每股抵押可借 ${advance} 金，赎回需 ${repay} 金。结算前仍按全部股份估值。</p>${me&&s.phase!=='end'?btn('loan','抵押 1 股 · 借 '+advance+' 金','outline wide',!manage()||s.debt[me]>=s.counts[me]):''}${me&&s.debt[me]&&s.phase!=='end'?btn('redeem','赎回 1 股 · '+repay+' 金','gold wide',!manage()||s.cash[me]<repay):''}`
+  else if(key==='stock')body=`<h2>商会持股</h2>${me?`<div class="wallet-line"><span>现金 ${money(s.cash[me])}</span><span>可再借 ${money(available()-s.cash[me])}</span><span>欠款 ${money(s.debt[me]*repay)}</span></div>`:''}${account()}<p>每股抵押可借 ${advance} 金，赎回需 ${repay} 金。结算前仍按全部股份估值。</p>${me&&s.debt[me]&&breaksBid(s,me)?'<p class="warn">需要保留 '+s.bid+' 金支付当前最高出价，暂不可赎回。</p>':''}${me&&s.phase!=='end'?btn('loan','抵押 1 股 · 借 '+advance+' 金','outline wide',!manage()||s.debt[me]>=s.counts[me]):''}${me&&s.debt[me]&&s.phase!=='end'?btn('redeem','赎回 1 股 · '+repay+' 金','gold wide',!manage()||s.cash[me]<repay||breaksBid(s,me)):''}`
   else if(key==='ledger')body=settlement(true)
   else if(key.startsWith('job')){
     const j=positions.find(a=>a.key===key.slice(3))
@@ -115,7 +120,7 @@ export function mount(submit,back){
     if(b){
      const status=b.raided?'已被劫掠':b.dest==='yard'?'已送修':b.dest==='dock'?'已到港':'第 '+b.pos+' 格'
      const split=b.crew.length&&b.dest!=='yard'&&!b.raided?(b.dest==='dock'?'每人分':'按当前人数，抵港后每人分 ')+freight(s,i)/b.crew.length+' 金。':''
-     body+=`<p>${title(b.cargo)}船 · ${status} · 整船货款 ${prize(freight(s,i))}</p>
+     body+=`<p>${title(b.cargo)}船（对应${goods[b.cargo].reference}） · ${status} · 整船货款 ${prize(freight(s,i))}</p>
       <div class="roll-call">${goods[b.cargo].fees.map((fee,j)=>`<span>${b.crew[j]?pawn(b.crew[j])+name(b.crew[j]):b.raided?'已清空':seatFee(fee)+'空位'}</span>`).join('')}</div><p>${split}</p>`
     }
   }else{
@@ -275,8 +280,16 @@ export function mount(submit,back){
   if(phase==='end'||phase==='ledger'){
     return `${settlement()}<div class="cta">${btn('ledger','明细','outline')}${phase==='end'?btn('back','返回房间','gold'):active?btn('next','下一航 '+ic('arrow-right'),'gold'):`<small>${prompt}</small>`}</div>`
   }
-  const sym=({auction:'gavel',buy:'trending-up',plan:'ship',place:'users',roll:'dice',board:'skull',pilot:'steering-wheel',raid:'skull'})[phase]
+  const sym=({opening:'users',consent:'users',auction:'gavel',buy:'trending-up',plan:'ship',place:'users',roll:'dice',board:'skull',pilot:'steering-wheel',raid:'skull'})[phase]
   const small=`<div class="caption"><strong>${ic(sym)}${phases[phase]+suffix}</strong><em>${prompt}</em></div>`
+  if(phase==='opening'){
+    detail='首航由最年长的真人起拍。请同桌确认后选择座位。'
+    if(active)buttons=btn('oldest','选择起拍人','gold')
+  }
+  if(phase==='consent'){
+    detail='首航无人出价。是否同意由 '+s.proposal+' 号 · '+name(s.proposal)+' 免费担任港务长？'
+    if(active)buttons=btn('restart','重新竞拍','outline')+btn('agree','同意','gold')
+  }
   if(phase==='auction'){
     detail=`${s.bidder?name(s.bidder)+' 领先，出价 '+s.bid+' 金。':'尚无人出价。'}胜者可购股，决定货物和起点。${active&&amount<=available()?borrow(amount):''}`
     if(active)buttons=btn('pass','退出竞拍','outline')+(amount<=available()?stepper('bid',amount,amount<=s.bid+1,amount>=available())+btn('offer','出价','gold'):'')
@@ -352,7 +365,7 @@ export function mount(submit,back){
    const h=s.log.at(-1)
    paint('bar',header());paint('players',people())
    paint('stocks',priceBoard())
-   paint('water',`<div class="sea-info"><span>${ic('compass')} ${h.seat?name(h.seat)+' · ':''}${safe(h.text)}</span><b>${s.phase==='auction'||s.phase==='buy'?'准备出航':'关口 13'}</b></div>
+   paint('water',`<div class="sea-info"><span>${ic('compass')} ${h.seat?name(h.seat)+' · ':''}${safe(h.text)}</span><b>${!s.boats.length?'准备出航':'关口 13'}</b></div>
     <div class="bay">${routes.map((_,i)=>boat(i)).join('')}</div>`)
    renderJobs();paint('action',actions())
    $('action').classList.toggle('mine',active)
@@ -407,6 +420,11 @@ export function mount(submit,back){
   }
   if(manage()&&(cmd==='redeem'||cmd==='loan')){dialog('');return submit({type:cmd})}
   if(!active)return
+  if(cmd==='oldest'){
+   if(!arg)return dialog('oldest')
+   dialog('');return submit({type:'oldest',seat:id})
+  }
+  if(cmd==='agree'||cmd==='restart')return submit({type:'consent',accept:cmd==='agree'})
   if(cmd==='pass'&&unresolvedPass(s))return dialog('agreed')
   if(cmd==='agreed'){dialog('');return submit({type:'bid',amount:0,agreed:id})}
   if(cmd==='bid')amount+=arg==='+'?1:-1

@@ -2,7 +2,7 @@
 
 所有新增和修改统一提交网站仓库的单游戏 GitHub PR，包括静态页面和外站入口。普通贡献者只负责 PR 与验收说明，签名和发布仅由获授权的负责人执行。
 
-自动交付遵守 [CI 和部署规范](docs/delivery.md)。游戏任务只交付一款候选包，可用自己的项目签名请求 check 或 status。禁止游戏任务改工作流、审批清单、服务配置或接触其他密钥。平台维护者一次审批一个精确的 CI 产物。自动切换只允许空闲项目，不能清退玩家。禁止将整个仓库、开发依赖或私钥部署到生产。
+自动交付遵守 [CI 和部署规范](docs/delivery.md)。游戏任务只交付一款候选包，可用自己的项目签名请求 check 或 status。禁止游戏任务改工作流、审批清单、服务配置或接触其他密钥。仅受保护的独立签发器按已批准的单游戏 PR 签署精确 CI 产物。立即检查只允许空闲切换。六小时补偿仅可对已签发 scheduled 的目标提前十分钟通知并释放旧局。全站维护须所有者单独审核并指定平台提交。禁止将整个仓库、开发依赖或私钥部署到生产。
 
 先读 [工程边界](docs/boundaries.md)、[接入协议](docs/integration.md) 和 [宿主协议](docs/protocol.md)。机器入口为 `/.well-known/nan-platform.json`。
 
@@ -13,4 +13,4 @@
 - HTTP 契约源为 [server/schema.js](server/schema.js)，发布格式源为 [server/packages.js](server/packages.js)。生成物运行 `npm run contracts`。变更协议时保留兼容路径并同步 SDK、类型、说明和测试。迁移只追加新编号 SQL。数据库事务禁止 await。
 - 验收用独立 NAN_DB。执行 `npm run build`、`npm run contracts` 和 `npm test`，不携带预置包时执行 `npm run test:core`。浏览器流程见 [验收](docs/verification.md)。保留现有用户数据库与旧版本。不得将联调成功表述为已获准发布。
 - 单款游戏发布以 [维护手册](docs/game-updates.md) 为准。审核与暂存不能直接开放。维护、释放、切换、回退必须经单游戏命令及对应审批。禁止手写 active、循环发布、为游戏改大厅或重启平台。变更此流程须同步 discovery、契约、接入 Skill 和双游戏隔离测试。
-- 新签名版本由游戏工程交付 [resources/boot/cover.webp](docs/resources.md#大厅封面)。换图递增版本并人工审核。网站原有配图冻结，仅供旧版兼容。
+- 新签名版本由游戏工程交付 [resources/boot/cover.webp](docs/resources.md#大厅封面)。换图递增版本并附授权及裁剪验收，普通作者换图需人工审核。可信名单中的开发者可用本仓库分支提交任意一款获授权的标准游戏，首发、规则、界面和封面更新通过检查后由机器人批准并合并。一次 PR 只改一款。平台、依赖、安装脚本和权限提升仍需人工把关。网站原有配图冻结，仅供旧版兼容。

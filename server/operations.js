@@ -88,6 +88,7 @@ export function transition(db, id, action, options) {
 // No player can join between the idle check and cutover, even across processes.
 export function switchIdle(db, id, { version, revision, request, rollback = false }, committed) {
   return db.transaction(() => {
+    ensure(!db.one('SELECT 1 FROM site_maintenance WHERE deadline>0'), 'BUSY', '平台升级中')
     const op = plan(db, id)
     ensure(
       op.revision === revision &&
@@ -210,47 +211,207 @@ function change(
 
 // Run in bounded, synchronous batches. Re-evaluate bindings inside the transaction.
 export function advance(db, now = Date.now(), size = 32, only = null) {
+  const site = db.one('SELECT * FROM site_maintenance')
+  if (site && site.expires <= now) siteMaintenance(db, 'expire', site.commit_sha, now)
   const pending = db.all(
     `SELECT game FROM game_ops o WHERE (mode='draining' AND deadline<=?) OR
  (mode='maintenance' AND EXISTS(SELECT 1 FROM rooms WHERE game=o.game AND closed IS NULL))`,
     now,
   )
-  for (const { game: id } of pending.filter((p) => !only || p.game === only))
+  for (const { game: id } of pending.filter((p) => !only || p.game === only)) {
+    const scheduled = db.one('SELECT * FROM maintenance_plans WHERE game=?', id)
+    if (scheduled) {
+      try {
+        db.transaction(() => finishGamePlan(db, scheduled, now))
+      } catch (e) {
+        db.transaction(() => cancelGamePlan(db, id, e.code || 'SCHEDULE_FAILED'))
+      }
+      continue
+    }
     db.transaction(() => {
       const op = db.one('SELECT * FROM game_ops WHERE game=?', id)
       if (op.mode === 'draining' && now >= op.deadline) {
         db.run("UPDATE game_ops SET mode='maintenance',revision=revision+1 WHERE game=?", id)
         record(db, id, 'deadline', { job: op.job })
       } else if (op.mode !== 'maintenance') return
-      const rooms = db.all(
-        'SELECT id FROM rooms WHERE closed IS NULL AND game=? ORDER BY id LIMIT ?',
-        id,
-        size,
-      )
-      for (const { id: room } of rooms) {
-        const m = db.one('SELECT id,game FROM matches WHERE room=? AND ended IS NULL', room)
-        if (m) {
-          ensure(m.game === id, 'BAD_BINDING', '房间游戏与对局不一致')
-          db.run(
-            "UPDATE matches SET ended=?,reason='aborted',termination='GAME_MAINTENANCE' WHERE id=? AND ended IS NULL",
-            now,
-            m.id,
-          )
-          db.run('UPDATE participants SET controller=NULL,session=NULL WHERE match=?', m.id)
-        }
-        db.run(
-          'UPDATE rooms SET game=NULL,version=NULL,presence_due=0,updated=max(updated+1,?) WHERE id=? AND game=?',
-          now,
-          room,
-          id,
-        )
-        db.run('UPDATE members SET ready=0,seat=NULL WHERE room=?', room)
-        db.run('DELETE FROM invites WHERE room=?', room)
-        db.run('DELETE FROM requests WHERE room=?', room)
-      }
-      if (rooms.length) {
-        db.run('UPDATE game_ops SET cleaned=cleaned+? WHERE game=?', rooms.length, id)
-        record(db, id, 'released', { job: op.job, rooms: rooms.length })
-      }
+      releaseRooms(db, id, now, size)
     })
+  }
+}
+function releaseRooms(db, id, now, size) {
+  const op = db.one('SELECT job FROM game_ops WHERE game=?', id)
+  const rooms = db.all('SELECT id FROM rooms WHERE closed IS NULL AND game=? ORDER BY id LIMIT ?', id, size)
+  for (const { id: room } of rooms) {
+    const m = db.one('SELECT id,game FROM matches WHERE room=? AND ended IS NULL', room)
+    if (m) {
+      ensure(m.game === id, 'BAD_BINDING', '房间游戏与对局不一致')
+      db.run(
+        "UPDATE matches SET ended=?,reason='aborted',termination='GAME_MAINTENANCE' WHERE id=? AND ended IS NULL",
+        now,
+        m.id,
+      )
+      db.run('UPDATE participants SET controller=NULL,session=NULL WHERE match=?', m.id)
+    }
+    db.run(
+      'UPDATE rooms SET game=NULL,version=NULL,presence_due=0,updated=max(updated+1,?) WHERE id=? AND game=?',
+      now,
+      room,
+      id,
+    )
+    db.run('UPDATE members SET ready=0,seat=NULL WHERE room=?', room)
+    db.run('DELETE FROM invites WHERE room=?', room)
+    db.run('DELETE FROM requests WHERE room=?', room)
+  }
+  if (rooms.length) {
+    db.run('UPDATE game_ops SET cleaned=cleaned+? WHERE game=?', rooms.length, id)
+    record(db, id, 'released', { job: op.job, rooms: rooms.length })
+  }
+}
+
+// A signed game release can drain only its own rooms, only from the six-hour
+// reconciliation pass and only after stage, certificate and health checks.
+export function scheduleGame(db, g, now = Date.now()) {
+  return db.transaction(() => {
+    const p = plan(db, g.id)
+    ensure(
+      g.policy === 'scheduled' &&
+        g.previous === p.current &&
+        p.mode === 'online' &&
+        p.revision === g.revision &&
+        g.expires > now + 12 * 60000 &&
+        !db.one('SELECT 1 FROM site_maintenance'),
+      'STALE_DEPLOYMENT',
+      '不能安排自动维护',
+    )
+    const request = 'auto-' + g.generation
+    const version = g.version
+    change(db, g.id, 'maintain', {
+      version,
+      revision: p.revision,
+      seconds: 600,
+      now,
+      request: request + '-drain',
+      notice: '游戏更新，截止时未完成对局将中止，玩家返回好友房。',
+    })
+    db.run(
+      'INSERT INTO maintenance_plans VALUES(?,?,?,?,?,?,?,?)',
+      g.id,
+      request,
+      version,
+      p.current,
+      p.revision + 1,
+      g.expires,
+      g.generation,
+      g.bundleId,
+    )
+  })
+}
+function reopen(db, id, job, reason) {
+  const changed = db.run(
+    "UPDATE game_ops SET mode='online',revision=revision+1,notice='',deadline=NULL,job=NULL,target=NULL WHERE game=? AND job=? AND mode IN ('draining','maintenance')",
+    id,
+    job,
+  )
+  if (changed.changes) record(db, id, 'maintenance-canceled', { job, reason })
+}
+export function cancelGamePlan(db, id, reason) {
+  const target = db.one('SELECT * FROM maintenance_plans WHERE game=?', id)
+  if (!target) return
+  reopen(db, id, target.request + '-drain', reason)
+  db.run('DELETE FROM maintenance_plans WHERE game=?', id)
+  db.run(
+    "UPDATE delivery_jobs SET state='manual',detail=?,retry=NULL,updated=? WHERE game=?",
+    reason,
+    Date.now(),
+    id,
+  )
+}
+function finishGamePlan(db, p, now) {
+  const row = plan(db, p.game)
+  ensure(
+    row.job === p.request + '-drain' &&
+      row.target === p.version &&
+      row.revision === p.revision &&
+      row.current === p.previous &&
+      p.expires > now,
+    'STALE_DEPLOYMENT',
+    '维护批准已变更或过期',
+  )
+  checked(db, p.game, p.version)
+  ensure(
+    db.one(
+      "SELECT 1 FROM release_checks c JOIN releases r USING(game,version) WHERE c.game=? AND c.version=? AND json_extract(r.manifest,'$.bundleId')=?",
+      p.game,
+      p.version,
+      p.bundle,
+    ),
+    'BAD_CANDIDATE',
+    '版本不匹配',
+  )
+  // The caller releases the rooms and promotes within the same transaction.
+  ensure(
+    row.mode === 'draining' && row.deadline <= now && row.deadline + 120000 >= now,
+    'DEADLINE',
+    '维护通知期未结束',
+  )
+  db.run("UPDATE game_ops SET mode='maintenance',revision=revision+1 WHERE game=?", p.game)
+  record(db, p.game, 'deadline', { job: row.job })
+  releaseRooms(db, p.game, now, -1)
+  change(db, p.game, 'promote', { version: p.version, revision: p.revision + 1, request: p.request, now })
+  db.run('DELETE FROM maintenance_plans WHERE game=?', p.game)
+  db.run(
+    "UPDATE delivery_jobs SET state='checking',detail='',retry=?,updated=? WHERE game=?",
+    now,
+    now,
+    p.game,
+  )
+}
+
+// A site-wide window is never inferred from game approvals or repository
+// changes. A separate local operator command pins an exact reviewed build.
+export function siteMaintenance(db, action, sha, now = Date.now()) {
+  ensure(/^[a-f0-9]{40}$/.test(sha), 'INVALID', '需要平台提交号')
+  return db.transaction(() => {
+    const row = db.one('SELECT * FROM site_maintenance')
+    if (action === 'schedule') {
+      ensure(!row && !db.one('SELECT 1 FROM maintenance_plans'), 'BUSY', '已有维护任务')
+      db.run('INSERT INTO site_maintenance VALUES(1,?,0,?,?)', sha, now + 7 * 3600000, now)
+      return { commit: sha, waitingForPoll: true }
+    }
+    ensure(row?.commit_sha === sha, 'STALE_DEPLOYMENT', '维护提交不匹配')
+    const job = 'site-' + sha + '-' + row.requested
+    if (action === 'poll') {
+      if (row.deadline || now >= row.expires) return
+      ensure(
+        !db.one("SELECT 1 FROM game_ops WHERE mode IN ('maintenance','draining')"),
+        'BUSY',
+        '已有维护任务',
+      )
+      const deadline = now + 600000
+      for (const { game, revision } of db.all("SELECT game,revision FROM game_ops WHERE mode='online'"))
+        change(db, game, 'maintain', {
+          revision,
+          seconds: 600,
+          notice: '平台升级，全站对局将在截止时间中止。',
+          request: job,
+          now,
+        })
+      db.run('UPDATE site_maintenance SET deadline=?,expires=?', deadline, deadline + 15 * 60000)
+      return { deadline }
+    }
+    ensure(['cancel', 'finish', 'expire'].includes(action), 'INVALID', '未知平台操作')
+    ensure(action !== 'expire' || now >= row.expires, 'INVALID', '维护未过期')
+    if (action === 'finish')
+      ensure(
+        row.deadline > 0 &&
+          now >= row.deadline &&
+          !db.one("SELECT 1 FROM game_ops WHERE job=? AND mode='draining'", job) &&
+          !db.one('SELECT 1 FROM matches WHERE ended IS NULL'),
+        'BUSY',
+        '等待全站维护完成',
+      )
+    for (const { game } of db.all('SELECT game FROM game_ops WHERE job=?', job)) reopen(db, game, job, action)
+    db.run('DELETE FROM site_maintenance')
+    return { commit: sha, action }
+  })
 }

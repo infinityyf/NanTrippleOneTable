@@ -1,6 +1,6 @@
 {
   "name": "nan-marsh-run",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "private": true,
   "type": "module",
   "engines": {
@@ -8,7 +8,7 @@
   },
   "scripts": {
     "prestart": "npm run build",
-    "test": "node --test rules.test.js",
+    "test": "node --test rules.test.js motion.test.js",
     "build": "node build.js",
     "start": "node preview.js",
     "keygen": "node sign.js keygen",

@@ -127,10 +127,10 @@ const statusItem = obj({
 })
 export const api = {
   'games/sync': spec(
-    '项目 Ed25519 签名请求检查已批准版本或读取上次任务，仅限本项目',
+    '项目签名请求 check/status，独立审批签名 notify 仅唤醒单游戏队列',
     obj({
       gameId,
-      action: z.enum(['check', 'status']),
+      action: z.enum(['check', 'status', 'notify']),
       issuedAt: int.positive(),
       signature: str.regex(/^[A-Za-z0-9+/]{86}==$/),
     }),

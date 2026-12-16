@@ -1,9 +1,9 @@
 export function ensure(ok,code,message) {
   if (!ok) throw Object.assign(Error(message), {code,rejected:true})
 }
-export function run(driver,input) {
+export function run(driver,input,owned=false) {
   const {op,seats,seat}=input
-  const state=op==='setup'?driver.setup({seats:[...seats]}):structuredClone(input.state)
+  const state=op==='setup'?driver.setup({seats:[...seats]}):owned?input.state:structuredClone(input.state)
   let out={}
   if(op==='frame') out=driver.frame(state,input)
   if(op==='act') {

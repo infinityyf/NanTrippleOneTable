@@ -1,0 +1,59 @@
+name: Publish approved game
+on:
+  workflow_run:
+    workflows: [Platform]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run:
+        description: 'Retry a successful protected main build by run ID'
+        required: true
+        type: string
+      inspect:
+        description: 'Check policy without publishing'
+        type: boolean
+        default: true
+permissions: {}
+jobs:
+  publish:
+    if: >-
+      github.repository == 'infinityyf/NanTrippleOneTable' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.path == '.github/workflows/verify.yml' &&
+      contains(fromJSON('["push","workflow_dispatch"]'), github.event.workflow_run.event)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: nan-game-publish
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    steps:
+      # Only protected platform code. Project files stay in the Git object database.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/
+            /tools/delivery/
+            /server/
+            /sdk/
+            /package.json
+            /package-lock.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.13.0'
+      - run: npm ci --ignore-scripts --omit=dev --no-audit --no-fund
+      - name: Verify PR, workflow and exact artifact, sign and notify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run || github.event.workflow_run.id }}
+          INSPECT: ${{ inputs.inspect }}
+          NAN_GAME_SEED: ${{ secrets.NAN_GAME_SEED }}
+          NAN_CHANNEL_SEED: ${{ secrets.NAN_CHANNEL_SEED }}
+        run: node tools/delivery/publish.js

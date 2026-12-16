@@ -187,6 +187,7 @@ export function dispatch(c) {
   if (op.startsWith('invites/')) return invitations(c)
   if (op.startsWith('matches/') || op.startsWith('saves/')) return matchCall(c)
   if (op === 'rooms/create') {
+    ensure(!db.one('SELECT 1 FROM site_maintenance WHERE deadline>0'),'GAME_MAINTENANCE','平台已安排升级，暂时不能创建房间')
     ensure(!room, 'ALREADY_IN_ROOM', '你已在房间中')
     const id = uid()
     let code

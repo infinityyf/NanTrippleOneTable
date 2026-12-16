@@ -22,7 +22,7 @@ try {
         return {base64:c.toDataURL('image/webp',quality).split(',')[1],w,h}
       },{png,limit:preview?630:name==='cargo'?256:2400,quality:name==='cover'?0.88:0.93})
       const bytes=Buffer.from(base64,'base64')
-      const dir=name==='cover'?'resources/detail/':'resources/boot/'
+      const dir='resources/boot/'
       mkdirSync(dir,{recursive:true})
       writeFileSync((preview?'output/playwright/art-':dir)+name+'.webp',bytes)
       console.log(name,w,h,bytes.length)

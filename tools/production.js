@@ -37,6 +37,7 @@ const files = [
     .split(' ')
     .map((x) => 'docs/' + x),
   'tools/admin.js',
+  'tools/delivery/trust.js',
   'tools/delivery/channel.js',
   'tools/delivery/updater.js',
   'tools/delivery/run.js',

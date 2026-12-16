@@ -21,20 +21,37 @@ export const approval = z.strictObject({
   expires: counter,
   certificate: signature,
 })
+export const automaticBranch = 'nan-automatic'
+const automaticApproval = approval.extend({
+  policy: z.literal('scheduled'),
+  publisher: z.string().regex(/^[A-Za-z0-9+/]{58,60}={0,2}$/),
+  pr: counter,
+  run: counter,
+  reviewer: counter,
+  trustedAuthor: counter.optional(),
+  proofRun: counter.optional(),
+  head: z.string().regex(/^[a-f0-9]{40}$/),
+})
+export const automaticChannel = z.strictObject({
+  format: z.literal('nan-automatic-v1'),
+  origin: z.url(),
+  generation: counter,
+  games: z.array(automaticApproval).max(1000),
+})
 export const channel = z.strictObject({
   format: z.literal('nan-delivery-v1'),
   origin: z.url(),
   generation: counter,
   games: z.array(z.discriminatedUnion('policy', [baseline, approval])).max(1000),
 })
-export function readChannel(bytes, key, origin) {
+export function readChannel(bytes, key, origin, automatic = false) {
   const envelope = z.strictObject({ payload: z.string(), signature }).parse(JSON.parse(bytes))
   ensure(
     verify(null, Buffer.from(envelope.payload), key, Buffer.from(envelope.signature, 'base64')),
     'BAD_APPROVAL',
     '平台签名错误',
   )
-  const data = channel.parse(JSON.parse(envelope.payload))
+  const data = (automatic ? automaticChannel : channel).parse(JSON.parse(envelope.payload))
   ensure(
     data.origin === origin &&
       new Set(data.games.map((g) => g.id)).size === data.games.length &&

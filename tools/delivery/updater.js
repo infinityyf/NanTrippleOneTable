@@ -1,18 +1,20 @@
-import { verify } from 'node:crypto'
+import { createPublicKey, verify } from 'node:crypto'
 import { readFileSync, writeFileSync, mkdtempSync, existsSync, rmSync, copyFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileKey, validatePack } from '../../sdk/resource-pack.mjs'
-import { plan, switchIdle } from '../../server/operations.js'
-import { installSigned, packet } from '../../server/packages.js'
+import { plan, switchIdle, scheduleGame, siteMaintenance, cancelGamePlan } from '../../server/operations.js'
+import { installSigned, packet, bind } from '../../server/packages.js'
 import { verifyRelease } from '../../server/preflight.js'
 import { ensure, hash } from '../../server/security.js'
 import { bundle, newer } from './channel.js'
+import { actionsBot, trustedAuthor, capabilities, elevated } from './trust.js'
 
 const minute = 60000
-function accept(db, { data, digest }) {
+function accept(db, { data, digest }, auto = false) {
+  const table = auto ? 'automatic_channel' : 'delivery_channel'
   db.transaction(() => {
-    const old = db.one('SELECT * FROM delivery_channel')
+    const old = db.one('SELECT * FROM ' + table)
     ensure(
       !old ||
         old.generation < data.generation ||
@@ -20,7 +22,7 @@ function accept(db, { data, digest }) {
       'OLD_INDEX',
       '版本清单倒退或同代替换',
     )
-    db.run('INSERT OR REPLACE INTO delivery_channel VALUES(1,?,?,?)', data.generation, digest, Date.now())
+    db.run('INSERT OR REPLACE INTO ' + table + ' VALUES(1,?,?,?)', data.generation, digest, Date.now())
   })
 }
 function current(db, id) {
@@ -41,7 +43,13 @@ function job(db, g, state, detail = '', delay = null) {
   console.log('delivery', g.id, g.version, state, detail)
 }
 export function due(db, now = Date.now()) {
-  const ids = new Set(db.all('SELECT game FROM delivery_requests WHERE pending=1').map((x) => x.game))
+  const ids = new Set(
+    db
+      .all(
+        'SELECT game FROM delivery_requests WHERE pending=1 UNION SELECT game FROM automatic_requests WHERE pending=1',
+      )
+      .map((x) => x.game),
+  )
   for (const { game, state } of db.all('SELECT game,state FROM delivery_jobs WHERE retry<=?', now)) {
     if (state === 'waiting') {
       const p = plan(db, game)
@@ -53,11 +61,21 @@ export function due(db, now = Date.now()) {
 }
 async function stage(db, g, download) {
   const id = g.id
-  const trust = db.one('SELECT public_key FROM publisher_keys WHERE game=?', id)
-  ensure(trust, 'NOT_BOUND', '请先绑定项目')
+  const auto = g.policy === 'scheduled'
+  const assigned = db.one('SELECT public_key FROM publisher_keys WHERE game=?', id)
+  const pinned = db.one('SELECT public_key FROM automatic_keys WHERE game=?', id)
+  let key = assigned?.public_key
+  if (auto) {
+    const pub = createPublicKey({ key: Buffer.from(g.publisher, 'base64'), type: 'spki', format: 'der' })
+    ensure(pub.asymmetricKeyType === 'ed25519', 'BAD_KEY', '自动发布公钥类型错误')
+    key = pub.export({ format: 'pem', type: 'spki' })
+    ensure(!pinned || pinned.public_key === key, 'KEY_CHANGED', '自动发布身份已变更')
+    ensure(g.previous ? assigned : !assigned || pinned, 'NOT_OWNER', '只允许新项目或已授权项目')
+  }
+  ensure(key, 'NOT_BOUND', '请先绑定项目')
   const bytes = await download(g.sha256, 2097152)
   ensure(
-    hash(bytes) === g.sha256 && verify(null, bytes, trust.public_key, Buffer.from(g.signature, 'base64')),
+    hash(bytes) === g.sha256 && verify(null, bytes, key, Buffer.from(g.signature, 'base64')),
     'BAD_SIGNATURE',
     '游戏签名错误',
   )
@@ -70,6 +88,38 @@ async function stage(db, g, download) {
     'BAD_CANDIDATE',
     '候选与授权不符',
   )
+  if (auto && (g.trustedAuthor !== undefined || g.proofRun !== undefined)) {
+    ensure(
+      g.reviewer === actionsBot && trustedAuthor(g.trustedAuthor) && g.proofRun,
+      'UNTRUSTED',
+      '自动发布授权不匹配',
+    )
+    const old =
+      g.previous && db.one('SELECT contract FROM engines WHERE game=? AND version=?', id, g.previous)
+    ensure(!g.previous || old, 'NO_BASE', '缺少原版契约')
+    ensure(
+      !elevated(capabilities(data.contract), capabilities(old ? JSON.parse(old.contract) : {})),
+      'BOT_SCOPE',
+      '自动审核不能提升权限',
+    )
+  } else if (auto && g.reviewer === actionsBot) {
+    const old = db.one(
+      'SELECT e.worker,e.contract,b.files FROM engines e JOIN bundles b USING(game,version) WHERE e.game=? AND e.version=?',
+      id,
+      g.previous,
+    )
+    ensure(
+      old && old.worker === data.worker && old.contract === JSON.stringify(data.contract),
+      'BOT_SCOPE',
+      '自动审核不能改变规则',
+    )
+    const stable = (files) => Object.entries(files).filter(([path]) => path !== 'game.css')
+    ensure(
+      JSON.stringify(stable(JSON.parse(old.files))) === JSON.stringify(stable(data.files)),
+      'BOT_SCOPE',
+      '自动审核不能改变脚本',
+    )
+  }
   const dir = mkdtempSync(join(tmpdir(), 'nan-release-'))
   try {
     if (data.resources) {
@@ -87,7 +137,12 @@ async function stage(db, g, download) {
         }
       }
     }
-    installSigned(db, id, bytes, g.signature, dir)
+    if (auto)
+      db.transaction(() => {
+        if (!assigned) bind(db, id, key)
+        if (!pinned) db.run('INSERT INTO automatic_keys VALUES(?,?)', id, key)
+      })
+    installSigned(db, id, bytes, g.signature, dir, auto)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -127,7 +182,13 @@ async function one(db, g, io) {
   const id = g.id,
     active = current(db, id)
   const last = db.one('SELECT * FROM delivery_jobs WHERE game=?', id)
-  ensure(!last || last.generation <= g.generation, 'OLD_TARGET', '旧授权')
+  const draining = db.one('SELECT * FROM maintenance_plans WHERE game=?', id)
+  if (draining) {
+    if (draining.generation === g.generation && draining.version === g.version) return
+    db.transaction(() => cancelGamePlan(db, id, 'SUPERSEDED'))
+    return job(db, g, 'manual', 'REAPPROVAL_REQUIRED')
+  }
+  if (last?.generation === g.generation && last.detail === 'CANCELED') return
   if (g.policy === 'observe') {
     const match = active?.version === g.version && active.digest === g.digest
     return job(db, g, match ? 'current' : 'manual', match ? '' : 'BASELINE_DRIFT')
@@ -156,16 +217,24 @@ async function one(db, g, io) {
   job(db, g, 'staging', '', 5 * minute)
   await stage(db, g, io.download)
   const p = plan(db, id)
-  if (p.rooms || p.matches) return job(db, g, 'waiting', 'ROOMS_PENDING', minute)
+  const busy = p.rooms || p.matches
+  const canDrain = io.poll === true && g.policy === 'scheduled' && g.previous
+  if (busy && g.policy !== 'scheduled') return job(db, g, 'waiting', 'ROOMS_PENDING', minute)
   try {
     await io.verify(db, id, g.version)
   } catch (e) {
     if (e.code !== 'BAD_HOST' || !io.certificate) throw e
     await io.certificate(g)
-    return job(db, g, 'certificate', 'BAD_HOST', 2 * minute)
+    return job(db, g, 'certificate', 'BAD_HOST', minute)
   }
   ensure(!g.previous || (await io.healthy(id, g.previous)), 'PRE_CHECK', '现网健康检查失败')
   ensure(g.expires > Date.now(), 'EXPIRED', '授权过期')
+  if (busy && !canDrain) return job(db, g, 'waiting', 'ROOMS_PENDING', minute)
+  const still = busy && plan(db, id)
+  if (still && (still.rooms || still.matches) && canDrain) {
+    scheduleGame(db, g)
+    return job(db, g, 'draining', 'NOTICE_600S', 10 * minute)
+  }
   const result = switchIdle(db, id, { version: g.version, revision: g.revision, request }, () =>
     job(db, g, 'checking', '', minute),
   )
@@ -173,12 +242,37 @@ async function one(db, g, io) {
 }
 export async function synchronize(db, snapshot, io, only = null) {
   accept(db, snapshot)
-  const requested = db.all('SELECT game,issued FROM delivery_requests WHERE pending=1')
-  const targets = snapshot.data.games.filter((g) => !only || only.has(g.id))
+  const site = db.one('SELECT * FROM site_maintenance')
+  if (site && !site.deadline && io.poll && site.expires > Date.now())
+    siteMaintenance(db, 'poll', site.commit_sha)
+  if (site) return { generation: snapshot.data.generation, checked: 0, failures: 0 }
+  const targetsById = new Map(snapshot.data.games.map((g) => [g.id, g]))
+  if (io.automatic) {
+    accept(db, io.automatic, true)
+    for (const g of io.automatic.data.games) {
+      const other = targetsById.get(g.id)
+      if (
+        !other ||
+        // An observation has no deployment authority. It can trail several releases.
+        other.policy === 'observe' ||
+        (other.policy === 'when-idle' &&
+          (g.revision > other.revision || (g.revision === other.revision && g.expires > other.expires)))
+      )
+        targetsById.set(g.id, g)
+    }
+  }
+  const requested = ['delivery_requests', 'automatic_requests'].flatMap((table) =>
+    db.all('SELECT game,issued FROM ' + table + ' WHERE pending=1').map((r) => ({ ...r, table })),
+  )
+  const targets = [...targetsById.values()].filter((g) => !only || only.has(g.id))
   let failures = 0
   for (const g of targets) {
     try {
-      await one(db, g, { verify: verifyRelease, ...io })
+      await one(db, g, {
+        verify: verifyRelease,
+        ...io,
+        download: g.policy === 'scheduled' ? io.downloadAutomatic : io.download,
+      })
     } catch (e) {
       const code = String(e.code || 'INVALID')
         .replace(/[^A-Z0-9_]/g, '')
@@ -201,7 +295,7 @@ export async function synchronize(db, snapshot, io, only = null) {
     )
       failures++
   }
-  for (const { game, issued } of requested) {
+  for (const { game, issued, table } of requested) {
     if (only && !only.has(game)) continue
     if (!targets.some((g) => g.id === game))
       job(
@@ -210,7 +304,7 @@ export async function synchronize(db, snapshot, io, only = null) {
         'manual',
         'NO_APPROVAL',
       )
-    db.run('UPDATE delivery_requests SET pending=0 WHERE game=? AND issued=?', game, issued)
+    db.run('UPDATE ' + table + ' SET pending=0 WHERE game=? AND issued=?', game, issued)
   }
   return { generation: snapshot.data.generation, checked: targets.length, failures }
 }

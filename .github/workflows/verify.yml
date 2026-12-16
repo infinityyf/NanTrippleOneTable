@@ -1,7 +1,7 @@
 name: Platform
 on:
   push:
-    branches-ignore: ['nan-delivery']
+    branches-ignore: ['nan-delivery', 'nan-automatic']
   workflow_dispatch:
     inputs:
       game:
@@ -13,6 +13,9 @@ permissions:
   contents: read
 jobs:
   changes:
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     outputs:
       platform: ${{ steps.scope.outputs.platform }}
@@ -25,12 +28,19 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           sparse-checkout-cone-mode: false
-          sparse-checkout: /.github/
+          sparse-checkout: |
+            /.github/
+            /tools/delivery/trust.js
       - id: scope
         env:
           BEFORE: ${{ github.event.before }}
           REQUEST_GAME: ${{ inputs.game }}
         run: node .github/changed-projects.mjs
+      - name: Escalate nonstandard dependencies and privileges
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/game-risk.mjs
   verify:
     needs: changes
     if: needs.changes.outputs.platform == 'true'
@@ -146,6 +156,14 @@ jobs:
           fi
           node "$GITHUB_WORKSPACE/.agents/skills/nan-tabletop-integration/scripts/check.mjs" . "$GAME_ID" release "${options[@]}"
           node "$GITHUB_WORKSPACE/.github/candidate.mjs"
+      - name: Report unsigned PR digest and requested capabilities
+        uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' && !contains(fromJSON(needs.changes.outputs.web), matrix.id)
+        with:
+          name: game-proof-${{ matrix.id }}-${{ steps.candidate.outputs.sha256 }}-${{ steps.candidate.outputs.flags }}
+          path: ${{ runner.temp }}/candidate/candidate.json
+          retention-days: 30
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && !contains(fromJSON(needs.changes.outputs.web), matrix.id)
         with:

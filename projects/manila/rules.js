@@ -2,11 +2,12 @@ import {think} from './bots.js'
 import {z} from 'zod'
 import {randomInt} from 'node:crypto'
 import {ensure} from './runtime.js'
-import {opening,goods,routes,phases,prices,finish,advance,repay,price,credit,freight,moorage,vacancies,net,canBoard,hazard,totalRounds,legalMoves,unresolvedPass} from './market.js'
+import {opening,goods,routes,phases,prices,finish,advance,repay,price,credit,breaksBid,freight,moorage,vacancies,net,canBoard,hazard,totalRounds,legalMoves,unresolvedPass} from './market.js'
 const n=z.int(),p=n.positive(),id=n.min(0).max(3),nums=z.array(n),record=z.record(z.string(),n)
 const dest=z.enum(['dock','yard'])
 const a=(type,fields={})=>z.strictObject({type:z.literal(type),...fields})
 const action=z.discriminatedUnion('type',[
+ a('oldest',{seat:p}),a('consent',{accept:z.boolean()}),
  a('bid',{amount:n.nonnegative(),agreed:p.optional()}),a('buy',{cargo:id.nullable()}),
  a('plan',{cargo:z.array(id).length(3),starts:z.array(n.min(0).max(5)).length(3)}),
  a('place',{spot:z.string().max(15)}),a('roll'),a('board',{lane:n.min(0).max(2).nullable()}),
@@ -14,7 +15,7 @@ const action=z.discriminatedUnion('type',[
 ])
 const boat=z.strictObject({cargo:id,pos:n,crew:nums,dest:z.enum(['sea','dock','yard']),raided:z.boolean()})
 const view=z.strictObject({
- seats:nums,turnId:n,phase:z.enum(Object.keys(phases)),turn:p.nullable(),captain:p.nullable(),first:p,round:p,pass:nums,
+ seats:nums,humans:nums,proposal:p.nullable(),turnId:n,phase:z.enum(Object.keys(phases)),turn:p.nullable(),captain:p.nullable(),first:p,round:p,pass:nums,
  bidder:p.nullable(),bid:n,prices:nums,bank:nums,counts:record,stock:nums.nullable(),debt:record,cash:record,
  boats:z.array(boat),jobs:record,pirates:nums,placement:n,dice:z.array(nums),
  pilot:n,target:n.nullable(),start:record,gains:record,repairs:n,covered:n,results:z.array(z.strictObject({seat:p,stock:nums,score:n})),
@@ -28,12 +29,22 @@ function begin(s){
  s.round++
  Object.assign(s,{bid:0,bidder:null,pass:[],boats:[],dice:[],jobs:{},pirates:[],placement:0,queue:[],pilot:0,target:null,
    start:{...s.cash},gains:{},repairs:0,covered:0,captain:null})
+ if(s.round===1&&s.humans.length>1){
+   go(s,'opening',s.humans[0])
+   note(s,null,'请同桌确认最年长的玩家，由其开始竞拍')
+   return
+ }
+ startAuction(s)
+}
+function startAuction(s){
+ s.pass=[];s.queue=[];s.proposal=null
  go(s,'auction',s.first)
  note(s,null,`第 ${s.round} 航 · 竞拍港务长`)
 }
-function setup({seats}){
+function setup({seats,bots=[]}){
  ensure(seats.length>=3&&seats.length<=5&&new Set(seats).size===seats.length,'PLAYERS','请用 3 至 5 个座位开局')
- const s={seats,turnId:0,round:0,first:seats[0],prices:goods.map(()=>prices[0]),bank:goods.map(()=>opening.sharesPerCargo),cash:{},debt:{},counts:{},hands:{},log:[],results:[]}
+ const humans=seats.filter(p=>!bots.includes(p))
+ const s={seats,humans,proposal:null,turnId:0,round:0,first:humans[0]??seats[0],prices:goods.map(()=>prices[0]),bank:goods.map(()=>opening.sharesPerCargo),cash:{},debt:{},counts:{},hands:{},log:[],results:[]}
  const pile=goods.flatMap((_,k)=>Array(opening.dealPoolPerCargo).fill(k))
  for(const seat of seats){
    s.cash[seat]=opening.cash;s.debt[seat]=0;s.counts[seat]=opening.handSize
@@ -63,10 +74,28 @@ function bid(s,p,b,agreed){
  note(s,p,b?'出价 '+b+' 金':'退出竞价')
  const next=order(s,p).slice(1).find(k=>!s.pass.includes(k)&&k!==s.bidder)
  if(next){s.turn=next;return}
+ if(missing){
+   s.proposal=agreed
+   s.queue=order(s,p).slice(1).filter(seat=>s.humans.includes(seat))
+   s.pass=[]
+   note(s,p,'提议由 '+agreed+' 号位担任首航港务长')
+   if(s.queue.length){go(s,'consent',s.queue.shift());return}
+ }
+ appoint(s)
+}
+function consent(s,p,accept){
+ note(s,p,accept?'同意首航人选':'请求重新竞拍')
+ if(!accept){startAuction(s);return}
+ if(s.queue.length){s.turn=s.queue.shift();return}
+ appoint(s)
+}
+function appoint(s){
+ const agreed=s.proposal
  s.captain=s.bidder??agreed??s.first
+ s.proposal=null
  charge(s,s.captain,s.bid)
  s.pass=[];go(s,'buy',s.captain)
- note(s,s.captain,missing?'经同桌确认担任首航港务长':s.bid?'以 '+s.bid+' 金当选港务长':'留任港务长')
+ note(s,s.captain,agreed?'经同桌确认担任首航港务长':s.bid?'以 '+s.bid+' 金当选港务长':'留任港务长')
 }
 function purchase(s,p,k){
  if(k!==null){
@@ -214,12 +243,16 @@ export function makeDriver(d6=()=>randomInt(1,7)){
   }
   if(a.type==='redeem'){
    ensure(s.debt[p]>0&&s.cash[p]>=repay,'DEBT','当前不能赎回')
+   ensure(!breaksBid(s,p),'BID_RESERVED','赎回后将无法支付当前最高出价，请等竞拍结束或被超价后再赎回')
    s.debt[p]--;s.cash[p]-=repay;note(s,p,'支付 '+repay+' 金赎回一股');return {}
   }
   ensure(p===s.turn,'TURN','请等候你的行动')
-  ensure(a.type===({auction:'bid',buy:'buy',plan:'plan',place:'place',roll:'roll',board:'board',pilot:'pilot',raid:'raid',ledger:'next'})[s.phase],'PHASE','当前阶段不能执行该动作')
+  ensure(a.type===({opening:'oldest',auction:'bid',consent:'consent',buy:'buy',plan:'plan',place:'place',roll:'roll',board:'board',pilot:'pilot',raid:'raid',ledger:'next'})[s.phase],'PHASE','当前阶段不能执行该动作')
+  if(a.type==='oldest')ensure(s.humans.includes(a.seat),'SEAT','请选择已入座的真人玩家')
   s.turnId++
   switch(a.type){
+   case 'oldest':s.first=a.seat;note(s,a.seat,'经同桌确认，从此座位起拍');startAuction(s);break
+   case 'consent':consent(s,p,a.accept);break
    case 'bid':bid(s,p,a.amount,a.agreed);break
    case 'buy':purchase(s,p,a.cargo);break
    case 'plan':plan(s,p,a);break

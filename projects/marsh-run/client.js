@@ -5,9 +5,10 @@ import {feedback,aimAt} from './feedback.js'
 import {soundscape} from './sound.js'
 import {scene} from './scene.js'
 import {hud,chart,interaction} from './hud.js'
-import {slot,readKit,deliveryPay,resale,pace,settle,reserve,stash,equip,transact,rarity,items,room,fresh} from './kit.js'
+import {slot,readKit,deliveryPay,resale,settle,reserve,stash,equip,transact,rarity,items,room,fresh} from './kit.js'
 import {$,esc,btn,dockUI,paintIcons,tooltip,grid,bagTitle} from './ui.js'
-import {speed,region,zones} from './world.js'
+import {inputPolicy,prediction,teammates} from './motion.js'
+import {region,zones} from './world.js'
 
 const canvas=$('#scene'),overlay=$('#hud'),ctx=overlay.getContext('2d'),ui=$('#ui'),dialog=$('#dialog')
 const sight=$('#sight'),pen=sight.getContext('2d'),center={x:56,y:56}
@@ -27,12 +28,20 @@ function drawSight(fx){
 }
 let draw,view,profile,revision=0,tab=0,sell=false,filter=0,busy=false,rotation=.24,target,online=true
 let pane='',boxId=-1,toastTimer,uiKey='',popupKey='',note=0,loading=false,writeError='',confirmed='',seq=0,readyToSave=false
-let me,drag=null,mouse={x:-1,y:-1},fire=false,zoom=1,aim=Math.PI,next=0,held=false,predicted,renderData,previous=0,tap=null,wake=0
-const keys=new Set(),events=[],history=[]
+let me,drag=null,mouse={x:-1,y:-1},fire=false,zoom=1,aim=Math.PI,predicted,previous=0,tap=null
+const keys=new Set(),events=[],motion=prediction(),remote=teammates(),policy=inputPolicy()
 const sound=soundscape(),feedbackBus=feedback(sound.play,matchMedia('(prefers-reduced-motion: reduce)').matches)
 function toast(s){clearTimeout(toastTimer);$('#toast').textContent=s;toastTimer=setTimeout(()=>$('#toast').textContent='',2450)}
 function fatal(s){$('#loading').hidden=false;$('#loading').textContent=s}
-function stop(){keys.clear();events.length=0;history.length=0;clearTimeout(wake);fire=false;tap=null;held=false;predicted=null;drag=null}
+function stop(){
+  keys.clear();events.length=0;fire=false;tap=null;predicted=null;drag=null
+  policy.reset();motion.reset();remote.reset();send.turn=false
+}
+function suspend(){
+  keys.clear();events.length=0;fire=false;tap=null
+  if(policy.active())send(performance.now())
+  stop()
+}
 const allowed=()=>online&&view?.canAct&&view.status==='active'
 function op(name,target=0,index=0,rev=0){
   if(!allowed()||me?.mode!=='live'||events.length>=5)return
@@ -205,19 +214,18 @@ async function command(key){
 function snapshot(v){
   if(view&&v.matchId===view.matchId&&v.window<view.window)return
   const changed=view?.matchId!==v.matchId||view?.me.id!==v.me.id,control=view?.canAct!==v.canAct
-  if(changed||control){session++;loading=false;revision=0;stop();hide();seq=0;note=0;profile=null;writeError='';readyToSave=false;confirmed=''}
-  if(changed||control||view?.data.map!==v.data.map){target=null;history.length=0;feedbackBus.clear()}
+  if(changed||control){session++;loading=false;revision=0;hide();seq=0;note=0;profile=null;writeError='';readyToSave=false;confirmed=''}
+  if(changed||control||view?.data.map!==v.data.map){target=null;stop();feedbackBus.clear()}
   view=v;me=v.data.people.find(p=>p.seat===v.me.seat)
-  const data=v.data
+  const data=v.data,now=performance.now()
+  if(data.phase==='raid')remote.receive(data,now)
   if(me){
     seq=Math.max(seq,data.me.seq)
     if(note!==data.me.note){note=data.me.note;toast(data.me.notice)}
     if(!profile&&!loading&&!writeError&&v.canAct)void loadProfile()
-    while(history.length&&history[0].seq<=data.me.seq)history.shift()
-    predicted={...me}
-    if(v.canAct&&me.mode==='live'){
-      for(const m of history.slice(-4))region(data.map).step(predicted,m.x,m.z,speed(m.run,false)*pace(data.me.kit)*.05)
-    }
+    if(v.canAct&&online&&me.mode==='live')motion.receive(data,me,now)
+    else if(predicted||keys.size||events.length||fire||tap!==null||policy.active())stop()
+    else motion.reset()
     if(['out','lost'].includes(me.mode))void checkReturn()
   }
   feedbackBus.receive(data,v.me.seat,performance.now())
@@ -236,21 +244,14 @@ function movement(){
   const has=k=>Number(keys.has(k))
   return {x:has('KeyD')-has('KeyA'),z:has('KeyS')-has('KeyW'),run:!!(has('ShiftLeft')||has('ShiftRight'))}
 }
-function flushButton(){
-  clearTimeout(wake)
-  const now=performance.now()
-  if(next>now)wake=setTimeout(flushButton,Math.ceil(next-now))
-  else send(now)
-}
 function send(now){
-  if(!allowed()||me?.mode!=='live'||now<next)return
-  const m=movement(),pressed=!!(m.x||m.z||fire)
-  if(tap===null&&!events.length&&!pressed&&!held&&(!send.turn||pane))return
+  if(!allowed()||me?.mode!=='live')return
+  const m=movement()
+  if(!policy.admit(now,m,fire,aim,send.turn&&!pane,tap!==null||events.length>0))return
   send.turn=false
-  held=pressed;next=now+51
   const a={type:'move',seq:++seq,...m,a:Math.round((tap??aim)*1000)/1000,fire,tap:tap!==null,op:'',index:0,target:0,rev:0,...events.shift()}
   tap=null
-  history.push(a);if(history.length>12)history.shift()
+  motion.send(a,now)
   sdk.input(a,crypto.randomUUID()).catch(e=>{if(allowed()&&e.code!=='TIMEOUT')toast(e.message)})
 }
 function resize(){
@@ -269,21 +270,19 @@ function loop(now){
   previous=now
   const W=innerWidth,H=innerHeight
   const k=me?.mode==='ready'?view.data.me.kit:profile?.kit||fresh().kit
-  const focus=me&&['live','down'].includes(me.mode)?me:view.data.people.find(p=>p.mode==='live')||view.data.people[0]
   if(mouse.x>=0)aim=aimAt(mouse,W,H,zoom)
-  send(now)
+  const clock=performance.now()
+  send(clock)
   const local=me?.mode==='live'&&view.canAct&&online
-  if(local&&predicted){
-    const m=movement()
-    region(view.data.map).step(predicted,m.x,m.z,speed(m.run&&view.data.me.stamina>1,false)*pace(view.data.me.kit)*dt)
-    predicted.a=aim
-  }
-  const data=local&&predicted?{...view.data,people:view.data.people.map(p=>p===me?predicted:p)}:view.data
+  predicted=local?motion.sample(me,clock,aim):null
+  const people=base?view.data.people:remote.sample(view.data.people,local?me.seat:0,clock)
+  const data={...view.data,people:predicted?people.map(p=>p.seat===me.seat?predicted:p):people}
+  const focus=predicted||(me&&['live','down'].includes(me.mode)?data.people.find(p=>p.seat===me.seat):data.people.find(p=>p.mode==='live')||data.people[0])
   const fx=base?null:feedbackBus.frame(now,data)
-  const projection=draw({base,fx,kit:k,data,focus:local&&predicted?predicted:focus,localSeat:local?me.seat:0,time:now/1000,width:W,height:H,rotation,zoom,
+  const projection=draw({base,fx,kit:k,data,focus,localSeat:local?me.seat:0,time:now/1000,width:W,height:H,rotation,zoom,
     anchor:W<=750?{x:W*.66,y:H*.19}:{x:W*.226,y:H*.495}})
   if(base)ctx.clearRect(0,0,W,H)
-  else hud(ctx,view,projection,focus,me,target,pane,fx)
+  else hud(ctx,{...view,data},projection,focus,me,target,pane,fx)
   drawSight(fx)
 }
 window.addEventListener('click',e=>{
@@ -305,6 +304,7 @@ function interact(){
   op(a.op,a.target)
   if(a.op==='open')popup('loot',a.target)
 }
+const motionKeys=new Set(['KeyW','KeyA','KeyS','KeyD','ShiftLeft','ShiftRight'])
 window.addEventListener('keydown',e=>{
   if(e.ctrlKey||e.altKey||!view)return
   if(e.code==='Tab'||e.code==='Space')e.preventDefault()
@@ -316,13 +316,13 @@ window.addEventListener('keydown',e=>{
   if(e.code==='KeyM'){popup('map');return}
   if(e.code==='Tab'&&me?.mode==='live'&&allowed()){popup('bag');return}
   if(!allowed()||me?.mode!=='live'||pane)return
-  keys.add(e.code)
+  if(motionKeys.has(e.code)){keys.add(e.code);send(performance.now())}
   if(e.code==='KeyF')interact()
   const action={Space:'dash',KeyR:'refill',KeyQ:'heal',KeyE:'cell',Digit3:'gel',Digit1:'swap',Digit2:'swap'}[e.code]
   if(action)op(action,e.code==='Digit2'?2:e.code==='Digit1'?1:0)
 })
-window.addEventListener('keyup',e=>keys.delete(e.code))
-window.addEventListener('blur',stop)
+window.addEventListener('keyup',e=>{if(keys.delete(e.code))send(performance.now())})
+window.addEventListener('blur',suspend)
 window.addEventListener('resize',resize)
 window.addEventListener('wheel',e=>{if(view?.data.phase==='raid'&&!pane)zoom=Math.min(1.34,Math.max(.84,zoom-e.deltaY*.0008))})
 canvas.addEventListener('pointerleave',()=>{overField=false;sight.hidden=true})
@@ -342,16 +342,16 @@ window.addEventListener('pointerdown',e=>{
       tap=aim
       if(!events.length)feedbackBus.predict(seq+1,performance.now(),predicted||me,view.data.me,aim)
     }
-    flushButton()
+    send(performance.now())
   }
 })
 window.addEventListener('pointerup',e=>{
   if(e.button!==0)return
   drag=null
-  if(fire){fire=false;flushButton()}
+  if(fire){fire=false;send(performance.now())}
 })
-window.addEventListener('pointercancel',stop)
-document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
+window.addEventListener('pointercancel',suspend)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)suspend()})
 window.addEventListener('contextmenu',e=>{
   e.preventDefault()
   const cell=e.target.closest('[data-cmd]')
