@@ -8,7 +8,7 @@ import {
 
 // A PR build publishes metadata only. Do not download, import or extract its artifacts here.
 // The protected signer later matches this digest against the independent main build.
-export function eligible(pr, run, repo, permission) {
+export function repositoryAuthor(pr, repo, permission) {
   return (
     pr.user.type === 'User' &&
     trustedAuthor(pr.user.id) &&
@@ -18,7 +18,17 @@ export function eligible(pr, run, repo, permission) {
     pr.base.repo.full_name === repo &&
     pr.base.ref === 'main' &&
     !pr.draft &&
-    !pr.labels.some((l) => l.name === 'manual-review') &&
+    !pr.labels.some((l) => l.name === 'manual-review')
+  )
+}
+export async function verifiedAuthor(pr, run, repo, api) {
+  if (!trustedAuthor(pr.user.id)) return false
+  const permission = await api('collaborators/' + encodeURIComponent(pr.user.login) + '/permission')
+  return eligible(pr, run, repo, permission)
+}
+export function eligible(pr, run, repo, permission) {
+  return (
+    repositoryAuthor(pr, repo, permission) &&
     run.event === 'pull_request' &&
     run.path === '.github/workflows/verify.yml' &&
     run.conclusion === 'success' &&
@@ -70,16 +80,9 @@ export function reviewProof(body, s) {
 }
 
 export async function trustedBuild({ pr, s, run, api, repo, prior }) {
-  if (
-    !trustedAuthor(pr.user.id) ||
-    !run ||
-    !s ||
-    s.platform ||
-    (s.fileCount ?? s.changes.length) !== pr.changed_files
-  )
+  if (!trustedAuthor(pr.user.id) || !run || !s || (s.fileCount ?? s.changes.length) !== pr.changed_files)
     return null
-  const permission = await api('collaborators/' + encodeURIComponent(pr.user.login) + '/permission')
-  if (!eligible(pr, run, repo, permission)) return null
+  if (!(await verifiedAuthor(pr, run, repo, api))) return null
   const jobs = await runItems(api, run.id, 'jobs')
   if (
     !['gate', 'game (' + s.id + ')'].every((name) =>
@@ -88,7 +91,7 @@ export async function trustedBuild({ pr, s, run, api, repo, prior }) {
   )
     return null
   const artifacts = await runItems(api, run.id, 'artifacts')
-  return proofOf(artifacts, s.id, prior, pr.user.id, s.ids)
+  return proofOf(artifacts, s.id, prior, pr.user.id, s.signedIds ?? s.ids)
 }
 // Documentation and tests can merge without creating a release. Runtime changes still need a new version.
 export function supportingChange(s, authorId) {

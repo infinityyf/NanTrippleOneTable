@@ -3,8 +3,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { readCodex, samePull, waitForCodex } from './codex-review.mjs'
 import { classify } from './classify.mjs'
-import { repo, api, git, str, scopes, reviewable, requestBuild, highRisk } from './publish-policy.mjs'
-import { standardRelease, supportingChange, trustedBuild } from './trusted-review.mjs'
+import { repo, api, git, str, scopes, reviewable, requestBuild } from './publish-policy.mjs'
+import { standardRelease, supportingChange, trustedBuild, verifiedAuthor } from './trusted-review.mjs'
 import { actionsBot, trustedAuthor } from '../tools/delivery/trust.js'
 export { classify }
 
@@ -47,9 +47,11 @@ async function run() {
   )
   if (str('rev-parse', 'FETCH_HEAD') !== head) return 'head changed'
   const change = scopes(base, head)
-  if (!reviewable(change, pr)) return 'manual: platform or stale base'
+  const verified = async (p) => verifiedAuthor(p, await api('actions/runs/' + event.id), repo, api)
+  const trusted = await verified(pr)
+  if (!reviewable(change, pr, trusted)) return 'manual: platform or stale base'
   const { games } = change
-  const result = await assessGames(pr, games, event.id)
+  const result = await assessGames(pr, games, event.id, api, fetch, trusted)
   if (!result.body) return result.reason
   const { body } = result
   if (!current(await api(endpoint))) return 'changed'
@@ -59,7 +61,8 @@ async function run() {
     rs.some((r) => r.state === 'CHANGES_REQUESTED' || (r.state === 'DISMISSED' && r.commit_id === head))
   const ai = await waitForCodex(api, pr)
   if (ai !== 'passed') return 'manual: Codex ' + ai
-  if (!samePull(pr, await api(endpoint))) return 'changed during Codex review'
+  const latest = await api(endpoint)
+  if (!samePull(pr, latest) || (trusted && !(await verified(latest)))) return 'PR or permissions changed'
   const reviews = await checks()
   if (blocked(reviews)) return 'manual: review pending or dismissed'
   const approved = (rs) =>
@@ -75,7 +78,7 @@ async function run() {
   for (let i = 0; i < 10; i++) {
     await sleep(2500)
     const p = await api(endpoint)
-    if (!current(p)) return 'changed after review'
+    if (!current(p) || (trusted && !(await verified(p)))) return 'changed after review'
     if (p.mergeable_state !== 'clean') continue
     const rs = await checks()
     if (blocked(rs) || !approved(rs)) return 'manual: review changed'
@@ -83,12 +86,12 @@ async function run() {
     const merged = await api(endpoint + '/merge', 'PUT', { sha: head, merge_method: 'squash' })
     if (!merged.merged) break
     // GitHub token merges need an explicit main build.
-    await requestBuild(games)
+    await requestBuild(games, change.platform)
     return 'merged #' + number + ' ' + head + ' and requested a main build'
   }
   throw Error('Review complete, merge blocked. Inspect required branch checks.')
 }
-export async function assessGames(pr, games, runId, request = api, fetchContract = fetch) {
+export async function assessGames(pr, games, runId, request = api, fetchContract = fetch, trusted = false) {
   const head = pr.head.sha
   const assigned = JSON.parse(readFileSync('.github/game-authors.json'))
   const receipts = []
@@ -101,14 +104,12 @@ export async function assessGames(pr, games, runId, request = api, fetchContract
   for (const s of games) {
     const { id } = s
     const known = pr.user.id === pr.base.repo.owner.id || assigned[id]?.includes(pr.user.id)
-    if (!str('ls-tree', head, '--', 'projects/' + id + '/package.json'))
+    if (!s.signedIds.includes(id)) {
+      if (trusted) continue
       return { reason: 'manual: web ' + id }
-    if (classify(s.changes, s.before, known && s.before?.id === id) === 'auto') continue
-    if (
-      !trustedAuthor(pr.user.id) ||
-      highRisk(s) ||
-      (!standardRelease(s) && !supportingChange(s, pr.user.id))
-    )
+    }
+    if (!s.platform && classify(s.changes, s.before, known && s.before?.id === id) === 'auto') continue
+    if (!trustedAuthor(pr.user.id) || (!standardRelease(s) && !supportingChange(s, pr.user.id)))
       return { reason: 'manual: author, dependencies or version for ' + id }
     let prior = {}
     if (s.before) {
@@ -127,7 +128,11 @@ export async function assessGames(pr, games, runId, request = api, fetchContract
     const prefix = games.length === 1 ? 'trusted-game-v1 ' : 'trusted-game-v2 ' + id + ' '
     receipts.push(prefix + runId + ' ' + proof.digest)
   }
-  const body = ['已按游戏分别核对作者、变更范围与 CI 结果。签发前将复核各自的主线构建。', '', ...receipts]
+  const body = [
+    '已核对作者、最新提交、Codex 审查与 CI。平台上线仍需独立批准，游戏签发将分别复核主线构建。',
+    '',
+    ...receipts,
+  ]
     .join('\n')
     .trim()
   return { body }
@@ -136,5 +141,5 @@ export async function assessGames(pr, games, runId, request = api, fetchContract
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const result = await run()
   console.log(result)
-  appendFileSync(process.env.GITHUB_STEP_SUMMARY, 'Game review — ' + result + '\n')
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, 'Repository review — ' + result + '\n')
 }

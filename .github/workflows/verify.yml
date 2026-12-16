@@ -7,7 +7,12 @@ on:
       game:
         description: 'Build selected games from main (comma-separated IDs)'
         type: string
-        required: true
+        required: false
+        default: ''
+      platform:
+        description: 'Build and test the platform without deploying it'
+        type: boolean
+        default: false
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 permissions:
@@ -36,6 +41,7 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
           REQUEST_GAME: ${{ inputs.game }}
+          REQUEST_PLATFORM: ${{ inputs.platform }}
         run: node .github/changed-projects.mjs
       - name: Escalate nonstandard dependencies and privileges
         if: github.event_name == 'pull_request'

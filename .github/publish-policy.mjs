@@ -45,22 +45,27 @@ export function scopes(base, head) {
   }
   const fileCount = (rows.length - 1) / 2
   const ids = [...byId.keys()].sort()
+  const signedIds = ids.filter((id) => str('ls-tree', head, '--', 'projects/' + id + '/package.json'))
   const games = ids.map((id) => {
     const root = 'projects/' + id + '/'
     const read = (sha, path) => JSON.parse(str('show', sha + ':' + root + path))
     const before = str('ls-tree', base, '--', root + 'game.json') ? read(base, 'game.json') : null
-    return { id, changes: byId.get(id), before, read, base, head, fileCount, platform, ids }
+    return { id, changes: byId.get(id), before, read, base, head, fileCount, platform, ids, signedIds }
   })
   return { games, platform, fileCount }
 }
 
 // The approval and merge apply to the whole PR. Never approve a subset.
-export function reviewable(change, pr) {
-  return !change.platform && change.games.length > 0 && change.fileCount === pr.changed_files
+export function reviewable(change, pr, trusted = false) {
+  return (
+    (trusted || (!change.platform && change.games.length > 0)) &&
+    change.fileCount > 0 &&
+    change.fileCount === pr.changed_files
+  )
 }
-export async function requestBuild(games) {
+export async function requestBuild(games, platform = false) {
   const game = games.map((s) => s.id).join(',')
-  await api('actions/workflows/verify.yml/dispatches', 'POST', { ref: 'main', inputs: { game } })
+  await api('actions/workflows/verify.yml/dispatches', 'POST', { ref: 'main', inputs: { game, platform } })
 }
 const withoutVersion = (x) => {
   const item = structuredClone(x)
@@ -190,7 +195,7 @@ export async function resolveApproval({ pr, s, reviews, permissions, auto, candi
   // An ordinary member review cannot authorize new capabilities, even for a trusted author.
   const added = candidate && requiresOwner(capabilities(candidate.contract), capabilities(candidate.prior))
   const ordinary = decide(pr, reviews, permissions, restricted || added, auto)
-  if (ordinary || !candidate || restricted || !standardRelease(s)) return ordinary
+  if (ordinary || !candidate || !standardRelease(s)) return ordinary
   // Only the Actions approval can unlock the proof path. Ignore unrelated member approvals.
   if (decide(pr, reviews, new Map(), false, true) !== actionsBot) return null
   const review = reviews.findLast(

@@ -85,6 +85,18 @@ test('按真实差异选择游戏，平台混合走平台审批，手动与自�
     web: ['third'],
   })
   assert(!reviewable(scopes(base, mixed), { changed_files: 10 }))
+  assert(reviewable(scopes(base, mixed), { changed_files: 10 }, true))
+  assert(!reviewable(scopes(base, mixed), { changed_files: 9 }, true))
+  const dispatchPlatform = (REQUEST_GAME) =>
+    selectProjects(head, head, {
+      GITHUB_EVENT_NAME: 'workflow_dispatch',
+      GITHUB_REF: 'refs/heads/main',
+      REQUEST_PLATFORM: 'true',
+      REQUEST_GAME,
+    })
+  assert.deepEqual(dispatchPlatform(''), { platform: true, games: [], strict: [], web: [] })
+  assert.deepEqual(dispatchPlatform('alpha').games, ['alpha'])
+  assert.throws(() => dispatchPlatform('alpha,'))
   assert.throws(() => selectProjects(base, build({ missing: true }), {}), /alpha-beta/)
   assert.deepEqual(selectProjects(base, build({ unchanged: true }), {}).games, ['alpha'])
   const dispatch = (REQUEST_GAME, GITHUB_REF = 'refs/heads/main') =>
@@ -157,7 +169,7 @@ test('共同批准绑定整份 PR，每款游戏的构建、授权和摘要分�
     assert.equal((await verify(s, digests[i])).proofRun, 47)
     assert.equal(await verify(s, digests[1 - i]), null)
     assert.equal(await verify(s, digests[i], 'trusted-game-v1 47 ' + digests[i]), null)
-    assert.equal(await verify({ ...s, platform: true }, digests[i]), null)
+    assert.equal((await verify({ ...s, platform: true }, digests[i])).proofRun, 47)
     assert.equal(reviewProof(body + '\n' + body, s), null)
   }
   assert.equal(await verify(games[0], digests[1], body.replace(digests[0], digests[1])), null)
@@ -166,7 +178,22 @@ test('共同批准绑定整份 PR，每款游戏的构建、授权和摘要分�
   assert.equal(proofOf(artifacts.slice(0, 1), 'alpha', {}, user.id, ids), null)
   assert.equal(proofOf([...artifacts, artifacts[1]], 'alpha', {}, user.id, ids), null)
   const elevated = [artifacts[0], { name: artifacts[1].name.replace(/000$/, '001') }]
-  assert.equal(proofOf(elevated, 'alpha-beta', {}, user.id, ids), null)
+  assert.equal(proofOf(elevated, 'alpha-beta', {}, 99, ids), null)
+  assert.equal(proofOf(elevated, 'alpha-beta', {}, user.id, ids).flags, '001')
+  jobs[2].conclusion = 'success'
+  const mixed = build({ mixed: true, risky: true, web: true })
+  pr.head.sha = run.head_sha = mixed
+  pr.changed_files = 10
+  const result = await assessGames(
+    pr,
+    scopes(base, mixed).games,
+    run.id,
+    api,
+    async () => ({ ok: true, json: async () => ({}) }),
+    true,
+  )
+  assert(result.body?.includes('trusted-game-v2 alpha-beta 47 ' + digests[1]))
+  assert(!result.body.includes('third'))
   assert.equal(proofOf(elevated, 'alpha', {}, user.id, ids).digest, digests[0])
 })
 

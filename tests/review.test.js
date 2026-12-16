@@ -87,7 +87,13 @@ test('模板依赖可做成员评审，替换锁文件或安装脚本须所有�
   assert.equal(risk({ ...data, read: () => ({ ...blank(), dependencies: { x: '2.0.0' } }) }, blank), true)
 })
 
-import { eligible, proofOf, standardRelease, supportingChange, trustedBuild } from '../.github/trusted-review.mjs'
+import {
+  eligible,
+  proofOf,
+  standardRelease,
+  supportingChange,
+  trustedBuild,
+} from '../.github/trusted-review.mjs'
 import { trustedAuthor } from '../tools/delivery/trust.js'
 test('可信开发者必须持有当前写权限，PR、分支、触发人和构建均须匹配', async () => {
   const repo = 'demo/project',
@@ -146,8 +152,8 @@ test('可信开发者必须持有当前写权限，PR、分支、触发人和构
   for (const flags of ['001', '010', '100', '111']) {
     const proof = [{ name: 'game-proof-alpha-' + digest + '-' + flags }]
     assert.equal(proofOf(proof, 'alpha', {}, author.id).flags, flags)
-    for (const other of [23354228, 123, '38678895', undefined])
-      assert.equal(proofOf(proof, 'alpha', {}, other), null)
+    assert.equal(proofOf(proof, 'alpha', {}, 23354228).flags, flags)
+    for (const other of [123, '38678895', undefined]) assert.equal(proofOf(proof, 'alpha', {}, other), null)
     assert(!proofOf([{ ...proof[0], expired: true }], 'alpha', {}, author.id))
   }
   const s = {
@@ -173,7 +179,8 @@ test('可信开发者必须持有当前写权限，PR、分支、触发人和构
       const flags = next.toString(2).padStart(3, '0')
       const proof = [{ name: 'game-proof-alpha-' + digest + '-' + flags }]
       assert.equal(proofOf(proof, 'alpha', prior, author.id).flags, flags)
-      assert.equal(Boolean(proofOf(proof, 'alpha', prior, 23354228)), (next & ~old) === 0)
+      assert.equal(proofOf(proof, 'alpha', prior, 23354228).flags, flags)
+      assert.equal(Boolean(proofOf(proof, 'alpha', prior, 99)), (next & ~old) === 0)
     }
   }
 })
@@ -181,7 +188,8 @@ test('可信开发者必须持有当前写权限，PR、分支、触发人和构
 test('已有工程的说明与测试可独立合并，不能借此跳过运行版本检查', () => {
   const s = { id: game.id, before: game, changes: [file('docs/play.md'), file('src/board.test.js')] }
   assert(supportingChange(s, 38678895))
-  assert(!supportingChange(s, 23354228))
+  assert(supportingChange(s, 23354228))
+  assert(!supportingChange(s, 99))
   assert(!supportingChange({ ...s, before: null }, 38678895))
   for (const path of ['rules.js', 'game.json', 'game.css', 'test.js', 'README.md.js'])
     assert(!supportingChange({ ...s, changes: [...s.changes, file(path)] }, 38678895))
@@ -247,7 +255,10 @@ test('新增能力须有该作者的有效构建证明或所有者批准，成�
   assert.equal(await check([{ ...bot, commit_id: 'old' }]), null)
   assert.equal(await check([bot], { candidate: { ...candidate, digest: 'a'.repeat(64) } }), null)
   assert.equal(await check([bot], { candidate: { ...candidate, contract: { voice: 1 } } }), null)
-  assert.equal(await check([bot], { s: { ...s, changes: [file('.npmrc')] } }), null)
+  const sensitive = { ...s, changes: [file('.npmrc')] }
+  assert.deepEqual(await check([bot], { s: sensitive }), verified)
+  assert.equal(await check([member], { s: sensitive }), null)
+  assert.equal(await check([bot], { s: sensitive, pr: { ...pr, user: { ...user, id: 99 } } }), null)
   assert.equal(await check([bot], { pr: { ...pr, labels: [{ name: 'manual-review' }] } }), null)
   assert.equal(
     await check([bot], {

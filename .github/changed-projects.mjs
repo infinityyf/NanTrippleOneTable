@@ -19,9 +19,9 @@ export function selectProjects(base, head, env) {
   }
   if (env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
     if (env.GITHUB_REF !== 'refs/heads/main') throw Error('Only main can build candidates')
-    platform = false
+    platform = env.REQUEST_PLATFORM === 'true'
     ids.clear()
-    for (const id of (env.REQUEST_GAME ?? '').split(',')) {
+    for (const id of platform && !env.REQUEST_GAME ? [] : (env.REQUEST_GAME ?? '').split(',')) {
       if (!/^[a-z][a-z0-9-]{1,39}$/.test(id) || ids.has(id)) throw Error('Invalid game selection')
       ids.add(id)
     }
