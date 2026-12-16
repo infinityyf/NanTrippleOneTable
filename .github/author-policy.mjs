@@ -65,13 +65,26 @@ async function evaluate(event) {
     pr.state !== 'open'
   )
     return false
+  // Invalidate even when a dismissal arrives after the build record has expired.
+  const status = async (state, description) => {
+    await api('statuses/' + head, 'POST', {
+      state,
+      description,
+      context: 'nan-review',
+      target_url: 'https://github.com/' + repo + '/actions/runs/' + process.env.GITHUB_RUN_ID,
+    })
+    return state === 'success'
+  }
+  await status('pending', 'Checking review and author permissions')
   const run = build
     ? await api('actions/runs/' + event.id)
     : (await api('actions/workflows/verify.yml/runs?event=pull_request&head_sha=' + head)).workflow_runs.find(
         (r) =>
           r.head_sha === head &&
           r.conclusion === 'success' &&
-          r.pull_requests?.some((p) => p.number === pr.number),
+          r.head_repository?.full_name === pr.head.repo?.full_name &&
+          r.head_branch === pr.head.ref &&
+          (r.pull_requests?.some((p) => p.number === pr.number) || r.pull_requests?.length === 0),
       )
   if (
     !run ||
@@ -83,17 +96,7 @@ async function evaluate(event) {
     run.head_repository?.full_name !== pr.head.repo?.full_name ||
     run.head_branch !== pr.head.ref
   )
-    return false
-  const status = async (state, description) => {
-    await api('statuses/' + head, 'POST', {
-      state,
-      description,
-      context: 'nan-review',
-      target_url: 'https://github.com/' + repo + '/actions/runs/' + process.env.GITHUB_RUN_ID,
-    })
-    return state === 'success'
-  }
-  await status('pending', 'Checking review and author permissions')
+    return status('failure', 'No matching successful PR build')
   git(
     'fetch',
     '--no-tags',
@@ -110,10 +113,10 @@ async function evaluate(event) {
   const current = await api(endpoint)
   if (!samePull(pr, current)) return false
   const trusted = await verifiedAuthor(current, run, repo, api)
+  if ((await readCodex(api, current)) !== 'passed') return status('failure', 'Codex result changed')
   const reviews = await api(endpoint + '/reviews?per_page=100')
   if (!policyAllows({ pr: current, change, trusted, reviews }))
     return status('failure', 'Owner approval required, review blocked or paused')
-  if ((await readCodex(api, current)) !== 'passed') return status('failure', 'Codex result changed')
   return status('success', 'Codex and author policy verified')
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

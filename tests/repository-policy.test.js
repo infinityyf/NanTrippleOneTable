@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { completeChecks, policyAllows } from '../.github/author-policy.mjs'
@@ -114,4 +115,18 @@ test('同一人复审可解除其旧反对票，其他人的反对、撤票或�
     assert(!check([earlier, vote, { ...vote, state: 'CHANGES_REQUESTED' }], trusted))
     assert(!check(Array(100).fill(vote), trusted))
   }
+})
+
+test('撤销所有者批准和要求修改触发重审，其他成员的票无法取代所有者', () => {
+  const signal = readFileSync(new URL('../.github/workflows/member-signal.yml', import.meta.url), 'utf8')
+  assert.match(signal, /types: \[submitted, dismissed\]/)
+  assert.match(signal, /github.event.action == 'dismissed'/)
+  assert.match(signal, /github.event.review.state == 'changes_requested'/)
+  const pr = { ...branch, user: { id: 99 } }
+  const member = { ...vote, user: { ...owner, id: 7 } }
+  const check = (reviews) => policyAllows({ pr, change: platform, trusted: false, reviews })
+  assert(check([vote, member]))
+  assert(!check([{ ...vote, state: 'DISMISSED' }, member]))
+  assert(!check([vote, member, { ...vote, state: 'CHANGES_REQUESTED' }]))
+  assert(!check([member]))
 })
