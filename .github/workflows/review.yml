@@ -1,5 +1,11 @@
 name: Game PR review
 on:
+  workflow_dispatch:
+    inputs:
+      sync:
+        type: string
+        description: 'Resume a synchronized PR after CI approval (PR number:full head SHA)'
+        required: true
   workflow_run:
     workflows: [Platform, Member review]
     types: [completed]
@@ -42,9 +48,11 @@ jobs:
   policy:
     needs: images
     if: >-
-      !cancelled() && contains(fromJSON('["pull_request","pull_request_review"]'),github.event.workflow_run.event) && github.event.workflow_run.conclusion == 'success'
+      !cancelled() && github.repository == 'infinityyf/NanTrippleOneTable' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (contains(fromJSON('["pull_request","pull_request_review"]'),github.event.workflow_run.event) && github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 35
     permissions:
       contents: read
       pull-requests: read
@@ -71,7 +79,8 @@ jobs:
   review:
     needs: [policy, images]
     if: >-
-      !cancelled() && needs.policy.outputs.approved == 'true' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+      !cancelled() && needs.policy.outputs.approved == 'true' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'pull_request')
     runs-on: ubuntu-latest
     timeout-minutes: 18
     permissions:
@@ -97,7 +106,7 @@ jobs:
   member:
     needs: policy
     if: >-
-      !cancelled() && needs.policy.outputs.approved == 'true' && contains(fromJSON('["pull_request","pull_request_review"]'),github.event.workflow_run.event) && github.event.workflow_run.conclusion == 'success'
+      !cancelled() && needs.policy.outputs.approved == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 18
     permissions:

@@ -1,4 +1,5 @@
 import { readFileSync, appendFileSync } from 'node:fs'
+import { reviewEvent } from './review-event.mjs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { readCodex, samePull, waitForCodex } from './codex-review.mjs'
@@ -21,7 +22,7 @@ export { classify }
 
 async function run() {
   const env = process.env
-  const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH)).workflow_run
+  const event = await reviewEvent()
   if (
     env.GITHUB_REPOSITORY !== repo ||
     event.path !== '.github/workflows/verify.yml' ||

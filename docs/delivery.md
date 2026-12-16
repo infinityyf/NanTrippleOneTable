@@ -12,7 +12,7 @@ CI 成功后，Game PR review 的机器人审核路径和成员合并路径都�
 
 **主线同步**。[Sync PRs with main](../.github/workflows/sync-main.yml) 在主线推送或相关工作流完成后检查 PR，也可在 main 手动触发。只对同仓库、有写权限的人类作者的开发分支执行 GitHub 原生同步。跳过草稿、暂停标签、反对票、冲突、发布分支和外部 fork。同步使用预期的完整分支提交，发生竞争时停止，不强推。主线发生变化时，审核按共同祖先到 PR 提交的差异识别改动，不把主线新增的游戏当作本 PR 修改。落后主线的提交仍不能合并。
 
-同步后的提交重新检查 CI、Codex 和独立批准。若 GitHub 将触发人标为 Actions 机器人，仅当受保护工作流核对了原作者构建、双亲提交和 GitHub 预合并文件树并留下匹配该 PR 和新提交的证明时，才可沿用可信作者身份。不能复用旧审批或旧构建摘要。[GitHub 可能要求批准启动新工作流](https://docs.github.com/en/actions/concepts/security/github_token)。此时请有写权限的成员核对后点击 Approve workflows to run。同步不授予其他账号审核或签发权限。
+同步后的提交重新检查 CI、Codex 和独立批准。若 GitHub 将触发人标为 Actions 机器人，仅当受保护工作流核对了原作者构建、双亲提交和 GitHub 预合并文件树并留下匹配该 PR 和新提交的证明时，才可沿用可信作者身份。不能复用旧审批或旧构建摘要。[GitHub 可能要求批准启动新工作流](https://docs.github.com/en/actions/concepts/security/github_token)。此时请有写权限的成员核对后点击 Approve workflows to run。同步不授予其他账号审核或签发权限。机器人触发的 CI 可能没有后续 workflow_run 事件。同步器会从 main 单独唤起 Game PR review，仅传递 PR 编号和同步后的完整 SHA。审核器最多等待 15 分钟，核对真实的机器人 PR 构建完整通过后再检查 Codex。它不会代批 CI。超时后可在 main 手动运行 Game PR review，输入 `PR编号:同步后的完整SHA`。主线移动、作者推送新提交或 CI 失败均停止处理。
 
 **全仓库可信作者**。`infinityyf` 和 `jiangzuojiben` 从本仓库分支提交时，审核器核验数字账号 ID、当前写权限、触发人及最新提交。两人可在全仓库走机器人独立批准和自动合并，范围包括平台、审批、CI、依赖、权限和签发机制。游戏新增语音、实时通道或 AI 席位可凭逐款构建证明自动签发。其他作者的敏感变更仍需所有者审核。平台部署始终单独审批。作者不能自己投票。由受保护主线的审核任务投独立批准票，任何人都不能仅凭用户名、提交作者字段或 PR 内改动的名单获得授权。
 
