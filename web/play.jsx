@@ -382,7 +382,10 @@ export function Play({ matchId }) {
       <header>
         <button onClick={back}>返回房间</button>
         <button onClick={() => location.replace('/#hop')}>换房</button>
-        <b>{notice || view?.game.name}</b>
+        <div class="match-title">
+          <b>{view?.game.name}</b>
+          {view && <span class="game-version">v{view.version}</span>}
+        </div>
         <span>
           {!online ? '重连中…' : view?.me.seat ? view.me.name + ' · ' + view.me.seat + ' 号位' : '旁观'}
         </span>
@@ -405,6 +408,7 @@ export function Play({ matchId }) {
               report={report}
             />
           )}
+        {notice && <div class="maintenance" role="status">{notice}</div>}
       </header>
       {table.dialog}
       {!!status && <div class="load">{status}</div>}

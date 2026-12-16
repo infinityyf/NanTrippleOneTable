@@ -23,6 +23,15 @@ function GameCover({ game }) {
   )
 }
 
+function GameTitle({ game, label }) {
+  return (
+    <div class="game-title">
+      <h3>{game.name}</h3>
+      <span class="game-version">{label} v{game.version}</span>
+    </div>
+  )
+}
+
 const read = (e) => {
   e.preventDefault()
   return Object.fromEntries(new FormData(e.currentTarget))
@@ -596,16 +605,25 @@ function App() {
     </>
   )
 }
+// The optional status catalog is cached. Never pair a fresh selection with an old version or cover.
+function gameListings({ games, catalog }) {
+  if (!catalog) return games
+  const available = new Map(games.map((g) => [g.id, g]))
+  const listings = []
+  for (const row of catalog) {
+    const current = available.get(row.id)
+    available.delete(row.id)
+    if (current && current.version !== row.game.version) listings.push(current)
+    else if (row.mode !== 'online') listings.push({ ...row.game, cover: row.cover, maintenance: row })
+    else if (current) listings.push({ ...current, cover: row.cover })
+  }
+  return [...listings, ...available.values()]
+}
+
 function Home({ maintenance, r, data, open, protect, choose, run, joinGame }) {
   const [query, setQuery] = useState(''),
     [players, setPlayers] = useState('')
-  const games = (
-    data.catalog?.map((row) => ({
-      ...row.game,
-      cover: row.cover,
-      maintenance: row.mode === 'online' ? null : row,
-    })) ?? data.games
-  ).filter(
+  const games = gameListings(data).filter(
     (g) =>
       (!query || (g.name + g.genre).includes(query)) &&
       (!players || (g.minPlayers <= players && g.maxPlayers >= players)),
@@ -686,7 +704,7 @@ function Home({ maintenance, r, data, open, protect, choose, run, joinGame }) {
             <GameCover key={g.id + ':' + (g.cover ?? '')} game={g} />
             <div class="info">
               <div class="line">
-                <h3>{g.name}</h3>
+                <GameTitle game={g} label="上架版" />
                 {g.maintenance ? (
                   <strong class="maintenance">
                     {g.maintenance.mode === 'draining' ? '即将维护' : '维护中'}
@@ -763,7 +781,7 @@ function Room({ maintenance, data, r, me, owner, roomId, guard, open, run, mutat
           ))}
           <div class="line selection">
             <div>
-              <h3>{r.game?.name ?? '等待房主选择游戏'}</h3>
+              {r.game ? <GameTitle game={r.game} label="本桌" /> : <h3>等待房主选择游戏</h3>}
               <small>
                 {r.game ? count(r.game) + ' · ' + r.game.description : '选定游戏后，成员可以自由选座。'}
               </small>
