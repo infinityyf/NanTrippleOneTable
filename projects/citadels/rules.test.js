@@ -248,6 +248,7 @@ test('Thief cannot rob Assassin or assassinated target, steals BEFORE resource s
       drawnOptions: [],
     },
   })
+  st.draft.faceup = [3, 7]
   st.players[1].characters = [2]
   st.players[1].gold = 1
   st.players[2].characters = [6]
@@ -741,4 +742,143 @@ test('AI v1.1.0 tactics: Statue drafts King (#4), Warlord breaks 5-color/Statue 
   stTreas.players[2].city = [{ cardId: findCardId('palace', 0), builtRound: 1 }] // costs 4g to destroy on a 1-district player!
   const treasAct = driver.bot(driver.project(stTreas, 1), 1)
   assert.deepEqual(treasAct, { type: 'end_turn' })
+})
+
+test('FFG 2016 v1.2.0: Abilities (Assassin, Thief, Magician, Tax, Warlord, Lab, Smithy) can run BEFORE resource step, while build/end_turn still require resources first', () => {
+  const seats = [1, 2, 3]
+  const tavernId = findCardId('tavern', 0)
+  const manorId = findCardId('manor', 0)
+
+  // A. Assassin kills #4 (King) during turn_resource BEFORE taking gold; build & end_turn rejected until resource taken
+  const stA = makeControlledState(seats, {
+    round: 1,
+    phase: 'turn_resource',
+    currentCharacter: 1,
+    calledCharacters: [1],
+    revealedCharacters: [{ character: 1, seat: 1, dead: false }],
+    turn: {
+      seat: 1,
+      character: 1,
+      buildsLeft: 1,
+      abilityUsed: false,
+      taxCollected: false,
+      labUsed: false,
+      smithyUsed: false,
+      drawnOptions: [],
+    },
+  })
+  stA.players[1].characters = [1, 5]
+  stA.players[1].gold = 4
+  stA.players[1].hand = [tavernId]
+  stA.players[2].characters = [4, 6]
+  stA.players[3].characters = [3, 8]
+
+  // Build & end_turn must be blocked before resource step
+  assert.equal(act(stA, seats, 1, { type: 'build', cardId: tavernId }).error?.code, 'BAD_PHASE')
+  assert.equal(act(stA, seats, 1, { type: 'end_turn' }).error?.code, 'BAD_PHASE')
+
+  // Assassin kills #4 BEFORE taking resources -> succeeds and remains in turn_resource!
+  const k1 = act(stA, seats, 1, { type: 'assassin_kill', targetCharacter: 4 })
+  assert.ok(!k1.error, k1.error?.message)
+  assert.equal(k1.state.phase, 'turn_resource')
+  assert.equal(k1.state.assassinated, 4)
+  assert.equal(k1.state.turn.abilityUsed, true)
+
+  // Now take gold -> enters turn_actions, then end turn -> skips #2 (unpicked), lands on #3 (seat 3)
+  const k2 = act(k1.state, seats, 1, { type: 'take_gold' })
+  assert.ok(!k2.error)
+  assert.equal(k2.state.phase, 'turn_actions')
+  const k3 = act(k2.state, seats, 1, { type: 'end_turn' })
+  assert.ok(!k3.error)
+  assert.equal(k3.state.currentCharacter, 3)
+
+  // Seat 3 ends #3 -> #4 (King) MUST be skipped, lands directly on #5 (seat 1)
+  const k4 = act(k3.state, seats, 3, { type: 'take_gold' })
+  const k5 = act(k4.state, seats, 3, { type: 'end_turn' })
+  assert.equal(k5.state.currentCharacter, 5)
+  assert.ok(k5.state.log.some((l) => l.text.includes('4 号 国王 已被刺杀，本轮跳过回合')))
+  assert.ok(!k5.state.log.some((l) => l.text.startsWith('叫号 4 号')))
+
+  // Seat 2 STILL plays their OTHER character (#6 Merchant) after #5 finishes!
+  const k6 = act(k5.state, seats, 1, { type: 'take_gold' })
+  const k7 = act(k6.state, seats, 1, { type: 'end_turn' })
+  assert.equal(k7.state.currentCharacter, 6)
+  assert.equal(k7.state.turn.seat, 2)
+
+  // B. Laboratory & Smithy & Warlord Tax before resource step
+  const stB = makeControlledState(seats, {
+    round: 2,
+    phase: 'turn_resource',
+    currentCharacter: 8,
+    calledCharacters: [1, 2, 3, 4, 5, 6, 7, 8],
+    revealedCharacters: [{ character: 8, seat: 1, dead: false }],
+    turn: {
+      seat: 1,
+      character: 8,
+      buildsLeft: 1,
+      abilityUsed: false,
+      taxCollected: false,
+      labUsed: false,
+      smithyUsed: false,
+      drawnOptions: [],
+    },
+  })
+  stB.players[1].characters = [8]
+  stB.players[1].gold = 2
+  stB.players[1].hand = [manorId]
+  stB.players[1].city = [
+    { cardId: findCardId('watchtower', 0), builtRound: 1 },
+    { cardId: findCardId('laboratory'), builtRound: 1 },
+    { cardId: findCardId('smithy'), builtRound: 1 },
+  ]
+  const b1 = act(stB, seats, 1, { type: 'collect_tax' })
+  assert.ok(!b1.error)
+  assert.equal(b1.state.phase, 'turn_resource')
+  assert.equal(b1.state.players[1].gold, 3)
+  const b2 = act(b1.state, seats, 1, { type: 'use_laboratory', cardId: manorId })
+  assert.ok(!b2.error)
+  assert.equal(b2.state.phase, 'turn_resource')
+  assert.equal(b2.state.players[1].gold, 5)
+  const b3 = act(b2.state, seats, 1, { type: 'use_smithy' })
+  assert.ok(!b3.error)
+  assert.equal(b3.state.phase, 'turn_resource')
+  assert.equal(b3.state.players[1].gold, 3)
+  assert.equal(b3.state.players[1].hand.length, 3)
+})
+
+test('FFG 2016 v1.2.0: Thief cannot target faceup discarded characters', () => {
+  const seats = [1, 2, 3, 4]
+  const st = makeControlledState(seats, {
+    round: 1,
+    phase: 'turn_resource',
+    currentCharacter: 2,
+    calledCharacters: [1, 2],
+    draft: {
+      pool: [],
+      faceup: [3, 6],
+      facedown: [7],
+      initialFacedown: 7,
+      plan: [],
+      stepIndex: 4,
+      awaitingDiscard: false,
+    },
+    turn: {
+      seat: 1,
+      character: 2,
+      buildsLeft: 1,
+      abilityUsed: false,
+      taxCollected: false,
+      labUsed: false,
+      smithyUsed: false,
+      drawnOptions: [],
+    },
+  })
+  st.draft.faceup = [3, 6]
+  st.players[1].characters = [2]
+  const bad = act(st, seats, 1, { type: 'thief_steal', targetCharacter: 6 })
+  assert.equal(bad.error?.code, 'INVALID_TARGET')
+  const ok = act(st, seats, 1, { type: 'thief_steal', targetCharacter: 5 })
+  assert.ok(!ok.error, ok.error?.message)
+  assert.equal(ok.state.robbed, 5)
+  assert.equal(ok.state.phase, 'turn_resource')
 })
