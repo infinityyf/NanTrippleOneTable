@@ -7,7 +7,7 @@ import test from 'node:test'
 import { pullScope, repo, scopes } from '../.github/publish-policy.mjs'
 import { readCodex } from '../.github/codex-review.mjs'
 import { synchronize, targets } from '../.github/sync-main.mjs'
-import { verifiedAuthor } from '../.github/trusted-review.mjs'
+import { authorForSync, verifiedAuthor } from '../.github/trusted-review.mjs'
 
 const base = '1'.repeat(40),
   head = '2'.repeat(40),
@@ -224,9 +224,9 @@ test('Sync only clean, active, same-repository PRs and attest the exact GitHub m
 test('An Actions actor cannot inherit trust without a protected sync for precisely this PR and head', async () => {
   const bot = { id: 41898282, type: 'Bot', login: 'github-actions[bot]' }
   const name = 'sync-82-' + updated
-  const check = (change = {}) =>
-    verifiedAuthor(
-      { ...pr, head: { ...pr.head, sha: updated } },
+  const check = (change = {}, currentBase = base, ancestor = null) =>
+    (ancestor ? authorForSync : verifiedAuthor)(
+      { ...pr, base: { ...pr.base, sha: currentBase }, head: { ...pr.head, sha: updated } },
       { ...run, head_sha: updated, actor: bot },
       repo,
       simulation({
@@ -245,8 +245,13 @@ test('An Actions actor cannot inherit trust without a protected sync for precise
           ...change,
         },
       }),
+      ancestor,
     )
   assert(await check())
+  const newerMain = '6'.repeat(40)
+  assert(!(await check({}, newerMain)), 'old receipt cannot approve a stale branch')
+  assert(await check({}, newerMain, base), 'next sync can verify the previous main parent')
+  assert(!(await check({}, newerMain, head)), 'unrelated parent cannot carry a receipt')
   for (const change of [
     { head_branch: 'feature' },
     { head_sha: head },

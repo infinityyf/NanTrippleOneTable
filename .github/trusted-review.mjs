@@ -22,7 +22,16 @@ export function repositoryAuthor(pr, repo, permission) {
     !pr.labels.some((l) => l.name === 'manual-review')
   )
 }
-export async function verifiedAuthor(pr, run, repo, api) {
+export function verifiedAuthor(pr, run, repo, api) {
+  return checkAuthor(pr, run, repo, api, pr.base.sha)
+}
+// Only a subsequent sync can chain a previous merge. Its second parent must
+// match the immutable common ancestor GitHub computed for this new base/head.
+// Approval still requires the current main, never this historical exception.
+export function authorForSync(pr, run, repo, api, ancestor) {
+  return checkAuthor(pr, run, repo, api, ancestor)
+}
+async function checkAuthor(pr, run, repo, api, expectedParent) {
   if (!trustedAuthor(pr.user.id)) return false
   const permission = await api('collaborators/' + encodeURIComponent(pr.user.login) + '/permission')
   if (eligible(pr, run, repo, permission)) return true
@@ -56,7 +65,7 @@ export async function verifiedAuthor(pr, run, repo, api) {
     source.conclusion === 'success' &&
     commit.parents?.length === 2 &&
     source.head_sha === commit.parents[1].sha &&
-    (pr.merged || source.head_sha === pr.base.sha)
+    (pr.merged || (/^[a-f0-9]{40}$/.test(expectedParent) && source.head_sha === expectedParent))
   )
 }
 export function eligible(pr, run, repo, permission) {

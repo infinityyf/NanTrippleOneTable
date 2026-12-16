@@ -3,7 +3,7 @@ import { appendFileSync } from 'node:fs'
 import { setTimeout as pause } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { api, repo, reviewBlocked, str } from './publish-policy.mjs'
-import { verifiedAuthor } from './trusted-review.mjs'
+import { authorForSync } from './trusted-review.mjs'
 
 const sha = (s) => /^[a-f0-9]{40}$/.test(s)
 const eligible = (p) =>
@@ -83,7 +83,10 @@ export async function synchronize(number, base, request = api, sleep = pause, re
   const runs = await request('actions/workflows/verify.yml/runs?event=pull_request&head_sha=' + head)
   let proven = false
   for (const run of runs.workflow_runs) {
-    if (run.conclusion === 'success' && (await verifiedAuthor(p, run, repo, request))) {
+    if (
+      run.conclusion === 'success' &&
+      (await authorForSync(p, run, repo, request, comparison.merge_base_commit?.sha))
+    ) {
       proven = true
       break
     }
