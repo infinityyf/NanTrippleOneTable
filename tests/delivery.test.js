@@ -175,7 +175,7 @@ test('开发者同步接口按站点、游戏和操作验签，拒绝伪造与�
 import { advance, siteMaintenance, cancelGamePlan } from '../server/operations.js'
 import { publisherRequest } from '../server/sync.js'
 const automated = pair()
-function approved(item, generation = 10001, privatePair = automated) {
+function approved(item, generation = 10001, privatePair = automated, extra = {}) {
   const payload = JSON.stringify({
     format: 'nan-automatic-v1',
     origin,
@@ -190,6 +190,7 @@ function approved(item, generation = 10001, privatePair = automated) {
         pr: 19,
         run: 33,
         reviewer: 18,
+        ...extra,
         signature: sig(privatePair, item.bytes),
         publisher: privatePair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
       },
@@ -340,4 +341,57 @@ test('旧通道只记录基线时，可连续自动升级两次并重复检查�
     assert.equal((await synchronize(db, baseline, { ...io, poll: true })).failures, 0)
     assert.equal(db.one('SELECT public_key FROM publisher_keys WHERE game=?', id).public_key, key)
   }
+})
+
+test('可信发布仅允许名单内身份，拒绝冒名、缺失构建证明及权限提升，保留另一款游戏', async (t) => {
+  const db = database(t)
+  const a = candidate('alpha', 1),
+    b = candidate('beta', 2)
+  await synchronize(db, snapshot([a.target, b.target], 2), harness(a, b))
+  const beta = plan(db, 'beta')
+  const n = candidate('alpha', 3, '1.0.0', 1)
+  const make = (item, patch) => {
+    const data = JSON.parse(item.bytes)
+    Object.assign(data.contract, patch)
+    data.worker += '\n// revised rules'
+    const bytes = Buffer.from(JSON.stringify(data))
+    return { bytes, target: { ...item.target, sha256: hash(bytes), bundleId: bundle(data) } }
+  }
+  const trusted = { reviewer: 41898282, trustedAuthor: 38678895, proofRun: 41 }
+  let gen = 40000
+  const change = async (auth, caps = {}) => {
+    const next = make(n, caps)
+    const h = harness(next)
+    return (
+      await synchronize(
+        db,
+        snapshot([a.target, b.target], 2),
+        { ...h, automatic: approved(next, ++gen, automated, auth), downloadAutomatic: h.download },
+        new Set(['alpha']),
+      )
+    ).failures
+  }
+  for (const auth of [
+    { reviewer: 41898282 },
+    { ...trusted, trustedAuthor: 99 },
+    { ...trusted, reviewer: 90 },
+    { ...trusted, proofRun: undefined },
+  ]) {
+    assert.equal(await change(auth), 1)
+    assert.equal(plan(db, 'alpha').current, '1.0.0')
+  }
+  for (const k of ['voice', 'realtime', 'bot']) assert.equal(await change(trusted, { [k]: 1 }), 1)
+  assert.equal(await change(trusted), 0)
+  assert.equal(plan(db, 'alpha').current, '3.0.0')
+  assert.deepEqual(plan(db, 'beta'), beta)
+})
+test('可信身份的首发仍须校验独立游戏签名并绑定新身份', async (t) => {
+  const db = database(t)
+  db.run("DELETE FROM publisher_keys WHERE game='alpha'")
+  const item = candidate('alpha', 1),
+    h = harness(item)
+  const meta = { reviewer: 41898282, trustedAuthor: 23354228, proofRun: 42 }
+  const io = { ...h, automatic: approved(item, 41001, automated, meta), downloadAutomatic: h.download }
+  assert.equal((await synchronize(db, snapshot([], 1), io)).failures, 0)
+  assert.equal(plan(db, 'alpha').current, '1.0.0')
 })

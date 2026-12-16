@@ -145,9 +145,11 @@ async function run(dir) {
   )
   const old = previous ? await site('/contracts/' + id + '/' + previous + '.json') : {}
   const elevated = ['voice', 'realtime', 'bot'].some((k) => data.contract[k] && !old[k])
-  const reviewer = await approval(pr, s, elevated)
+  const decision = await approval(pr, s, elevated, { digest: expected, prior: old, contract: data.contract })
+  const trusted = decision?.trustedAuthor ? decision : null
+  const reviewer = trusted?.reviewer ?? decision
   assert(reviewer, 'Missing eligible independent head review, restricted change or hold')
-  if (reviewer === 41898282) {
+  if (reviewer === 41898282 && !trusted) {
     assert(previous && s.before.version === previous)
     assert.deepEqual(data.contract, old)
   }
@@ -201,6 +203,7 @@ async function run(dir) {
     policy: 'scheduled',
     pr: pr.number,
     reviewer,
+    ...(trusted ? { trustedAuthor: trusted.trustedAuthor, proofRun: trusted.proofRun } : {}),
     head,
     run,
   }

@@ -22,6 +22,12 @@
     "intervalHours": 6,
     "policy": "when-idle",
     "automatic": false,
+    "trustedReview": {
+      "format": 1,
+      "scope": "one-signed-game",
+      "proof": "sha256",
+      "privilegedChanges": "owner-only"
+    },
     "scheduled": {
       "channel": "nan-automatic",
       "noticeSeconds": 600,
@@ -95,7 +101,7 @@
       "source": "resources/boot/cover.webp",
       "route": "/game-covers/{gameId}/{sha256}.webp",
       "validator": "/sdk/cover.mjs",
-      "review": "manual",
+      "review": "member-or-trusted-ci",
       "crop": {
         "fit": "cover",
         "position": "center",

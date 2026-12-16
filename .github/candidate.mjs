@@ -17,7 +17,7 @@ function copy(name, expected, size) {
   return { sha256, bytes }
 }
 const { bytes, sha256 } = copy('release.json')
-const { manifest, resources } = JSON.parse(bytes)
+const { manifest, resources, contract } = JSON.parse(bytes)
 if (manifest.id !== id) throw Error('Wrong project')
 const seen = new Set()
 for (const e of resources?.entries ?? []) {
@@ -32,4 +32,11 @@ writeFileSync(
   JSON.stringify({ id, version: manifest.version, commit, sha256 }) + '\n',
 )
 console.log(id, commit, sha256, seen.size)
-appendFileSync(process.env.GITHUB_OUTPUT, 'sha256=' + sha256 + '\n')
+appendFileSync(
+  process.env.GITHUB_OUTPUT,
+  'sha256=' +
+    sha256 +
+    '\nflags=' +
+    ['voice', 'realtime', 'bot'].map((k) => (contract[k] ? '1' : '0')).join('') +
+    '\n',
+)

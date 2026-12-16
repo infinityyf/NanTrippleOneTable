@@ -28,7 +28,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           sparse-checkout-cone-mode: false
-          sparse-checkout: /.github/
+          sparse-checkout: |
+            /.github/
+            /tools/delivery/trust.js
       - id: scope
         env:
           BEFORE: ${{ github.event.before }}
@@ -154,6 +156,14 @@ jobs:
           fi
           node "$GITHUB_WORKSPACE/.agents/skills/nan-tabletop-integration/scripts/check.mjs" . "$GAME_ID" release "${options[@]}"
           node "$GITHUB_WORKSPACE/.github/candidate.mjs"
+      - name: Report unsigned PR digest and requested capabilities
+        uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' && !contains(fromJSON(needs.changes.outputs.web), matrix.id)
+        with:
+          name: game-proof-${{ matrix.id }}-${{ steps.candidate.outputs.sha256 }}-${{ steps.candidate.outputs.flags }}
+          path: ${{ runner.temp }}/candidate/candidate.json
+          retention-days: 30
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && !contains(fromJSON(needs.changes.outputs.web), matrix.id)
         with:

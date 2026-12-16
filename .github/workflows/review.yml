@@ -21,8 +21,8 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /.github/review.mjs
-            /.github/game-authors.json
+            /.github/
+            /tools/delivery/trust.js
       - name: Review an exact head and merge eligible changes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -44,10 +44,8 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /.github/review.mjs
-            /.github/member-merge.mjs
-            /.github/publish-policy.mjs
-            /.github/game-authors.json
+            /.github/
+            /tools/delivery/trust.js
       - name: Recheck member approval and merge the reviewed head
         env:
           GH_TOKEN: ${{ github.token }}

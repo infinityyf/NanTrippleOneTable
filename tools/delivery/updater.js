@@ -8,6 +8,7 @@ import { installSigned, packet, bind } from '../../server/packages.js'
 import { verifyRelease } from '../../server/preflight.js'
 import { ensure, hash } from '../../server/security.js'
 import { bundle, newer } from './channel.js'
+import { actionsBot, trustedAuthor, capabilities, elevated } from './trust.js'
 
 const minute = 60000
 function accept(db, { data, digest }, auto = false) {
@@ -87,7 +88,21 @@ async function stage(db, g, download) {
     'BAD_CANDIDATE',
     '候选与授权不符',
   )
-  if (auto && g.reviewer === 41898282) {
+  if (auto && (g.trustedAuthor !== undefined || g.proofRun !== undefined)) {
+    ensure(
+      g.reviewer === actionsBot && trustedAuthor(g.trustedAuthor) && g.proofRun,
+      'UNTRUSTED',
+      '自动发布授权不匹配',
+    )
+    const old =
+      g.previous && db.one('SELECT contract FROM engines WHERE game=? AND version=?', id, g.previous)
+    ensure(!g.previous || old, 'NO_BASE', '缺少原版契约')
+    ensure(
+      !elevated(capabilities(data.contract), capabilities(old ? JSON.parse(old.contract) : {})),
+      'BOT_SCOPE',
+      '自动审核不能提升权限',
+    )
+  } else if (auto && g.reviewer === actionsBot) {
     const old = db.one(
       'SELECT e.worker,e.contract,b.files FROM engines e JOIN bundles b USING(game,version) WHERE e.game=? AND e.version=?',
       id,

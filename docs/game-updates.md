@@ -4,7 +4,7 @@
 
 ## 主分支自动发布
 
-当 discovery.updates.automatic 为 true，标准规则游戏通过独立审核后，Publish approved game 自动核对 CI 产物、分游戏签名、批准并即时唤醒服务器。普通新游戏可由任意一名有写权限且非作者的成员批准最新提交。非模板依赖、安装脚本和权限提升由所有者审核。规则游戏须递增版本并通过 gate。开发者无需 SSH、个人令牌或签名私钥。只提交自己的一款游戏，不修改平台、他人游戏或发布分支。静态网页和外站沿用单独审核。
+当 discovery.updates.automatic 为 true，标准规则游戏通过相应审核后，Publish approved game 自动核对 CI 产物、分游戏签名、批准并即时唤醒服务器。可信名单中的开发者可用本仓库分支提交任意一款获授权的标准游戏，首发、规则、界面和封面更新通过检查后由机器人批准并合并。一次 PR 只改一款。平台、依赖、安装脚本和权限提升仍需人工把关。普通作者的标准新游戏由另一位有写权限的成员批准最新提交。非模板依赖、安装脚本和权限提升由所有者审核。规则游戏须递增版本并通过 gate。开发者无需 SSH、个人令牌或签名私钥。只提交自己的一款游戏，不修改平台、他人游戏或发布分支。静态网页和外站沿用单独审核。
 
 首次上架自动校验并登记新游戏。空闲时立即尝试上线，忙时先等候。每日香港时间 00、06、12、18 时补偿，已批准的 scheduled 更新在必要时对该游戏提前十分钟通知，届时中止未结束对局，玩家回好友房。全站维护只允许所有者另行批准。notify 是隔离签发器的专用唤醒动作，普通开发者不调用。上线以 /api/v1/games/status 实际版本为准。
 
@@ -45,7 +45,7 @@ node "$KIT/scripts/sync.mjs" status my-game "$PROJECT_KEY" https://play.example.
 
 - 开发者只在 [单游戏目录](https://github.com/infinityyf/NanTrippleOneTable/blob/main/docs/projects.md) `projects/<gameId>/` 或它的独立副本内构建和测试。签名由该项目获授权的环境完成。使用固定项目 ID、新版本号和自己的 Ed25519 密钥。交付 `release.json`、`release.sig`、引用的同级 `resources/`、摘要、兼容声明、测试记录与回退说明。禁止把私钥、数据库、兄弟工程或 node_modules 打入发布包。
 - 已签名的 v1 旧包仍可用。新规则工程在包顶层声明 `"compatibility":{"saveSchema":2,"reads":[1,2],"notes":"兼容读取第一版进度"}`。saveSchema 是本版写出的正整数格式号，reads 为 1 至 32 个正整数，须包含自己。notes 可省略，最多 500 字符。版本号和存档格式号独立。详情见 [Schema](release.schema.json)。
-- 所有新签名版本随资源清单交付本项目的 `resources/boot/cover.webp`。仅换图也递增版本并人工审核。旧版保持兼容。详见[大厅封面规范](resources.md#大厅封面)。媒体按内容地址缓存，暂存后媒体对象也可能按哈希读取，严禁放入秘密或私牌数据。
+- 所有新签名版本随资源清单交付本项目的 `resources/boot/cover.webp`。仅换图也递增版本按作者权限走对应审核。旧版保持兼容。详见[大厅封面规范](resources.md#大厅封面)。媒体按内容地址缓存，暂存后媒体对象也可能按哈希读取，严禁放入秘密或私牌数据。
 - 复用公开模板的静态和外站项目统一从网站仓库 main 上成功的 Platform 运行下载 web-<id>-<commit>-<sha256>。维护者独立核对授权、合入的 PR、提交 SHA、文件内容及产物名中的摘要，再执行 `node tools/admin.js stage-web <id> <commit> <sha256> ./web.json --reviewed`。这一步只暂存，不能直接开放。外站必须使用独立不可变的版本 URL，先人工检查来源、嵌入和回退可达性，在 verify、maintain、promote 或 rollback 时附 `--reviewed`。外站应用自己的发布和可用性由作者负责。
 - 维护者独立核对项目授权、签名身份、代码、素材、私密信息、性能与回退方案，先在隔离实例演练。禁止把运维命令开放为游戏 SDK 或公开写接口。申请获批与上线是两步。
 

@@ -1,7 +1,9 @@
 // Trusted policy. Read Git objects only. Never run the game's scripts or imports.
 import { execFileSync } from 'node:child_process'
 import { isDeepStrictEqual as same } from 'node:util'
-import { classify } from './review.mjs'
+import { classify } from './classify.mjs'
+import { trustedBuild, standardRelease } from './trusted-review.mjs'
+import { actionsBot, capabilities } from '../tools/delivery/trust.js'
 export const repo = 'infinityyf/NanTrippleOneTable'
 export const git = (...args) => execFileSync('git', args, { maxBuffer: 20 * 1024 * 1024 })
 export const str = (...args) =>
@@ -85,7 +87,26 @@ export function risk({ changes, read, base, head, before }, template) {
   return false
 }
 export function highRisk(s) {
-  return risk(s, (file) =>
+  // Only the exact starter attributes are safe on first registration.
+  const changes = s.before
+    ? s.changes
+    : s.changes.filter(
+        (c) =>
+          !(
+            c.path === '.gitattributes' &&
+            c.mode === '100644' &&
+            c
+              .read()
+              .equals(
+                git(
+                  'cat-file',
+                  'blob',
+                  s.base + ':.agents/skills/nan-tabletop-integration/assets/starter/.gitattributes',
+                ),
+              )
+          ),
+      )
+  return risk({ ...s, changes }, (file) =>
     JSON.parse(str('show', s.base + ':.agents/skills/nan-tabletop-integration/assets/starter/' + file)),
   )
 }
@@ -115,7 +136,7 @@ export function decide(pr, reviews, permissions, ownerOnly, allowBot = false) {
   }
   return null
 }
-export async function approval(pr, s, escalate = false) {
+export async function approval(pr, s, escalate = false, candidate = null) {
   if (!s || s.changes.length !== pr.changed_files || pr.base.repo.full_name !== repo) return null
   const reviews = await api('pulls/' + pr.number + '/reviews?per_page=100')
   const permissions = new Map()
@@ -134,5 +155,18 @@ export async function approval(pr, s, escalate = false) {
   const authors = JSON.parse(str('show', s.base + ':.github/game-authors.json'))
   const assigned = pr.user.id === pr.base.repo.owner.id || authors[s.id]?.includes(pr.user.id)
   const auto = classify(s.changes, s.before, assigned) === 'auto'
-  return decide(pr, reviews, permissions, escalate || highRisk(s), auto)
+  const ownerOnly = escalate || highRisk(s)
+  const ordinary = decide(pr, reviews, permissions, ownerOnly, auto)
+  if (ordinary || !candidate || ownerOnly || !standardRelease(s)) return ordinary
+  if (decide(pr, reviews, permissions, false, true) !== actionsBot) return null
+  const review = reviews.findLast(
+    (r) => r.user.id === actionsBot && r.state === 'APPROVED' && r.commit_id === pr.head.sha,
+  )
+  const [, runId, digest] =
+    /trusted-game-v1 ([1-9][0-9]{0,15}) ([a-f0-9]{64})$/.exec(review?.body?.trim() ?? '') ?? []
+  if (!runId || digest !== candidate.digest) return null
+  const run = await api('actions/runs/' + runId)
+  const proof = await trustedBuild({ pr, s, run, api, repo, prior: candidate.prior })
+  if (proof?.digest !== digest || proof.flags !== capabilities(candidate.contract)) return null
+  return { reviewer: actionsBot, trustedAuthor: pr.user.id, proofRun: run.id }
 }

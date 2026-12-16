@@ -28,6 +28,8 @@ const automaticApproval = approval.extend({
   pr: counter,
   run: counter,
   reviewer: counter,
+  trustedAuthor: counter.optional(),
+  proofRun: counter.optional(),
   head: z.string().regex(/^[a-f0-9]{40}$/),
 })
 export const automaticChannel = z.strictObject({
