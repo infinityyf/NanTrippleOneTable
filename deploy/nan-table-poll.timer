@@ -1,10 +1,10 @@
 [Unit]
-Description=Check signed game approvals every six hours
+Description=Check signed game approvals daily at 06:00 Hong Kong time
 
 [Timer]
-OnCalendar=*-*-* 00,06,12,18:00:00 Asia/Hong_Kong
+OnCalendar=*-*-* 06:00:00 Asia/Hong_Kong
 AccuracySec=5s
-Persistent=true
+Persistent=false
 Unit=nan-table-delivery@poll.service
 
 [Install]

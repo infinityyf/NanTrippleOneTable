@@ -104,7 +104,7 @@ output(
         guide: '/game-updates.md',
         sync: '/api/v1/games/sync',
         signature: 'nan-sync-v1',
-        intervalHours: 6,
+        intervalHours: 24,
         policy: 'when-idle',
         automatic: false,
         trustedReview: {
@@ -112,7 +112,7 @@ output(
           repositoryReview: 'trusted-ci', platformDeployment: 'owner-only',
           capabilityGrants: { scope: 'per-author', requires: 'trusted-ci', capabilities: capabilityNames },
         },
-        scheduled: {channel: 'nan-automatic', noticeSeconds: 600, window: 'Asia/Hong_Kong 00,06,12,18', scope: 'approved-game-only', platform: 'owner-only'},
+        scheduled: {channel: 'nan-automatic', noticeSeconds: 600, window: 'Asia/Hong_Kong 06', scope: 'approved-game-only', platform: 'owner-only'},
         enabled: false,
         status: '/api/v1/games/status',
         events: 'catalog',

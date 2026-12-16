@@ -12,7 +12,7 @@
 
 ## 成员审核和两类维护窗口
 
-在独立 NAN_DB 运行 `node --test --test-concurrency=1 tests/repository-policy.test.js tests/review.test.js tests/multi-game.test.js tests/delivery.test.js tests/updates.test.js`。测试用临时 Ed25519 密钥和受控时钟，不读取正式数据库。覆核作者自批、过期与撤销票、非成员、变更请求、依赖升级、错误签名、重放、新游戏首次绑定、旧公钥保留、即时等待、六小时补偿触发的通知期、截止切换、取消、预检结果变更、跨项目隔离和全站维护授权。另运行全套 `npm test`。
+在独立 NAN_DB 运行 `node --test --test-concurrency=1 tests/repository-policy.test.js tests/review.test.js tests/multi-game.test.js tests/delivery.test.js tests/updates.test.js`。测试用临时 Ed25519 密钥和受控时钟，不读取正式数据库。覆核作者自批、过期与撤销票、非成员、变更请求、依赖升级、错误签名、重放、新游戏首次绑定、旧公钥保留、即时等待、香港时间每日 06:00 的定时检查触发的通知期、截止切换、取消、预检结果变更、跨项目隔离和全站维护授权。另运行全套 `npm test`。
 
 GitHub 验收使用 Publish approved game 的只读 inspect，选中已经在线且内容一致的成功 Platform 主分支构建。新版本真实上架须经正常的成员评审。查看服务器 systemd 发布任务和公开版本目录，不为测试清退真实玩家或发布虚构游戏。
 
