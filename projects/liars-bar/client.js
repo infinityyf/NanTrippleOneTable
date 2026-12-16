@@ -49,6 +49,7 @@ let lastLookSentAt = 0, lastSentYaw = 0, lastSentPitch = 0, lastSentTilt = 0
 let lastManualAt = 0, touchHintDone = false, touchHintTimer = null
 let userInteracted = false, tiltResetTimer = null
 let selfEmote = { kind: '', startT: -10 }
+let lastEmoteSentAt = 0
 const seenEmoteAt = new Map()
 const buzz = (p) => { if (userInteracted) try { navigator.vibrate?.(p) } catch {} }
 const isCompactMobile = () => Math.min(window.innerWidth, window.innerHeight) <= 520
@@ -250,10 +251,16 @@ function triggerEventSounds(v) {
     else if (v.roulette.outcome === 'click') { sound.dryClick(); buzz(35) }
     else if (v.roulette.outcome === 'bang') { sound.gunshot(); buzz([55, 30, 100]) }
   }
+  if (v.phase === 'setup') { seenEmoteAt.clear(); lastEmoteSentAt = 0 }
   for (const p of v.players ?? []) {
-    if (p.emote && p.emoteAt > (seenEmoteAt.get(p.seat) ?? 0)) {
+    if (p.emote && p.emoteAt > (seenEmoteAt.get(p.seat) ?? -1)) {
       seenEmoteAt.set(p.seat, p.emoteAt)
-      if (p.emote === 'knock' && p.seat !== session?.me?.seat) sound.knock()
+      if (p.seat === session?.me?.seat) {
+        selfEmote = { kind: p.emote, startT: performance.now() / 1000 }
+        if (p.emote === 'knock') { sound.knock(); buzz([18, 80, 18]) } else buzz(10)
+      } else if (p.emote === 'knock') {
+        sound.knock()
+      }
     }
   }
 }
@@ -468,8 +475,9 @@ const triggerEmote = (kind) => {
   if (!view || view.phase === 'setup' || view.phase === 'finished') return
   const me = view.players.find((p) => p.seat === session?.me?.seat)
   if (!me?.alive) { flash('已出局，无法做姿态'); return }
-  selfEmote = { kind, startT: performance.now() / 1000 }
-  if (kind === 'knock') { sound.knock(); buzz([18, 80, 18]) } else buzz(10)
+  const now = performance.now()
+  if (now - lastEmoteSentAt < 950 || (me.emote && view.elapsed - me.emoteAt < 900)) return
+  lastEmoteSentAt = now
   sendAction({ type: 'emote', kind }, true, true)
 }
 
