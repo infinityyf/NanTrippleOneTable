@@ -1,5 +1,9 @@
 # 本地验收
 
+## 手机浏览器启动
+
+运行 `npm run build` 后执行 `node --test tests/mobile-loading.test.js` 和 `node tests/mobile-loading-browser.js`。前者覆盖缺少取消接口、响应体超时和取消旧请求。后者使用本机 Chrome、390 × 844 视口和内存数据库，分别模拟网络方法缺失、会话存储被禁用和空间不足，检查能进入大厅、打开登录框、重试和手动接管座位。实际手机仍需在对应系统浏览器复测。
+
 ## 在线状态、好友游戏和封面人数
 
 构建后运行 `node tests/cover-browser.js`。脚本使用本机 Chrome 和独立临时库，生成 14 个已签名的测试条目。阻塞目录响应时核对桌面和手机首排加载，恢复后检查重复请求、滚动、搜索与刷新缓存。`tests/resources.test.js` 另查新图正式开放前、切换、游戏页和回退时的封面地址。

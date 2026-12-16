@@ -150,7 +150,7 @@ function Board({ g }) {
   )
 }
 export function Art({ kind }) {
-  const id = useId().replaceAll(':', '')
+  const id = useId().replace(/:/g, '')
   const g = (k) => 'url(#' + id + k + ')'
   const large = kind === 'hero'
   return (

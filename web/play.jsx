@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import {useTable} from './people.jsx'
 import { Voice } from './voice.jsx'
-import { call, subscribe } from './api.js'
+import { call, fetchData, subscribe } from './api.js'
+import { tabStore } from './tab-store.js'
 const back = () => location.replace('/#room')
 const ops = {
   act: 'matches/act',
@@ -40,7 +41,7 @@ export function Play({ matchId }) {
     subscribed = useRef(false),
     fallback = useRef(),
     windowSeen = useRef(-1),
-    controller = useRef(sessionStorage.getItem(matchId))
+    controller = useRef(tabStore.get(matchId))
   const activeController=view?.canAct && view.status==='active'?controller.current:null
   useEffect(()=>{
     if(!activeController)return
@@ -73,8 +74,8 @@ export function Play({ matchId }) {
   // match from another tab while the remaining players are still inside it.
   useEffect(() => {
     if (view?.status === 'aborted') {
-      sessionStorage.removeItem(matchId)
-      sessionStorage.setItem('nanReleaseNote', '房主已中止本局，已返回房间')
+      tabStore.remove(matchId)
+      tabStore.set('nanReleaseNote', '房主已中止本局，已返回房间')
       back()
       return
     }
@@ -93,7 +94,7 @@ export function Play({ matchId }) {
   async function claim() {
     const grant = await call('matches/claim', { matchId })
     controller.current = grant.controller
-    if (grant.controller) sessionStorage.setItem(matchId, grant.controller)
+    if (grant.controller) tabStore.set(matchId, grant.controller)
     await refresh.current()
   }
   useEffect(() => {
@@ -141,11 +142,11 @@ export function Play({ matchId }) {
       recovering = false, recoveryAbort
     let current = 0,
       closed = false
-    refresh.current = async (explicit = false,signal) => {
+    refresh.current = async (explicit = false, cancel) => {
       const request = ++current
       const before = pushed.current
       try {
-        const data = await call('matches/view', { matchId, controller: controller.current },{signal})
+        const data = await call('matches/view', { matchId, controller: controller.current }, { cancel })
         if (closed) return
         watch(data.game)
         // A new push can revoke control or change a private view without
@@ -185,14 +186,14 @@ export function Play({ matchId }) {
           closed = true
           stop()
           for (const id of pending.keys()) finish(id, null, e)
-          sessionStorage.removeItem(matchId)
-          sessionStorage.setItem('nanReleaseNote', e.message)
+          tabStore.remove(matchId)
+          tabStore.set('nanReleaseNote', e.message)
           port.current?.close()
           setView(null)
           if (e.code === 'ROOM_EXPIRED') location.replace('/#home')
           else back()
         } else if (['UNAUTHORIZED', 'NO_MATCH'].includes(e.code)) {
-          sessionStorage.removeItem(matchId)
+          tabStore.remove(matchId)
           back()
         } else {
           if (!subscribed.current) setOnline(false)
@@ -203,9 +204,10 @@ export function Play({ matchId }) {
     }
     async function configure(delay = 500) {
       try {
-        const res = await fetch('/config.json', { signal: AbortSignal.timeout(6000) })
-        if (!res.ok) throw Error()
-        const config = await res.json()
+        const config = await fetchData('/config.json', (res) => {
+          if (!res.ok) throw Error()
+          return res.json()
+        })
         if (closed) return
         setEnabled(!!config.voice)
         setConfig(config)
@@ -224,7 +226,7 @@ export function Play({ matchId }) {
           if (e.type === 'people') return
         }
         if(e?.type==='resume'){
-          recoveryAbort?.abort()
+          recoveryAbort?.abort?.()
           // A healthy push channel still needs one authoritative catch-up:
           // a frozen tab might have missed the last round or a seat takeover.
           e=undefined
@@ -252,8 +254,8 @@ export function Play({ matchId }) {
         if (!e?.type) {
           if (recovering) return
           recovering = true
-          const abort=recoveryAbort=new AbortController()
-          return refresh.current(false,AbortSignal.any([abort.signal,AbortSignal.timeout(8000)])).finally(() => {
+          const abort = recoveryAbort = {}
+          return refresh.current(false, abort).finally(() => {
             if(abort===recoveryAbort)recovering = false
           })
         }
@@ -365,7 +367,7 @@ export function Play({ matchId }) {
         }
         try {
           if (method === 'input') return stream.current(link, id, body)
-          if (!Object.hasOwn(ops, method)) return
+          if (!Object.prototype.hasOwnProperty.call(ops, method)) return
           const request = { ...body, matchId }
           if (withController.has(method)) request.controller = controller.current
           const before = pushed.current

@@ -2,6 +2,7 @@ import {Icon,Avatar,Person,Modal,FriendButtons,PictureEditor,PlayStats,duration}
 import { render } from 'preact'
 import { useState, useEffect, useRef } from 'preact/hooks'
 import { call, subscribe } from './api.js'
+import { tabStore } from './tab-store.js'
 import { seatChanges } from '../server/seating.js'
 import { Art } from './art.jsx'
 import { Play } from './play.jsx'
@@ -111,13 +112,19 @@ function App() {
   const assigned = r?.matchId && r.members.some((p) => p.id === me.id && p.seat) ? r.matchId : null
   async function joinGame(id, automatic = false) {
     // Manual entry can take over another device. Automatic entry never may.
-    if (entering.current === id || (automatic && sessionStorage.getItem(id))) return
+    if (entering.current === id || (automatic && tabStore.get(id))) return
+    // Without a tab-local handoff, let the player claim on the game page.
+    if (!tabStore.set('nanMatchId', id)) {
+      if (automatic) return
+      location.assign('/play/' + id)
+      return true
+    }
     entering.current = id
     try {
       const grant = await call('matches/claim', { matchId: id, ...(automatic ? { ifFree: true } : {}) })
       if (automatic && !grant.controller) return
       if (entering.current !== id) return
-      if (grant.controller) sessionStorage.setItem(id, grant.controller)
+      if (grant.controller) tabStore.set(id, grant.controller)
       location.assign('/play/' + id)
       return true
     } finally {
@@ -158,8 +165,8 @@ function App() {
     }
     // Supersede an old frozen request. A notification after a mutation must
     // still get a trailing read even when another request is already running.
-    if(event?.type==='resume' && a.abort){
-      a.abort.abort()
+    if (event?.type === 'resume' && a.cancel) {
+      a.cancel.abort?.()
       a.active=null
       a.repeat=false
     }
@@ -168,22 +175,21 @@ function App() {
       a.repeat=true
       return a.active
     }
-    a.abort=new AbortController()
-    const signal=AbortSignal.any([a.abort.signal,AbortSignal.timeout(8000)])
-    const work=load(signal).finally(()=>{
+    a.cancel = {}
+    const work = load(a.cancel).finally(() => {
       if(a.active!==work)return
-      a.abort=a.active=null
+      a.cancel = a.active = null
       if(a.repeat){a.repeat=false;return refresh()}
     })
     a.active=work
     return work
   }
-  async function load(signal) {
+  async function load(cancel) {
     const n = ++request.current
     try {
       // Opening a match only depends on authenticated room state. The optional
       // catalog may arrive several seconds later on a slow link.
-      const pending = call('state',undefined,{signal})
+      const pending = call('state', undefined, { cancel })
       const a=loads.current
       a.latestCounts = null
       if(!a.catalog||Date.now()-a.stamp>30000){
@@ -194,21 +200,21 @@ function App() {
       const state = await pending
       if (n !== request.current) return
       setError(old=>old==='连接失败，请检查网络后重试'?'':old)
-      const previous = sessionStorage.getItem('nanRoomId')
+      const previous = tabStore.get('nanRoomId')
       if (state.room) {
-        sessionStorage.setItem('nanRoomId', state.room.id)
-        if (state.room.matchId) sessionStorage.setItem('nanMatchId', state.room.matchId)
+        tabStore.set('nanRoomId', state.room.id)
+        if (state.room.matchId) tabStore.set('nanMatchId', state.room.matchId)
       } else {
         if (previous && previous === state.expiredRoomId) {
-          const match = sessionStorage.getItem('nanMatchId')
-          if (match) sessionStorage.removeItem(match)
+          const match = tabStore.get('nanMatchId')
+          if (match) tabStore.remove(match)
           setModal(null)
           setError('')
           note('房间已连续 60 分钟无人操作，已自动释放')
           if (location.hash === '#room') go('home')
         }
-        sessionStorage.removeItem('nanRoomId')
-        sessionStorage.removeItem('nanMatchId')
+        tabStore.remove('nanRoomId')
+        tabStore.remove('nanMatchId')
       }
       // An in-flight state response can predate a counts push.
       setData((prev) => ({ ...state, gameCounts: a.latestCounts ?? state.gameCounts, catalog: prev?.catalog }))
@@ -227,9 +233,9 @@ function App() {
       setError('')
       scrollTo(0, 0)
     }
-    const reason = sessionStorage.getItem('nanReleaseNote')
+    const reason = tabStore.get('nanReleaseNote')
     if (reason) {
-      sessionStorage.removeItem('nanReleaseNote')
+      tabStore.remove('nanReleaseNote')
       note(reason)
     }
     window.addEventListener('hashchange', change)
@@ -315,7 +321,7 @@ function App() {
       entering.current = null
       setModal(null)
       setError('')
-      if (prev.room.matchId) sessionStorage.removeItem(prev.room.matchId)
+      if (prev.room.matchId) tabStore.remove(prev.room.matchId)
     }
     const pending = prev.pendingRoom
     if (!pending || data.pendingRoom) return
@@ -346,7 +352,7 @@ function App() {
   function resume(matchId) {
     run(async () => {
       const grant = await call('rooms/resume', { matchId, fromRoomId: roomId })
-      sessionStorage.setItem(matchId, grant.controller)
+      tabStore.set(matchId, grant.controller)
       location.replace('/play/' + matchId)
     })
   }
@@ -662,7 +668,7 @@ function Home({ maintenance, r, data, open, protect, choose, run, joinGame }) {
   const [query, setQuery] = useState(''),
     [players, setPlayers] = useState('')
   const counts = new Map(data.gameCounts?.map((g) => [g.id, g]))
-  const columns = matchMedia('(min-width: 741px)').matches ? 3 : 1
+  const columns = window.matchMedia?.('(min-width: 741px)').matches ? 3 : 1
   const games = gameListings(data).filter(
     (g) =>
       (!query || (g.name + g.genre).includes(query)) &&

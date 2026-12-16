@@ -31,5 +31,6 @@ await build({
   bundle: true,
   jsx: 'automatic',
   jsxImportSource: 'preact',
-  target: 'es2022',
+  // Android system browsers can lag behind embedded chat browsers.
+  target: 'es2019',
 })
