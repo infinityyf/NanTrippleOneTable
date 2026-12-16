@@ -98,3 +98,20 @@ test('完整性检查同时要求平台与所有游戏任务，缺项、失败�
     ),
   )
 })
+
+test('同一人复审可解除其旧反对票，其他人的反对、撤票或后续再次反对仍会阻塞', () => {
+  const pr = { ...branch, user: { id: 99 } }
+  const earlier = { ...vote, commit_id: 'old', state: 'CHANGES_REQUESTED' }
+  const comment = { ...vote, state: 'COMMENTED' }
+  const dismissed = { ...vote, state: 'DISMISSED' }
+  const check = (reviews, trusted = false) => policyAllows({ pr, change: platform, trusted, reviews })
+  for (const trusted of [true, false]) {
+    assert(check([earlier, vote, comment], trusted))
+    assert(check([dismissed, vote], trusted))
+    assert(!check([earlier, comment], trusted))
+    assert(!check([{ ...earlier, user: { id: 77 } }, vote], trusted))
+    assert(!check([earlier, vote, dismissed], trusted))
+    assert(!check([earlier, vote, { ...vote, state: 'CHANGES_REQUESTED' }], trusted))
+    assert(!check(Array(100).fill(vote), trusted))
+  }
+})

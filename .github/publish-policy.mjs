@@ -133,6 +133,23 @@ export function highRisk(s) {
     JSON.parse(str('show', s.base + ':.agents/skills/nan-tabletop-integration/assets/starter/' + file)),
   )
 }
+// GitHub returns reviews in chronological order. Comments do not replace votes.
+export function effectiveReviews(reviews) {
+  const last = new Map()
+  for (const r of reviews)
+    if (['CHANGES_REQUESTED', 'APPROVED', 'DISMISSED'].includes(r.state)) last.set(r.user.id, r)
+  return [...last.values()]
+}
+
+export function reviewBlocked(reviews, head) {
+  return (
+    reviews.length >= 100 ||
+    effectiveReviews(reviews).some(
+      (r) => r.state === 'CHANGES_REQUESTED' || (r.state === 'DISMISSED' && r.commit_id === head),
+    )
+  )
+}
+
 export function decide(pr, reviews, permissions, ownerOnly, allowBot = false) {
   if (
     pr.draft ||
@@ -141,11 +158,9 @@ export function decide(pr, reviews, permissions, ownerOnly, allowBot = false) {
     reviews.length >= 100
   )
     return null
-  const last = new Map()
-  for (const r of reviews)
-    if (['CHANGES_REQUESTED', 'APPROVED', 'DISMISSED'].includes(r.state)) last.set(r.user.id, r)
-  if ([...last.values()].some((r) => r.state === 'CHANGES_REQUESTED')) return null
-  for (const r of last.values()) {
+  const last = effectiveReviews(reviews)
+  if (last.some((r) => r.state === 'CHANGES_REQUESTED')) return null
+  for (const r of last) {
     const u = r.user
     if (r.state !== 'APPROVED' || r.commit_id !== pr.head.sha || u.id === pr.user.id) continue
     if (

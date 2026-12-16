@@ -1,7 +1,7 @@
 // workflow_run uses this file from protected main. Only inspect Git objects and repository APIs.
 import { appendFileSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { api, repo, git, str, scopes, highRisk, decide } from './publish-policy.mjs'
+import { api, repo, git, str, scopes, highRisk, decide, reviewBlocked } from './publish-policy.mjs'
 import { runItems } from './run-evidence.mjs'
 import { verifiedAuthor } from './trusted-review.mjs'
 import { readCodex, samePull, waitForCodex } from './codex-review.mjs'
@@ -22,10 +22,7 @@ export function policyAllows({ pr, change, trusted, reviews }) {
     pr.base.ref !== 'main' ||
     pr.base.repo.full_name !== repo ||
     pr.labels.some((l) => l.name === 'manual-review') ||
-    reviews.length >= 100 ||
-    reviews.some(
-      (r) => r.state === 'CHANGES_REQUESTED' || (r.state === 'DISMISSED' && r.commit_id === pr.head.sha),
-    )
+    reviewBlocked(reviews, pr.head.sha)
   )
     return false
   if (trusted) return true

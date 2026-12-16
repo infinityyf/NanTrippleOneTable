@@ -3,7 +3,17 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { readCodex, samePull, waitForCodex } from './codex-review.mjs'
 import { classify } from './classify.mjs'
-import { repo, api, git, str, scopes, reviewable, requestBuild } from './publish-policy.mjs'
+import {
+  repo,
+  api,
+  git,
+  str,
+  scopes,
+  reviewable,
+  requestBuild,
+  reviewBlocked,
+  effectiveReviews,
+} from './publish-policy.mjs'
 import { standardRelease, supportingChange, trustedBuild, verifiedAuthor } from './trusted-review.mjs'
 import { actionsBot, trustedAuthor } from '../tools/delivery/trust.js'
 export { classify }
@@ -56,17 +66,14 @@ async function run() {
   const { body } = result
   if (!current(await api(endpoint))) return 'changed'
   const checks = () => api(endpoint + '/reviews?per_page=100')
-  const blocked = (rs) =>
-    rs.length >= 100 ||
-    rs.some((r) => r.state === 'CHANGES_REQUESTED' || (r.state === 'DISMISSED' && r.commit_id === head))
   const ai = await waitForCodex(api, pr)
   if (ai !== 'passed') return 'manual: Codex ' + ai
   const latest = await api(endpoint)
   if (!samePull(pr, latest) || (trusted && !(await verified(latest)))) return 'PR or permissions changed'
   const reviews = await checks()
-  if (blocked(reviews)) return 'manual: review pending or dismissed'
+  if (reviewBlocked(reviews, head)) return 'manual: review pending or dismissed'
   const approved = (rs) =>
-    rs.some(
+    effectiveReviews(rs).some(
       (r) =>
         r.user.id === actionsBot &&
         r.commit_id === head &&
@@ -81,7 +88,7 @@ async function run() {
     if (!current(p) || (trusted && !(await verified(p)))) return 'changed after review'
     if (p.mergeable_state !== 'clean') continue
     const rs = await checks()
-    if (blocked(rs) || !approved(rs)) return 'manual: review changed'
+    if (reviewBlocked(rs, head) || !approved(rs)) return 'manual: review changed'
     if ((await readCodex(api, pr)) !== 'passed') return 'manual: Codex review changed'
     const merged = await api(endpoint + '/merge', 'PUT', { sha: head, merge_method: 'squash' })
     if (!merged.merged) break
