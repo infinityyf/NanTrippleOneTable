@@ -1,9 +1,11 @@
 const countSel = document.querySelector('#count')
 const select = document.querySelector('#seat')
 const host = document.querySelector('#host')
+const autoBot = document.querySelector('#autoBot')
 const frame = document.querySelector('iframe')
 let port
 let lastSeatCount = 0
+let botTimer = null
 
 function syncOptions(result) {
   if (lastSeatCount === result.players.length && select.options.length > 0) return
@@ -14,7 +16,20 @@ function syncOptions(result) {
   select.add(new Option('观众', -1))
   for (const p of result.players) host.add(new Option(p.name, p.seat))
   host.add(new Option('未入座', ''))
-  select.value = String(result.data.activeSeat ?? result.players[0].seat)
+  select.value = autoBot.checked ? '1' : String(result.data.activeSeat ?? result.players[0].seat)
+}
+
+function scheduleAutoBot(result) {
+  if (botTimer) {
+    clearTimeout(botTimer)
+    botTimer = null
+  }
+  if (!autoBot.checked || result.status !== 'active') return
+  const activeSeat = result.data?.activeSeat
+  const activePlayer = result.players.find((p) => p.seat === activeSeat)
+  if (activePlayer?.bot) {
+    botTimer = setTimeout(() => step({ botStep: true }), 550)
+  }
 }
 
 async function step(input = {}) {
@@ -27,22 +42,27 @@ async function step(input = {}) {
     syncOptions(result)
     host.value = result.hostSeat ?? ''
     port.postMessage({ type: 'view', view: result })
+    scheduleAutoBot(result)
   }
   return result
 }
 
 countSel.onchange = async () => {
   const res = await step({ count: Number(countSel.value), resetGame: true })
-  if (!res.error && res.data?.activeSeat) {
+  if (!res.error && !autoBot.checked && res.data?.activeSeat) {
     select.value = String(res.data.activeSeat)
     await step()
   }
 }
 select.onchange = () => step()
 host.onchange = () => step({ transfer: Number(host.value) || null })
+autoBot.onchange = async () => {
+  if (autoBot.checked) select.value = '1'
+  await step({ setAutoBots: autoBot.checked })
+}
 document.querySelector('#reset').onclick = async () => {
   const res = await step({ resetGame: true })
-  if (!res.error && res.data?.activeSeat) {
+  if (!res.error && !autoBot.checked && res.data?.activeSeat) {
     select.value = String(res.data.activeSeat)
     await step()
   }

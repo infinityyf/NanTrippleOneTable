@@ -17,10 +17,26 @@ function h(tag, attrs = {}, ...children) {
   return node
 }
 
+function isBotSeat(view, seat) {
+  return Boolean(view.players.find((row) => row.seat === seat)?.bot)
+}
+
 function seatName(view, seat) {
   const p = view.players.find((row) => row.seat === seat)
-  if (!p) return `${seat} 号位`
-  return p.bot ? `${p.name} (AI)` : p.name
+  return p ? p.name : `${seat} 号位`
+}
+
+function renderBotBadge(view, seat) {
+  return isBotSeat(view, seat) ? h('span', { class: 'bot-badge', title: '平台 AI 机器人' }, '🤖 AI') : null
+}
+
+function renderAiThinking(label) {
+  return h(
+    'div',
+    { class: 'ai-thinking' },
+    h('span', {}, label),
+    h('span', { class: 'thinking-dots', 'aria-hidden': 'true' }, h('i', {}), h('i', {}), h('i', {})),
+  )
 }
 
 function hasKey(city, key) {
@@ -429,6 +445,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
         list.map((p) => {
           const isActive = data.activeSeat === p.seat && data.phase !== 'finished'
           const isCrown = data.crownSeat === p.seat
+          const isBot = isBotSeat(view, p.seat)
           const deltaG = fx.goldDelta.get(p.seat) ?? 0
           const roles = renderOpponentRoles(p, data)
           const hasFreshCity = p.city.some((b) => fx.newBuiltIds.has(b.cardId))
@@ -437,7 +454,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
             'button',
             {
               type: 'button',
-              class: `opp-compact-card ${isActive ? 'is-active' : ''} ${hasFreshCity ? 'fx-built-glow' : ''}`,
+              class: `opp-compact-card ${isActive ? 'is-active' : ''} ${isBot ? 'is-bot' : ''} ${hasFreshCity ? 'fx-built-glow' : ''}`,
               title: '点击查看该玩家完整城邦详情',
               onclick: () => openModal('opponent', { seat: p.seat }),
             },
@@ -449,6 +466,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
                 { class: 'oc-id' },
                 h('span', { class: 'seat-crest sm' }, p.seat),
                 h('span', { class: 'oc-name' }, seatName(view, p.seat)),
+                renderBotBadge(view, p.seat),
                 isCrown ? h('span', { class: 'oc-crown', title: '皇冠持有者' }, '♛') : null,
               ),
               h('span', { class: 'oc-hand', title: `手牌 ${p.handCount} 张` }, `🃏${p.handCount}`),
@@ -480,6 +498,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
       list.map((p) => {
         const isActive = data.activeSeat === p.seat && data.phase !== 'finished'
         const isCrown = data.crownSeat === p.seat
+        const isBot = isBotSeat(view, p.seat)
         const deltaG = fx.goldDelta.get(p.seat) ?? 0
         const roles = renderOpponentRoles(p, data)
 
@@ -511,7 +530,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
 
         return h(
           'article',
-          { class: `opp-board ${isActive ? 'is-active' : ''}` },
+          { class: `opp-board ${isActive ? 'is-active' : ''} ${isBot ? 'is-bot' : ''}` },
           isCrown ? h('div', { class: 'crown-float', title: '皇冠持有者' }, '♛') : null,
           h(
             'div',
@@ -523,7 +542,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
               h(
                 'div',
                 { class: 'opp-name-wrap' },
-                h('span', { class: 'opp-name' }, seatName(view, p.seat)),
+                h('div', { class: 'oc-id' }, h('span', { class: 'opp-name' }, seatName(view, p.seat)), renderBotBadge(view, p.seat)),
                 roles.length ? h('div', { class: 'opp-role-row' }, ...roles) : null,
               ),
             ),
@@ -604,6 +623,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
 
     let leftBody
     if (!isMyTurn) {
+      const waitingBot = isBotSeat(view, data.activeSeat)
       leftBody = h(
         'div',
         { class: 'stage-actions-col' },
@@ -611,11 +631,13 @@ export function createBoardRenderer({ root, onAct, onBack }) {
         h(
           'div',
           { class: 'sub-panel' },
-          h(
-            'div',
-            { class: 'sub-panel-title' },
-            `等待 ${seatName(view, data.activeSeat)} ${isDiscard ? '秘密弃置 1 张角色' : '秘密选择角色'}…`,
-          ),
+          waitingBot
+            ? renderAiThinking(`🤖 ${seatName(view, data.activeSeat)} 正在权衡${isDiscard ? '暗弃角色' : '本轮身份'}`)
+            : h(
+                'div',
+                { class: 'sub-panel-title' },
+                `等待 ${seatName(view, data.activeSeat)} ${isDiscard ? '秘密弃置 1 张角色' : '秘密选择角色'}…`,
+              ),
           data.faceupDiscards.length
             ? h(
                 'div',
@@ -703,6 +725,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
     const midNodes = []
 
     if (!isMyTurn) {
+      const waitingBot = isBotSeat(view, turn.seat)
       const stateMsg =
         data.phase === 'turn_resource'
           ? '正在选择基础资源（领金币或摸牌）'
@@ -711,6 +734,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
             : `正在执行城邦行动（剩余建造次数：${turn.buildsLeft}）`
       midNodes.push(
         h('div', { class: 'stage-title-bar' }, h('h2', {}, `${seatName(view, turn.seat)} 的回合`), h('span', {}, stateMsg)),
+        waitingBot ? renderAiThinking(`🤖 ${seatName(view, turn.seat)} 正在权衡局势`) : null,
         !ui.isMobile
           ? h('div', { class: 'sub-panel' }, h('div', { class: 'sub-panel-title' }, `${ch.rank}号 ${ch.name} 能力`), h('div', { class: 'sub-hint' }, ch.summary))
           : null,
@@ -1812,7 +1836,12 @@ export function createBoardRenderer({ root, onAct, onBack }) {
                 h(
                   'div',
                   { class: 'ovm-top' },
-                  h('strong', {}, `${isCrown ? '♛ ' : ''}${seatName(view, p.seat)}${isMe ? '（你）' : ''}`),
+                  h(
+                    'div',
+                    { class: 'oc-id' },
+                    h('strong', {}, `${isCrown ? '♛ ' : ''}${seatName(view, p.seat)}${isMe ? '（你）' : ''}`),
+                    renderBotBadge(view, p.seat),
+                  ),
                   h('span', { class: 'ovm-stats' }, `🪙${p.gold}g · 🃏${p.handCount} · 🏛${p.city.length}/${data.targetDistricts}`),
                 ),
                 h(
@@ -1862,7 +1891,16 @@ export function createBoardRenderer({ root, onAct, onBack }) {
                       class: `ov-row ${data.activeSeat === p.seat ? 'is-active' : ''}`,
                       onclick: () => openModal('opponent', { seat: p.seat }),
                     },
-                    h('td', {}, `${isCrown ? '♛ ' : ''}${seatName(view, p.seat)}${isMe ? '（你）' : ''}`),
+                    h(
+                      'td',
+                      {},
+                      h(
+                        'div',
+                        { class: 'oc-id' },
+                        h('span', {}, `${isCrown ? '♛ ' : ''}${seatName(view, p.seat)}${isMe ? '（你）' : ''}`),
+                        renderBotBadge(view, p.seat),
+                      ),
+                    ),
                     h('td', {}, roleNodes.length ? h('div', { class: 'action-inline' }, ...roleNodes) : '—'),
                     h('td', {}, `${p.gold}g`),
                     h('td', {}, `${p.handCount}`),
