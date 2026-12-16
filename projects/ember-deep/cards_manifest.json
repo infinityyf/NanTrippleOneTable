@@ -1,0 +1,1042 @@
+{
+  "game": {
+    "name_zh": "矮人矿坑",
+    "name_en": "Saboteur",
+    "source_url": "https://harry112930.pixnet.net/blog/posts/10299677592",
+    "players_min": 3,
+    "players_max": 10,
+    "rounds": 3,
+    "board_cols": 9,
+    "board_rows": 5,
+    "start_pos_1based": [
+      1,
+      3
+    ],
+    "goal_positions_1based": [
+      [
+        9,
+        1
+      ],
+      [
+        9,
+        3
+      ],
+      [
+        9,
+        5
+      ]
+    ],
+    "strict_board_bounds": true,
+    "card_pixel_size": [
+      560,
+      870
+    ],
+    "unique_card_types": 36,
+    "total_cards": 110
+  },
+  "setup_by_players": [
+    {
+      "players": 3,
+      "good_pool": 3,
+      "bad_pool": 1,
+      "starting_hand": 6,
+      "good_win_gold_cards": 3
+    },
+    {
+      "players": 4,
+      "good_pool": 4,
+      "bad_pool": 1,
+      "starting_hand": 6,
+      "good_win_gold_cards": 4
+    },
+    {
+      "players": 5,
+      "good_pool": 4,
+      "bad_pool": 2,
+      "starting_hand": 6,
+      "good_win_gold_cards": 5
+    },
+    {
+      "players": 6,
+      "good_pool": 5,
+      "bad_pool": 2,
+      "starting_hand": 5,
+      "good_win_gold_cards": 6
+    },
+    {
+      "players": 7,
+      "good_pool": 5,
+      "bad_pool": 3,
+      "starting_hand": 5,
+      "good_win_gold_cards": 7
+    },
+    {
+      "players": 8,
+      "good_pool": 6,
+      "bad_pool": 3,
+      "starting_hand": 4,
+      "good_win_gold_cards": 8
+    },
+    {
+      "players": 9,
+      "good_pool": 7,
+      "bad_pool": 3,
+      "starting_hand": 4,
+      "good_win_gold_cards": 9
+    },
+    {
+      "players": 10,
+      "good_pool": 7,
+      "bad_pool": 4,
+      "starting_hand": 4,
+      "good_win_gold_cards": 9
+    }
+  ],
+  "saboteur_win_reward_nuggets": {
+    "1": 4,
+    "2": 3,
+    "3": 3,
+    "4": 2
+  },
+  "cards": [
+    {
+      "id": "05_role_good_dwarf",
+      "code": "R-01",
+      "category": "role",
+      "category_zh": "阵营卡",
+      "name_zh": "好矮人（淘金者）",
+      "name_en": "Gold-Digger",
+      "count": 7,
+      "summary": "合力将坑道从起点连通至藏有金矿的终点卡即可获胜；物理版含不同外衣配色，规则完全相同。",
+      "meta": {
+        "faction": "good"
+      },
+      "file": "cards/05_role_good_dwarf.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "06_role_bad_dwarf",
+      "code": "R-02",
+      "category": "role",
+      "category_zh": "阵营卡",
+      "name_zh": "坏矮人（破坏者）",
+      "name_en": "Saboteur",
+      "count": 4,
+      "summary": "暗中阻挠好矮人挖掘；当抽牌堆与全员手牌耗尽仍未挖到金矿时，坏矮人获胜。",
+      "meta": {
+        "faction": "bad"
+      },
+      "file": "cards/06_role_bad_dwarf.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "01_start",
+      "code": "B-01",
+      "category": "board_fixed",
+      "category_zh": "起点 / 终点卡",
+      "name_zh": "起点卡（矿坑入口）",
+      "name_en": "Start Card",
+      "count": 1,
+      "summary": "开局正面朝上放置于 9×5 网格坐标 (1, 3)；四向连通（上/下/左/右），不可被落石卡炸毁。",
+      "meta": {
+        "openings": [
+          "N",
+          "S",
+          "E",
+          "W"
+        ],
+        "connected_groups": [
+          [
+            "N",
+            "S",
+            "E",
+            "W"
+          ]
+        ],
+        "fixed_pos": [
+          1,
+          3
+        ],
+        "destructible": false
+      },
+      "file": "cards/01_start.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "02_goal_gold",
+      "code": "B-02",
+      "category": "board_fixed",
+      "category_zh": "起点 / 终点卡",
+      "name_zh": "终点卡：金矿",
+      "name_en": "Goal: Gold Treasure",
+      "count": 1,
+      "summary": "与两张石头终点混洗后暗置于 (9, 1)、(9, 3)、(9, 5)；四向连通，被起点通路接通并翻开时本轮立即结束，好矮人获胜。",
+      "meta": {
+        "openings": [
+          "N",
+          "S",
+          "E",
+          "W"
+        ],
+        "connected_groups": [
+          [
+            "N",
+            "S",
+            "E",
+            "W"
+          ]
+        ],
+        "is_gold": true,
+        "destructible": false
+      },
+      "file": "cards/02_goal_gold.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "03_goal_coal_ne",
+      "code": "B-03",
+      "category": "board_fixed",
+      "category_zh": "起点 / 终点卡",
+      "name_zh": "终点卡：石头 A（上-右转角）",
+      "name_en": "Goal: Stone A (N-E)",
+      "count": 1,
+      "summary": "翻开后非金矿，游戏继续；旋转 0°（上-右）或 180°（下-左）吻合相邻坑道，可继续作为通路向外接路，不可炸毁。",
+      "meta": {
+        "openings": [
+          "N",
+          "E"
+        ],
+        "connected_groups": [
+          [
+            "N",
+            "E"
+          ]
+        ],
+        "openings_180": [
+          "S",
+          "W"
+        ],
+        "is_gold": false,
+        "destructible": false
+      },
+      "file": "cards/03_goal_coal_ne.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "04_goal_coal_se",
+      "code": "B-04",
+      "category": "board_fixed",
+      "category_zh": "起点 / 终点卡",
+      "name_zh": "终点卡：石头 B（下-右转角）",
+      "name_en": "Goal: Stone B (S-E)",
+      "count": 1,
+      "summary": "翻开后非金矿，游戏继续；旋转 0°（下-右）或 180°（上-左）吻合相邻坑道，与石头 A 互为镜像，不可炸毁。",
+      "meta": {
+        "openings": [
+          "S",
+          "E"
+        ],
+        "connected_groups": [
+          [
+            "S",
+            "E"
+          ]
+        ],
+        "openings_180": [
+          "N",
+          "W"
+        ],
+        "is_gold": false,
+        "destructible": false
+      },
+      "file": "cards/04_goal_coal_se.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "07_tunnel_open_cross",
+      "code": "P-01",
+      "category": "tunnel_open",
+      "category_zh": "坑道卡（通路）",
+      "name_zh": "十字通路",
+      "name_en": "4-Way Cross",
+      "count": 5,
+      "summary": "上、下、左、右四向互通（0°/180° 对称）。",
+      "meta": {
+        "openings": [
+          "N",
+          "S",
+          "E",
+          "W"
+        ],
+        "connected_groups": [
+          [
+            "N",
+            "S",
+            "E",
+            "W"
+          ]
+        ],
+        "openings_180": [
+          "N",
+          "S",
+          "E",
+          "W"
+        ],
+        "dead_end": false
+      },
+      "file": "cards/07_tunnel_open_cross.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "08_tunnel_open_t_vert",
+      "code": "P-02",
+      "category": "tunnel_open",
+      "category_zh": "坑道卡（通路）",
+      "name_zh": "竖向 T 字通路",
+      "name_en": "Vertical T-Junction",
+      "count": 5,
+      "summary": "0° 连通上-下-左；旋转 180° 连通上-下-右。",
+      "meta": {
+        "openings": [
+          "N",
+          "S",
+          "W"
+        ],
+        "connected_groups": [
+          [
+            "N",
+            "S",
+            "W"
+          ]
+        ],
+        "openings_180": [
+          "N",
+          "S",
+          "E"
+        ],
+        "dead_end": false
+      },
+      "file": "cards/08_tunnel_open_t_vert.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "09_tunnel_open_t_horiz",
+      "code": "P-03",
+      "category": "tunnel_open",
+      "category_zh": "坑道卡（通路）",
+      "name_zh": "横向 T 字通路",
+      "name_en": "Horizontal T-Junction",
+      "count": 5,
+      "summary": "0° 连通上-左-右；旋转 180° 连通下-左-右。",
+      "meta": {
+        "openings": [
+          "N",
+          "E",
+          "W"
+        ],
+        "connected_groups": [
+          [
+            "N",
+            "E",
+            "W"
+          ]
+        ],
+        "openings_180": [
+          "S",
+          "E",
+          "W"
+        ],
+        "dead_end": false
+      },
+      "file": "cards/09_tunnel_open_t_horiz.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "10_tunnel_open_straight_vert",
+      "code": "P-04",
+      "category": "tunnel_open",
+      "category_zh": "坑道卡（通路）",
+      "name_zh": "竖直通路",
+      "name_en": "Vertical Straight",
+      "count": 4,
+      "summary": "上下贯通，左右封堵（0°/180° 对称）。",
+      "meta": {
+        "openings": [
+          "N",
+          "S"
+        ],
+        "connected_groups": [
+          [
+            "N",
+            "S"
+          ]
+        ],
+        "openings_180": [
+          "N",
+          "S"
+        ],
+        "dead_end": false
+      },
+      "file": "cards/10_tunnel_open_straight_vert.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "11_tunnel_open_straight_horiz",
+      "code": "P-05",
+      "category": "tunnel_open",
+      "category_zh": "坑道卡（通路）",
+      "name_zh": "水平通路",
+      "name_en": "Horizontal Straight",
+      "count": 3,
+      "summary": "左右贯通，上下封堵（0°/180° 对称）。",
+      "meta": {
+        "openings": [
+          "E",
+          "W"
+        ],
+        "connected_groups": [
+          [
+            "E",
+            "W"
+          ]
+        ],
+        "openings_180": [
+          "E",
+          "W"
+        ],
+        "dead_end": false
+      },
+      "file": "cards/11_tunnel_open_straight_horiz.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "12_tunnel_open_curve_sw",
+      "code": "P-06",
+      "category": "tunnel_open",
+      "category_zh": "坑道卡（通路）",
+      "name_zh": "转角通路 A（下-左 / 上-右）",
+      "name_en": "Corner Curve A (S-W / N-E)",
+      "count": 5,
+      "summary": "0° 连通下-左；旋转 180° 连通上-右。",
+      "meta": {
+        "openings": [
+          "S",
+          "W"
+        ],
+        "connected_groups": [
+          [
+            "S",
+            "W"
+          ]
+        ],
+        "openings_180": [
+          "N",
+          "E"
+        ],
+        "dead_end": false
+      },
+      "file": "cards/12_tunnel_open_curve_sw.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "13_tunnel_open_curve_se",
+      "code": "P-07",
+      "category": "tunnel_open",
+      "category_zh": "坑道卡（通路）",
+      "name_zh": "转角通路 B（下-右 / 上-左）",
+      "name_en": "Corner Curve B (S-E / N-W)",
+      "count": 4,
+      "summary": "0° 连通下-右；旋转 180° 连通上-左。",
+      "meta": {
+        "openings": [
+          "S",
+          "E"
+        ],
+        "connected_groups": [
+          [
+            "S",
+            "E"
+          ]
+        ],
+        "openings_180": [
+          "N",
+          "W"
+        ],
+        "dead_end": false
+      },
+      "file": "cards/13_tunnel_open_curve_se.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "14_tunnel_dead_cross",
+      "code": "D-01",
+      "category": "tunnel_dead",
+      "category_zh": "坑道卡（死路）",
+      "name_zh": "十字死路",
+      "name_en": "4-Way Dead-End",
+      "count": 1,
+      "summary": "四边皆有开口但中心完全阻断，互不连通（0°/180° 对称）。",
+      "meta": {
+        "openings": [
+          "N",
+          "S",
+          "E",
+          "W"
+        ],
+        "connected_groups": [
+          [
+            "N"
+          ],
+          [
+            "S"
+          ],
+          [
+            "E"
+          ],
+          [
+            "W"
+          ]
+        ],
+        "openings_180": [
+          "N",
+          "S",
+          "E",
+          "W"
+        ],
+        "dead_end": true
+      },
+      "file": "cards/14_tunnel_dead_cross.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "15_tunnel_dead_t_horiz",
+      "code": "D-02",
+      "category": "tunnel_dead",
+      "category_zh": "坑道卡（死路）",
+      "name_zh": "横向 T 字死路",
+      "name_en": "Horizontal T Dead-End",
+      "count": 1,
+      "summary": "0° 开口为上/左/右（180° 为下/左/右），中心落石阻断互不连通。",
+      "meta": {
+        "openings": [
+          "N",
+          "E",
+          "W"
+        ],
+        "connected_groups": [
+          [
+            "N"
+          ],
+          [
+            "E"
+          ],
+          [
+            "W"
+          ]
+        ],
+        "openings_180": [
+          "S",
+          "E",
+          "W"
+        ],
+        "dead_end": true
+      },
+      "file": "cards/15_tunnel_dead_t_horiz.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "16_tunnel_dead_t_vert",
+      "code": "D-03",
+      "category": "tunnel_dead",
+      "category_zh": "坑道卡（死路）",
+      "name_zh": "竖向 T 字死路",
+      "name_en": "Vertical T Dead-End",
+      "count": 1,
+      "summary": "0° 开口为上/下/右（180° 为上/下/左），中心阻断互不连通。",
+      "meta": {
+        "openings": [
+          "N",
+          "S",
+          "E"
+        ],
+        "connected_groups": [
+          [
+            "N"
+          ],
+          [
+            "S"
+          ],
+          [
+            "E"
+          ]
+        ],
+        "openings_180": [
+          "N",
+          "S",
+          "W"
+        ],
+        "dead_end": true
+      },
+      "file": "cards/16_tunnel_dead_t_vert.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "17_tunnel_dead_straight_vert",
+      "code": "D-04",
+      "category": "tunnel_dead",
+      "category_zh": "坑道卡（死路）",
+      "name_zh": "竖直双端死路",
+      "name_en": "Vertical Dead-End",
+      "count": 1,
+      "summary": "上下各有开口但互不连通（0°/180° 对称）。",
+      "meta": {
+        "openings": [
+          "N",
+          "S"
+        ],
+        "connected_groups": [
+          [
+            "N"
+          ],
+          [
+            "S"
+          ]
+        ],
+        "openings_180": [
+          "N",
+          "S"
+        ],
+        "dead_end": true
+      },
+      "file": "cards/17_tunnel_dead_straight_vert.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "18_tunnel_dead_straight_horiz",
+      "code": "D-05",
+      "category": "tunnel_dead",
+      "category_zh": "坑道卡（死路）",
+      "name_zh": "水平双端死路",
+      "name_en": "Horizontal Dead-End",
+      "count": 1,
+      "summary": "左右各有开口但互不连通（0°/180° 对称）。",
+      "meta": {
+        "openings": [
+          "E",
+          "W"
+        ],
+        "connected_groups": [
+          [
+            "E"
+          ],
+          [
+            "W"
+          ]
+        ],
+        "openings_180": [
+          "E",
+          "W"
+        ],
+        "dead_end": true
+      },
+      "file": "cards/18_tunnel_dead_straight_horiz.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "19_tunnel_dead_corner_nw",
+      "code": "D-06",
+      "category": "tunnel_dead",
+      "category_zh": "坑道卡（死路）",
+      "name_zh": "转角死路 A（上/左）",
+      "name_en": "Corner Dead-End A (N, W)",
+      "count": 1,
+      "summary": "0° 开口为上、左（180° 为下、右），各自封闭不连通。",
+      "meta": {
+        "openings": [
+          "N",
+          "W"
+        ],
+        "connected_groups": [
+          [
+            "N"
+          ],
+          [
+            "W"
+          ]
+        ],
+        "openings_180": [
+          "S",
+          "E"
+        ],
+        "dead_end": true
+      },
+      "file": "cards/19_tunnel_dead_corner_nw.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "20_tunnel_dead_corner_ne",
+      "code": "D-07",
+      "category": "tunnel_dead",
+      "category_zh": "坑道卡（死路）",
+      "name_zh": "转角死路 B（上/右）",
+      "name_en": "Corner Dead-End B (N, E)",
+      "count": 1,
+      "summary": "0° 开口为上、右（180° 为下、左），各自封闭不连通。",
+      "meta": {
+        "openings": [
+          "N",
+          "E"
+        ],
+        "connected_groups": [
+          [
+            "N"
+          ],
+          [
+            "E"
+          ]
+        ],
+        "openings_180": [
+          "S",
+          "W"
+        ],
+        "dead_end": true
+      },
+      "file": "cards/20_tunnel_dead_corner_ne.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "21_tunnel_dead_single_vert",
+      "code": "D-08",
+      "category": "tunnel_dead",
+      "category_zh": "坑道卡（死路）",
+      "name_zh": "单口竖向死路",
+      "name_en": "Single Vertical Dead-End",
+      "count": 1,
+      "summary": "0° 仅上方开口（180° 仅下方开口），直接终结竖向通道。",
+      "meta": {
+        "openings": [
+          "N"
+        ],
+        "connected_groups": [
+          [
+            "N"
+          ]
+        ],
+        "openings_180": [
+          "S"
+        ],
+        "dead_end": true
+      },
+      "file": "cards/21_tunnel_dead_single_vert.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "22_tunnel_dead_single_horiz",
+      "code": "D-09",
+      "category": "tunnel_dead",
+      "category_zh": "坑道卡（死路）",
+      "name_zh": "单口横向死路",
+      "name_en": "Single Horizontal Dead-End",
+      "count": 1,
+      "summary": "0° 仅左侧开口（180° 仅右侧开口），直接终结横向通道。",
+      "meta": {
+        "openings": [
+          "W"
+        ],
+        "connected_groups": [
+          [
+            "W"
+          ]
+        ],
+        "openings_180": [
+          "E"
+        ],
+        "dead_end": true
+      },
+      "file": "cards/22_tunnel_dead_single_horiz.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "24_action_break_lantern",
+      "code": "A-01",
+      "category": "action_sabotage",
+      "category_zh": "行动卡（破坏工具）",
+      "name_zh": "坏掉的灯",
+      "name_en": "Broken Lantern",
+      "count": 3,
+      "summary": "置于任意面前尚无「坏掉的灯」的玩家面前，使其无法打出坑道卡。",
+      "meta": {
+        "action": "break_tool",
+        "tools": [
+          "lantern"
+        ]
+      },
+      "file": "cards/24_action_break_lantern.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "26_action_break_pickaxe",
+      "code": "A-02",
+      "category": "action_sabotage",
+      "category_zh": "行动卡（破坏工具）",
+      "name_zh": "坏掉的镐子",
+      "name_en": "Broken Pickaxe",
+      "count": 3,
+      "summary": "置于任意面前尚无「坏掉的镐子」的玩家面前，使其无法打出坑道卡。",
+      "meta": {
+        "action": "break_tool",
+        "tools": [
+          "pickaxe"
+        ]
+      },
+      "file": "cards/26_action_break_pickaxe.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "28_action_break_cart",
+      "code": "A-03",
+      "category": "action_sabotage",
+      "category_zh": "行动卡（破坏工具）",
+      "name_zh": "坏掉的矿车",
+      "name_en": "Broken Minecart",
+      "count": 3,
+      "summary": "置于任意面前尚无「坏掉的矿车」的玩家面前，使其无法打出坑道卡。",
+      "meta": {
+        "action": "break_tool",
+        "tools": [
+          "cart"
+        ]
+      },
+      "file": "cards/28_action_break_cart.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "23_action_fix_lantern",
+      "code": "A-04",
+      "category": "action_repair_single",
+      "category_zh": "行动卡（单工具修复）",
+      "name_zh": "修复：灯",
+      "name_en": "Repair Lantern",
+      "count": 2,
+      "summary": "移除任意玩家（含自己）面前的「坏掉的灯」，两张卡一并弃置。",
+      "meta": {
+        "action": "fix_tool",
+        "tools": [
+          "lantern"
+        ],
+        "max_fix": 1
+      },
+      "file": "cards/23_action_fix_lantern.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "25_action_fix_pickaxe",
+      "code": "A-05",
+      "category": "action_repair_single",
+      "category_zh": "行动卡（单工具修复）",
+      "name_zh": "修复：镐子",
+      "name_en": "Repair Pickaxe",
+      "count": 2,
+      "summary": "移除任意玩家（含自己）面前的「坏掉的镐子」，两张卡一并弃置。",
+      "meta": {
+        "action": "fix_tool",
+        "tools": [
+          "pickaxe"
+        ],
+        "max_fix": 1
+      },
+      "file": "cards/25_action_fix_pickaxe.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "27_action_fix_cart",
+      "code": "A-06",
+      "category": "action_repair_single",
+      "category_zh": "行动卡（单工具修复）",
+      "name_zh": "修复：矿车",
+      "name_en": "Repair Minecart",
+      "count": 2,
+      "summary": "移除任意玩家（含自己）面前的「坏掉的矿车」，两张卡一并弃置。",
+      "meta": {
+        "action": "fix_tool",
+        "tools": [
+          "cart"
+        ],
+        "max_fix": 1
+      },
+      "file": "cards/27_action_fix_cart.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "29_action_fix_lantern_cart",
+      "code": "A-07",
+      "category": "action_repair_dual",
+      "category_zh": "行动卡（双工具修复）",
+      "name_zh": "修复：灯或矿车",
+      "name_en": "Repair Lantern or Minecart",
+      "count": 1,
+      "summary": "移除目标玩家面前的「坏掉的灯」或「坏掉的矿车」（二选一，单次仅修 1 张）。",
+      "meta": {
+        "action": "fix_tool",
+        "tools": [
+          "lantern",
+          "cart"
+        ],
+        "max_fix": 1
+      },
+      "file": "cards/29_action_fix_lantern_cart.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "30_action_fix_lantern_pickaxe",
+      "code": "A-08",
+      "category": "action_repair_dual",
+      "category_zh": "行动卡（双工具修复）",
+      "name_zh": "修复：灯或镐子",
+      "name_en": "Repair Lantern or Pickaxe",
+      "count": 1,
+      "summary": "移除目标玩家面前的「坏掉的灯」或「坏掉的镐子」（二选一，单次仅修 1 张）。",
+      "meta": {
+        "action": "fix_tool",
+        "tools": [
+          "lantern",
+          "pickaxe"
+        ],
+        "max_fix": 1
+      },
+      "file": "cards/30_action_fix_lantern_pickaxe.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "31_action_fix_pickaxe_cart",
+      "code": "A-09",
+      "category": "action_repair_dual",
+      "category_zh": "行动卡（双工具修复）",
+      "name_zh": "修复：镐子或矿车",
+      "name_en": "Repair Pickaxe or Minecart",
+      "count": 1,
+      "summary": "移除目标玩家面前的「坏掉的镐子」或「坏掉的矿车」（二选一，单次仅修 1 张）。",
+      "meta": {
+        "action": "fix_tool",
+        "tools": [
+          "pickaxe",
+          "cart"
+        ],
+        "max_fix": 1
+      },
+      "file": "cards/31_action_fix_pickaxe_cart.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "32_action_map",
+      "code": "A-10",
+      "category": "action_special",
+      "category_zh": "行动卡（特殊行动）",
+      "name_zh": "地图卡",
+      "name_en": "Map",
+      "count": 6,
+      "summary": "打出者秘密查看 1 张尚未翻开的终点卡（不可公开），看完放回原位，地图卡弃置。",
+      "meta": {
+        "action": "peek_goal"
+      },
+      "file": "cards/32_action_map.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "33_action_rockfall",
+      "code": "A-11",
+      "category": "action_special",
+      "category_zh": "行动卡（特殊行动）",
+      "name_zh": "落石卡",
+      "name_en": "Rockfall",
+      "count": 3,
+      "summary": "炸毁版图上任意 1 张坑道卡（不可炸起点或终点卡），两张卡一并弃置，原格变空。",
+      "meta": {
+        "action": "destroy_path"
+      },
+      "file": "cards/33_action_rockfall.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "34_gold_1",
+      "code": "G-01",
+      "category": "gold",
+      "category_zh": "金矿卡",
+      "name_zh": "1 颗金矿",
+      "name_en": "1 Gold Nugget",
+      "count": 16,
+      "summary": "面值 1 分；回合结束按胜负规则秘密分配给获胜阵营玩家。",
+      "meta": {
+        "nuggets": 1
+      },
+      "file": "cards/34_gold_1.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "35_gold_2",
+      "code": "G-02",
+      "category": "gold",
+      "category_zh": "金矿卡",
+      "name_zh": "2 颗金矿",
+      "name_en": "2 Gold Nuggets",
+      "count": 8,
+      "summary": "面值 2 分；回合结束按胜负规则秘密分配给获胜阵营玩家。",
+      "meta": {
+        "nuggets": 2
+      },
+      "file": "cards/35_gold_2.png",
+      "width": 560,
+      "height": 870
+    },
+    {
+      "id": "36_gold_3",
+      "code": "G-03",
+      "category": "gold",
+      "category_zh": "金矿卡",
+      "name_zh": "3 颗金矿",
+      "name_en": "3 Gold Nuggets",
+      "count": 4,
+      "summary": "面值 3 分；回合结束按胜负规则秘密分配给获胜阵营玩家。",
+      "meta": {
+        "nuggets": 3
+      },
+      "file": "cards/36_gold_3.png",
+      "width": 560,
+      "height": 870
+    }
+  ]
+}

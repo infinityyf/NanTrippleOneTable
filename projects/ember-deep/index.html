@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>矮人矿坑</title>
+  <link rel="stylesheet" href="./game.css">
+  <script type="module" src="./client.js"></script>
+</head>
+<body>
+  <header>
+    <div class="topActions"><button id="back" disabled>返回房间</button><span id="link">连接中</span></div>
+    <h1>矮人矿坑</h1>
+    <div class="topActions"><button id="atlas">图鉴</button><button id="help">规则</button></div>
+  </header>
+  <main id="play">
+    <aside id="party" class="panel"></aside>
+    <div id="mine"><div id="board" aria-label="九列五行矿坑"></div></div>
+    <aside id="intel" class="panel"></aside>
+  </main>
+  <footer>
+    <div id="turn" aria-live="polite">正在同步牌桌…</div>
+    <div id="dock"><div id="hand"></div><div id="actions"></div></div>
+  </footer>
+  <div id="notice" role="alert" hidden></div>
+  <dialog id="dialog"><div id="head"><h2></h2><button id="close" aria-label="关闭">×</button></div><div id="content"></div></dialog>
+</body></html>

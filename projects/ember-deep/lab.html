@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>矮人矿坑 · 本机试玩</title>
+  <link rel="stylesheet" href="lab.css">
+</head>
+<body>
+  <main>
+    <iframe title="矮人矿坑" id="game" sandbox="allow-scripts allow-same-origin" data-src="GAME_ORIGIN/index.html"></iframe>
+    <button id="enter" hidden>返回本局</button>
+  </main>
+  <footer>
+    <span id="desc">本机试玩</span>
+    <select id="size" aria-label="开局人数"></select>
+    <button id="new">新开一局</button>
+    <select id="speed" aria-label="机器人速度">
+      <option value="1300">正常速度</option><option value="450">快速</option><option value="100">极速</option><option value="0">暂停电脑</option>
+    </select>
+    <button id="observe">旁观</button>
+    <button id="claim">释放控制</button>
+    <button id="network">模拟断线</button>
+  </footer>
+  <script type="module" src="lab.js"></script>
+</body>
+</html>
