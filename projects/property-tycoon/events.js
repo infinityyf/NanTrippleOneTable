@@ -1,8 +1,9 @@
-import {board,cards,stock,roads,roadLots,roadEvent,duration,buildingBlock,living,player,titles,money} from './table.js'
+import {mapOf,stock,roads,roadEvent,duration,buildingBlock,living,player,titles,money} from './table.js'
 
 // Both the public view and the reducer recompute this list from the table.
 // null = no choice. [] = no valid target, so the card can be discarded.
-export function targets(s,c=cards[s.card]){
+export function targets(s,c=mapOf(s).cards[s.card]){
+  const {roadLots}=mapOf(s)
   const rival=p=>p.seat!==s.turn
   switch(c.effect){
     case 'worker':return titles(s,s.turn).filter(i=>!buildingBlock(s,i))
@@ -19,6 +20,7 @@ export function targets(s,c=cards[s.card]){
   }
 }
 export function targetName(s,c,i,name){
+  const {board,roadLots}=mapOf(s)
   switch(c.effect){
     case 'angel':
     case 'boom':{
@@ -39,6 +41,7 @@ export function targetName(s,c,i,name){
 }
 // Only invoked after validating the choice. No client-provided amounts, expiry or levels.
 export function applyEvent(s,c,i,note){
+  const {board,roadLots}=mapOf(s)
   const p=player(s,s.turn)
   switch(c.effect){
     case 'seal':

@@ -352,3 +352,56 @@ output,#tip{position:fixed;top:15%;left:50%;transform:translateX(-50%);backgroun
  #streets{top:calc(var(--inset) + 117px);grid-template-columns:repeat(2,max-content);max-width:95vw}
  #streets button{padding:3px 8px}
 }
+
+/* The map picker uses the city sheet's raised buttons and enamel palette. */
+dialog:has(.maps){width:min(660px,95vw)}
+.maps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+#sheet .mapOption{overflow:hidden;margin:0;flex-direction:column;gap:2px;padding:0 0 7px;background:#fff;width:100%}
+#sheet .mapOption[aria-pressed=true]{border-color:#ffb318;background:#fff3ac;box-shadow:0 3px #e9861b,0 0 0 2px #ffcb38}
+.mapOption svg{width:100%;margin-bottom:3px}
+.mapOption strong{font-size:16px;letter-spacing:.05em}
+.mapOption small{color:#29638f;font-size:12px}
+#sheet .pickHint{display:inline-block;margin:13px 12px 0 0;font-size:13px}
+#sheet>svg[viewBox="0 0 192 88"]{width:100%;border-radius:15px}
+#streets .forecast{background:linear-gradient(#0d6b9c,#143967);border-color:#b2efff}
+.space.bonus small,.space.feature b{background:#08578edb;padding:1px 5px;border-radius:7px;color:#fff9a7}
+.wide .space.feature b{background:#074b79ce}
+.flat .space.feature{background:#8b448d}
+body[data-phase="mode"] #actions{max-width:57%}
+@media(max-width:680px) and (orientation:portrait){
+  dialog:has(.maps) #sheet{padding:16px 10px}
+  .maps{gap:10px 6px}
+  #sheet .mapOption{border-radius:11px}
+  .mapOption small{font-size:10px;letter-spacing:-.04em}
+  .mapOption strong{font-size:13px}
+  body:is([data-phase="mode"],[data-phase="route"]) .prompt #actions{grid-column:1/-1;max-width:100%;justify-content:center}
+  body:is([data-phase="mode"],[data-phase="route"]) #actions button.primary{min-width:0}
+  #streets{display:flex;flex-wrap:wrap}
+  .space.feature b{font-size:10px}
+}
+@media(max-height:560px) and (orientation:landscape){
+  .mapOption svg{height:47px;width:100%;background:#a6e6fe}
+  #sheet .mapOption{padding:0 0 3px}
+  #sheet .mapOption strong{font-size:13px}
+  #sheet .mapOption small{font-size:10px}
+}
+
+#board .space:is(.direct,.linked){box-shadow:inset 0 0 0 3px var(--edge),0 0 14px var(--edge)}
+.space.direct{--edge:#92faff}
+.space.linked{--edge:#ffdf58}
+.space:is(.direct,.linked)::after{position:absolute;top:-25%;padding:.13em .48em;border-radius:1em;color:#0b3665;background:var(--edge);font-weight:900;text-shadow:none;box-shadow:0 2px 6px #093d7855}
+.space.direct::after{content:"直走"}
+.space.linked::after{content:"换线"}
+#board.flat .space:is(.direct,.linked)::after{position:static}
+#board.wide:has(.pawn.back) .space.here b{top:70%}
+@media(max-width:680px) and (orientation:portrait){
+  #actions:has(button:nth-child(3)){grid-column:1/-1;justify-content:center}
+}
+
+/* In list mode the WebGL canvas must never cover the grid's hit targets. */
+#board.flat #world{pointer-events:none}
+#board.flat{padding-top:148px;scroll-padding-block:148px 160px}
+@media(max-width:680px){
+  #board.flat{padding:168px 8px 240px;scroll-padding-block:168px 240px}
+  #board.flat .space{font-size:11px;white-space:normal}
+}

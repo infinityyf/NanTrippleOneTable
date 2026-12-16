@@ -1,5 +1,7 @@
+import {forecast,mayUse,harvest,supply,premium,winRule} from './maps.js'
+import {journey} from './atlas.js'
 import {targets} from './events.js'
-import {buildReason,roadEvent,roads,roadLots,roadLabel,rent,board,player,living,money,titles,activeSeat,nameOf,colorOf,districts,liquid,settings,cards,decks,describeCard,canBid,canOffer} from './table.js'
+import {buildReason,roadEvent,roads,roadLabel,rent,mapOf,player,living,money,titles,activeSeat,nameOf,colorOf,liquid,settings,decks,describeCard,canBid,canOffer} from './table.js'
 import {make,button,$,bridge,toast} from './ui.js'
 import {panels} from './panels.js'
 import {animate,showDice,audioSwitch,fly,reduce,reduceMotion,cue} from './motion.js'
@@ -21,7 +23,7 @@ reduceMotion(reduce())
 for(const [id,symbol] of Object.entries({role:'paw',manage:'deeds',offer:'swap',news:'news',fund:'fund',camera:'camera',menu:'menu',history:'ledger',sound:'audio'}))
   $('#'+id).prepend(icon(symbol))
 function people(){
-  const s=v.data,current=activeSeat(s)
+  const s=v.data,current=activeSeat(s),map=mapOf(s),{board,roadLots}=map
   $('#summary').textContent=me()?'':'旁观中'
   $('#role').hidden=!me()||v.status!=='active'||player(s,me())?.out
   $('#role').title='更换我的角色'
@@ -37,7 +39,7 @@ function people(){
     if(me()===p.seat)line.append(make('em','','我'))
     const spot=stat.out?'已破产':stat.jail!==null?'在押':titles(s,p.seat).length+' 张地契'+(stat.passes.length?' · 卡 × '+stat.passes.length:'')
     const balance=make('b','balance',stat.out?'—':money(stat.cash))
-    info.append(line,balance,make('small','',stat.slow&&!stat.out?'乌龟 · 还剩 '+stat.slow+' 次':spot))
+    info.append(line,balance,make('small','',stat.slow&&!stat.out?'乌龟 · 还剩 '+stat.slow+' 次':!stat.out&&supply(s)&&stat.jail===null?titles(s,p.seat).length+' 地契 · '+stat.cargo+' '+supply(s):spot))
     el.append(face,info)
     if(p.seat===current)el.append(icon('crown'))
     el.title=p.name+' · '+r.name+' · '+board[stat.at].name+' · '+spot
@@ -47,14 +49,19 @@ function people(){
   if(active&&active.offsetLeft+active.clientWidth>parent.offsetWidth)parent.scrollLeft=active.offsetLeft+active.clientWidth-parent.offsetWidth+8
   const alerts=$('#streets')
   alerts.replaceChildren()
+  if(s.map!=='city'||s.phase==='mode'){
+    const info=forecast(s)
+    alerts.append(button(map.name+(info?' · '+info:'')+' ›',panel.mapGuide,'forecast'))
+  }
   for(const [r,side] of roads.entries()){
     const effect=roadEvent(s,roadLots[r][0])
     if(effect)alerts.append(button(side+'区'+roadLabel(s,effect),()=>panel.news('news'),effect.kind))
   }
-  $('#turns').textContent=s.phase==='mode'?'开局设置':(s.limit?s.round+'/'+s.limit+'轮 · ':'')+s.turns+'回合'
+  $('#turns').textContent=s.phase==='mode'?'开局设置':(s.limit?s.round+'/'+s.limit+'轮 · ':s.map!=='city'?s.round+'轮 · ':'')+s.turns+'回合'
 }
 function prompt(){
   const s=v.data,who=activeSeat(s),you=who===me()&&v.canAct
+  const map=mapOf(s),{board,cards,districts}=map
   const mover=player(s,s.turn),spot=mover.at,b=board[spot],box=$('#actions')
   box.replaceChildren()
   const choice=(caption,handler,primary=false,disabled=false)=>{
@@ -66,13 +73,25 @@ function prompt(){
   const tail=(text)=>{title+=' · '+text}
   switch(s.phase){
     case 'mode':
-      title=you?'选择本局玩法':name(who)+' 正在选择玩法'
-      msg='经典玩到只剩一人。限期到点比总资产。'
+      title=you?map.name+' · '+map.tag:name(who)+' 正在选择地图'
+      msg=map.board.length+' 格 · '+winRule(s)+' · '+money(map.initial)+' 起步'
       if(you){
-        choice('经典开局',()=>act({type:'start',limit:0}),true)
+        choice('选地图',panel.mapMenu)
+        choice(s.map==='city'?'经典开局':'开始游戏',()=>act({type:'start',limit:0}),true)
         choice('限期模式',panel.durationMenu)
       }
       break
+    case 'route':{
+      const direct=journey(map,s,spot,s.steps),jump=journey(map,s,spot,s.steps,true)
+      title=name(who)+' · '+map.fork+' · 余 '+s.steps+' 步'
+      msg='直走 · '+board[direct.to].name+'　换线 · '+board[jump.to].name+'（'+(map.cost?money(map.cost):'免费')+'）'
+      if(you){
+        choice('直走',()=>act({type:'route',via:false}))
+        choice('换线',()=>act({type:'route',via:true}),true)
+        choice('看路线',panel.routeMenu)
+      }
+      break
+    }
     case 'roll':
       if(mover.jail!==null){
         tail('在监狱')
@@ -87,6 +106,8 @@ function prompt(){
         else tail('准备掷骰')
         msg='现在在'+b.name+(you?'，掷骰出发吧！':'')
         if(mover.slow)msg='乌龟卡 · 每次走一格，还剩 '+mover.slow+' 次'
+        if(supply(s)&&!mover.slow)msg+=' · '+mover.cargo+' '+supply(s)
+        if(you&&mayUse(s,mover))choice('用定程票',panel.ticketMenu)
         if(you)choice(mover.slow?'走一格':'掷骰子','roll',true)
       }
       break
@@ -98,10 +119,14 @@ function prompt(){
         const blocked=landed&&buildReason(s,who,spot)
         if(landed){
           const level=s.lands[spot].level
-          const multiplier=roadEvent(s,spot)?.kind==='boom'?2:1
+          const multiplier=premium(s,map.roadOf[spot])*(roadEvent(s,spot)?.kind==='boom'?2:1)
           msg=blocked||(roadEvent(s,spot)?.kind==='seal'?'路段停租，恢复后租金 '+money(b.rents[level+1])
-            :'租金 '+money(rent(s,spot))+' → '+money(b.rents[level+1]*multiplier))
+            :'租金 '+money(rent(s,spot))+' → '+money(Math.round(b.rents[level+1]*multiplier)))
           if(!blocked)choice((level===4?'升酒店 ':'加盖 ')+money(b.build),()=>act({type:'build',at:spot}),true)
+        }
+        if(mayUse(s,mover)){
+          if(s.map==='farm')choice('卖麦 +'+money(harvest(s)*mover.cargo),'sellCrop')
+          if(s.map==='island')choice('建灯塔 3 石 + ¥40','raiseTower')
         }
         choice(s.doubles?'再掷一次':'结束回合',s.doubles?'roll':'end',!landed||!!blocked)
       }
@@ -113,7 +138,7 @@ function prompt(){
       break
     case 'rent':
       title=name(who)+(s.specialRent===spot&&b.kind==='rail'?' · 双倍租金 ':' · 收租 ')+money(s.claim.amount)
-      msg=name(s.turn)+' 到达'+b.name+(you?'，是否收租？':'，等待业主确认')+(s.meter?' · '+(s.meter[0]+s.meter[1])+' 点 × '+utilityRate(s,spot):'')
+      msg=name(s.turn)+' 到达'+b.name+(you?'，是否收租？':'，等待业主确认')+(s.meter?' · '+(s.meter[0]+s.meter[1])+' 点 × '+rent(s,spot,1):'')
       if(you){choice('收取租金','claim',true);choice('不收取','waive')}
       break
     case 'inherit':{
@@ -128,7 +153,7 @@ function prompt(){
     }
     case 'purchase':
       title=b.name+'　'+money(b.price)
-      msg=districts[b.g][0]+'组 · '+(b.build?'基础租金 '+money(b.rents[0]):b.kind==='utility'?'另掷骰子计租':'按车站数量计租')
+      msg=districts[b.g][0]+'组 · '+(b.build?'基础租金 '+money(Math.round(b.rents[0]*premium(s,map.roadOf[spot]))):b.kind==='utility'?'另掷骰子计租':'按车站数量计租')
       if(you){
         const left=player(s,me()).cash-b.price
         msg+=left>=0?' · 买后剩 '+money(left):' · 还差 '+money(-left)
@@ -179,7 +204,7 @@ function prompt(){
       break
     case 'finished':
       title=s.winners.map(name).join('、')+(s.winners.length>1?' 并列获胜':' 获胜')
-      msg=living(s).length>1?'第 '+s.limit+' 轮结束 · 按总资产结算':'第 '+s.turns+' 回合结束 · 其余玩家均已破产'
+      msg=s.ending?({tower:'灯塔封顶',bankruptcy:'首人破产',wealth:'资产达到 ¥5,000'})[s.ending]+' · 按总资产结算':living(s).length>1?'第 '+s.limit+' 轮结束 · 按总资产结算':'第 '+s.turns+' 回合结束 · 其余玩家均已破产'
       choice('资产排行',panel.standings)
       choice('返回房间',link.back,true)
       break
@@ -234,6 +259,8 @@ function say(line){
 }
 function reaction(old){
   const s=v.data
+  const {board,cards}=mapOf(s)
+  if(old.phase==='mode')return
   const sold=s.lands.findIndex((l,i)=>l.owner&&old.lands[i].owner!==l.owner)
   const built=s.lands.flatMap((l,i)=>l.level>old.lands[i].level?[i]:[])
   let kind=''
@@ -273,6 +300,9 @@ function reaction(old){
   else if(s.phase==='purchase')say('看看这里的租金吧！')
   else if(s.track.length&&board[at].kind==='parking')say('歇一会儿，停车免费！')
   else if(line)say(line)
+  if(old.phase==='end'&&s.map==='island'&&s.players.some(p=>p.floors>player(old,p.seat).floors)){
+    city.burst(at,'build');cue('build');toast(forecast(s))
+  }
   if(kind==='buy')toast(name(s.lands[sold].owner)+' 拿到了「'+board[sold].name+'」地契')
   if(kind==='build')toast(built.length===1?board[built[0]].name+' 建好啦！':built.length+' 块地产已加盖')
   if(old.phase==='trade'&&s.phase!=='trade')toast(s.log[0].replace(/@(\d+)/g,(_,n)=>name(Number(n))))

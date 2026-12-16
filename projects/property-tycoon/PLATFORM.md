@@ -1,6 +1,15 @@
 # 街区置业 · 平台接入核对
 
-`0.8.0` 的交付信息见[当前验收](VERIFICATION.md)。开局由 mode 阶段的 actor 提交 start，limit 取 0、20、40、60。reveal 可按牌面携带 target，使用真实座号、地格索引或北东南西 0 至 3。服务端校验选择范围。buildAt 标记普通建设机会，streets 记录路段时效。clearLot 仅售回本地酒店，bid 只接受地契价格。结算按 winners 对应的实际座位计分。以下记录保留 `0.4.1` 及之前版本的发布背景和验收范围。[首版发行记录](RELEASE-0.3.0.md)保留原始交付摘要。
+`0.9.0` 的交付信息见[当前验收](VERIFICATION.md)。开局由 mode 阶段的 actor 提交 start，limit 取 0、20、40、60。reveal 可按牌面携带 target，使用真实座号、地格索引或北东南西 0 至 3。服务端校验选择范围。buildAt 标记普通建设机会，streets 记录路段时效。clearLot 仅售回本地酒店，bid 只接受地契价格。结算按 winners 对应的实际座位计分。以下记录保留 `0.4.1` 及之前版本的发布背景和验收范围。[首版发行记录](RELEASE-0.3.0.md)保留原始交付摘要。
+
+## 0.9.0 地图契约
+
+沿用 SDK v1、bot v1、2 至 6 人和 property-tycoon-v1。协议动作与视图以构建产物中的 JSON Schema 为准。
+
+- `mode` 的指定真人可重复提交 `selectMap {map}` 预览。`start {limit,map?}` 锁定当前选择，省略地图且从未选图时默认 city。可选 city、farm、tech、snow、island、dunes、lantern、park、metro。乐园的默认值 0 实际展开为 12 轮。
+- `route` 在服务器保留剩余步数 `steps`，仅行动者能提交 `route {via:boolean}`。客户端不提交出口、收费、前进轨迹或卡序。单次普通掷骰最多一次换线。直达卡不经换线。
+- `roll` 可在满足条件时提交 `ticket {steps:1..6}`。`end` 可按地图提交 `sellCrop` 或 `raiseTower`。视图中 `cargo` 按图表示麦穗、石料或票，`floors` 和 `builtOn` 记录个人灯塔层数和上次建造回合。
+- 产权、坐标、路段、卡片与轨迹全部按视图 `map` 解析。终局附加原因 `ending` 可为 tower、bankruptcy 或 wealth。胜者仍按 winners 计分。无个人存档读写，不跨版本重放旧对局。
 
 **结论**　现有 SDK 能传递席位、游戏内身份、昵称和头像编号。游戏按这些字段显示和校验玩家。公开契约没有提供大厅头像图片或图案表，游戏按编号使用八幅本地肖像。安装包通过公开格式校验。
 
@@ -10,7 +19,7 @@
 | --- | --- | --- |
 | 游戏 ID | `property-tycoon` | 工程名、游戏清单、规则包一致。由维护者核对网站目录 `projects/property-tycoon/` 和专属公钥 |
 | 名称、类型 | 街区置业，地产经营 | 来自 [game.json](game.json) |
-| 版本 | `0.4.1` | 清单、npm 包、锁文件、构建输出一致。对局绑定开局版本，维护截止后释放 |
+| 版本 | `0.9.0` | 清单、npm 包、锁文件、构建输出一致。对局绑定开局版本，维护截止后释放 |
 | 自定义规则 | `property-tycoon-v1` | 在本游戏版本内解析。采用完整规则包安装通道 |
 | 人数、协议、主题 | 2–6 人，SDK 1，`cubes` | 允许非连续席位。通过 iframe 和 MessageChannel 通信 |
 | 得分 | 胜者 1，其他 0 | 与收到的开局席位序列一一对应，旁观者不计分 |

@@ -1,0 +1,28 @@
+async page=>{
+  const url=new URL(page.url())
+  if(url.hostname!=='127.0.0.1')throw Error()
+  const test=await page.context().newPage(),errors=[]
+  test.on('pageerror',e=>errors.push(e.message))
+  try{
+    await test.addInitScript(()=>{
+      const get=HTMLCanvasElement.prototype.getContext
+      HTMLCanvasElement.prototype.getContext=function(t,...args){return t==='webgl2'?null:get.call(this,t,...args)}
+    })
+    test.setDefaultTimeout(6000)
+    await test.goto(url.href)
+    const f=test.frameLocator('iframe')
+    await f.locator('#board.flat').waitFor()
+    await f.getByRole('button',{name:'选地图',exact:true}).click()
+    await f.getByRole('button',{name:'霜松雪谷',exact:true}).click()
+    await f.locator('#decision').getByText(/霜松/).waitFor()
+    await test.screenshot({path:'output/playwright/maps-list.png'})
+    await f.locator('.feature[data-index="3"]').click()
+    await f.locator('#sheet').getByText(/滑行/).waitFor()
+    await f.locator('#close').click()
+    if(await f.locator('#board.flat .space').count()!==36)throw Error('size')
+    await f.getByRole('button',{name:'选地图',exact:true}).click()
+    await f.getByRole('button',{name:'风麦田庄',exact:true}).click()
+    await f.locator('#decision').getByText(/风麦/).waitFor()
+    return {errors}
+  }finally{await test.close()}
+}

@@ -1,30 +1,37 @@
+import {journey} from './atlas.js'
+import {wealthRace,winRule,forecast,crossing,supply,mayUse,harvest,goal,floors,stopInfo} from './maps.js'
 import {targets,applyEvent} from './events.js'
 import {decide} from './bot.js'
 import {randomInt} from 'node:crypto'
 import {z} from 'zod'
 import {ensure} from './runtime.js'
-import {board,START,JAIL,settings,cards,decks,rent,player,living,titles,controls,transferable,liquid,path,money,
+import {maps,maxTiles,mapOf,board,START,settings,cards,decks,rent,player,living,titles,controls,transferable,liquid,path,money,
   describeCard,activeSeat,canOperate,canOffer,canBid,roadEvent,roads,limits,ranking} from './table.js'
 import {roleIds} from './characters.js'
 const role=z.enum(roleIds)
-const seat=z.int().min(1).max(12), index=z.int().min(0).max(board.length-1)
+const seat=z.int().min(1).max(12), index=z.int().min(0).max(maxTiles-1)
 const cash=z.int().min(0).max(999999999), die=z.int().min(1).max(6)
 const dice=z.tuple([die,die])
-const list=z.array(index).max(board.length)
-const cardId=z.int().min(0).max(cards.length-1)
+const list=z.array(index).max(maxTiles)
+const cardId=z.int().min(0).max(Math.max(...Object.values(maps).map(m=>m.cards.length))-1)
 const passes=z.array(cardId).max(2)
 const proposal={other:seat,give:list,take:list,pay:cash,ask:cash,giveCards:passes.optional(),takeCards:passes.optional(),redeem:list.optional()}
 const opt=(t,fields={})=>z.strictObject({type:z.literal(t),...fields})
+const mapId=z.enum(Object.keys(maps))
 const action=z.discriminatedUnion('type',[
-  opt('chooseRole',{role}),opt('start',{limit:z.union([0,...limits].map(n=>z.literal(n)))}),
+  opt('chooseRole',{role}),opt('selectMap',{map:mapId}),opt('route',{via:z.boolean()}),opt('sellCrop'),opt('raiseTower'),opt('ticket',{steps:die}),
+  opt('start',{map:mapId.optional(),limit:z.union([0,...limits].map(n=>z.literal(n)))}),
   ...['roll','end','buy','auction','pass','bankrupt','decline','cancel','bail','claim','waive','meter','keep','repay'].map(t=>opt(t)),
   ...['build','sell','mortgage','redeem','clearLot'].map(t=>opt(t,{at:index})),
   opt('useCard',{card:cardId}),opt('bid',{price:cash}),opt('reveal',{target:index.optional()}),opt('offer',proposal),opt('accept',{redeem:list.optional()})
 ])
-const phases=['mode','roll','purchase','end','card','auction','debt','trade','finished','rent','utility','inherit']
+const phases=['mode','route','roll','purchase','end','card','auction','debt','trade','finished','rent','utility','inherit']
 const view=z.strictObject({
-  players:z.array(z.strictObject({seat,role,at:index,slow:z.int().min(0).max(3),cash,out:z.boolean(),opening:dice,jail:z.int().min(0).max(2).nullable(),passes})).min(2).max(6),
-  lands:z.array(z.strictObject({owner:seat.nullable(),level:z.int().min(0).max(5),mortgaged:z.boolean()})).length(board.length),
+  map:mapId,steps:z.int().min(0).max(12).optional(),
+  ending:z.enum(['tower','bankruptcy','wealth']).optional(),
+  players:z.array(z.strictObject({seat,role,at:index,cargo:z.int().min(0).max(8).optional(),
+    floors:z.int().nonnegative().optional(),builtOn:z.int().positive().optional(),slow:z.int().min(0).max(3),cash,out:z.boolean(),opening:dice,jail:z.int().min(0).max(2).nullable(),passes})).min(2).max(6),
+  lands:z.array(z.strictObject({owner:seat.nullable(),level:z.int().min(0).max(5),mortgaged:z.boolean()})).min(28).max(maxTiles),
   chooser:seat.nullable(),round:z.int().positive(),limit:z.int().nonnegative(),winners:z.array(seat).max(6),
   buildAt:index.nullable(),
   streets:z.array(z.strictObject({kind:z.enum(['seal','boom']),until:z.int().positive()}).nullable()).length(roads.length),
@@ -43,8 +50,8 @@ const requireThat=(ok,message)=>ensure(ok,'INVALID',message)
 function note(s,text){s.log.unshift(text);s.log.length=Math.min(60,s.log.length)}
 const throwDice=()=>[randomInt(1,7),randomInt(1,7)]
 const total=d=>d[0]+d[1]
-function newDeck(kind){
-  const deck=cards.flatMap((c,i)=>c.deck===kind?[i]:[])
+function newDeck(kind,pack=cards){
+  const deck=pack.flatMap((c,i)=>c.deck===kind?[i]:[])
   for(let i=deck.length-1;i>0;i--){
     const j=randomInt(i+1)
     ;[deck[i],deck[j]]=[deck[j],deck[i]]
@@ -68,10 +75,10 @@ function setup({seats,bots=[]}){
   const turn=tied[0].seat
   rounds[0]+='　@'+turn+' 先行'
   const chooser=bots.includes(turn)?seats.find(id=>!bots.includes(id))??turn:turn
-  return {players,turn,chooser,limit:0,round:1,remaining:[...seats],winners:[],buildAt:null,streets:roads.map(()=>null),turns:1,serial:0,phase:'mode',deck:{news:newDeck('news'),fund:newDeck('fund')},
+  return {map:'city',players,turn,chooser,limit:0,round:1,remaining:[...seats],winners:[],buildAt:null,streets:roads.map(()=>null),turns:1,serial:0,phase:'mode',deck:{news:newDeck('news'),fund:newDeck('fund')},
     card:null,dice:null,track:[],winner:null,trade:null,doubles:0,meter:null,claim:null,inherit:null,
     lands:board.map(()=>({owner:null,mortgaged:false,level:0})),debt:null,auction:null,
-    log:[...rounds,'每人领取 '+money(settings.initial)].slice(0,60)}
+    log:rounds.slice(0,60)}
 }
 function clockwise(s,after){
   const i=s.players.findIndex(p=>p.seat===after)
@@ -80,8 +87,12 @@ function clockwise(s,after){
 function next(s){
   s.remaining=s.remaining.filter(id=>id!==s.turn&&!player(s,id).out)
   if(!s.remaining.length){
-    if(s.limit&&s.round>=s.limit)s.closing=true
-    else {s.round++;s.remaining=living(s).map(p=>p.seat)}
+    if(s.limit&&s.round>=s.limit||wealthRace(s)&&ranking(s)[0].total>=5000)s.closing=true
+    else {
+      const before=forecast(s)
+      s.round++;s.remaining=living(s).map(p=>p.seat)
+      if(before!==forecast(s))note(s,'第 '+s.round+' 轮 · '+forecast(s))
+    }
   }
   s.turn=clockwise(s,s.turn)[0].seat
   s.buildAt=null
@@ -145,6 +156,7 @@ function charge(s,amount,to,reason,resume,debtor=s.turn){
   if(s.debt===bill)note(s,'@'+debtor+' 尚需筹集 '+money(amount-player(s,debtor).cash))
 }
 function imprison(s){
+  const {JAIL}=mapOf(s)
   const p=player(s,s.turn)
   s.track.push(JAIL)
   p.at=JAIL;p.jail=0
@@ -157,7 +169,7 @@ function roll(s,d){
   if(p.slow&&p.jail===null){
     p.slow--;s.dice=null;s.meter=null;s.doubles=0
     note(s,'@'+s.turn+' 受乌龟卡影响，只走一格')
-    move(s,1)
+    move(s,1,{direct:true})
     return
   }
   s.dice=d;s.meter=null
@@ -182,25 +194,65 @@ function roll(s,d){
   move(s,total(d))
 }
 function requestRent(s,points){
+  const {board}=mapOf(s)
   const at=player(s,s.turn).at,amount=rent(s,at,points)
   s.claim={owner:s.lands[at].owner,amount}
   s.phase='rent'
   note(s,'等待 @'+s.claim.owner+' 收取'+board[at].name+'租金 '+money(amount))
 }
-function move(s,n,special=false){
-  const p=player(s,s.turn)
-  s.buildAt=null
-  s.track=path(p.at,n)
-  if(n>0&&s.track.includes(START)){
-    p.cash+=settings.salary
-    note(s,'@'+s.turn+' 在市政厅领取 '+money(settings.salary))
+function supplyGoods(s,p,n){
+  if(!supply(s))return
+  const before=p.cargo
+  p.cargo=Math.min(s.map==='metro'?2:8,before+n)
+  note(s,'@'+p.seat+' 获得 '+(p.cargo-before)+' '+supply(s)+' · 库存 '+p.cargo)
+}
+function stop(s,b,p){
+  const {cash,cargo,auction:bid}=stopInfo(s,b)
+  if(cash<0)charge(s,-cash,0,b.name)
+  if(cash>0){p.cash+=cash;note(s,'@'+s.turn+' 在'+b.name+'领取 '+money(cash))}
+  if(cargo)supplyGoods(s,p,cargo)
+  if(bid){
+    const {board}=mapOf(s)
+    const at=path(p.at,board.length,s).find(i=>board[i].price&&!s.lands[i].owner)
+    if(at!==undefined)auction(s,[at])
+    else note(s,'所有地契均已售出，本次免拍')
   }
-  p.at=s.track.at(-1)??p.at
+}
+function move(s,n,{special=false,direct=false,via=false}={}){
+  const p=player(s,s.turn),map=mapOf(s),{board,salary,START}=map
+  s.buildAt=null
+  // Pause before a single optional edge. Persist only the unspent pips.
+  // Cards are direct trips and cannot be diverted by a junction.
+  if(!direct&&map.gates.length){
+    const track=path(p.at,n,s)
+    const payAt=track.indexOf(START)
+    const k=track.findIndex((i,j)=>crossing(map,s,i)&&p.cash+(payAt>=0&&payAt<j?salary:0)>=map.cost)
+    if(k>=0){
+      s.track=track.slice(0,k+1)
+      if(s.track.includes(START))payroll(s,p)
+      p.at=track[k];s.steps=n-k-1;s.phase='route'
+      note(s,'@'+s.turn+' 抵达'+map.fork+'，还剩 '+s.steps+' 步')
+      return
+    }
+  }
+  const route=journey(map,s,p.at,n,via)
+  if(via){
+    requireThat(crossing(map,s,p.at)&&p.cash>=route.cost,'无法使用这条路线')
+    p.cash-=route.cost
+    note(s,'@'+s.turn+' 经'+map.fork+'前往'+board[route.track[0]].name+'，费用 '+money(route.cost))
+  }
+  s.track=route.track
+  if(route.slide)note(s,board[route.stop].name+' · '+(route.slide>0?'前进':'后退')+Math.abs(route.slide)+' 格')
+  if(route.payroll)payroll(s,p)
+  p.at=route.to
   const b=board[p.at],l=s.lands[p.at]
   note(s,'@'+s.turn+' 到达'+b.name)
   s.phase='end'
   if(b.price){
-    if(!l.owner)s.phase='purchase'
+    if(!l.owner){
+      if(s.map==='park'&&p.cash>=b.price)acquire(s,s.turn,p.at,b.price)
+      else s.phase='purchase'
+    }
     else if(l.owner===s.turn){
       if(b.kind==='lot'&&s.track.length)s.buildAt=p.at
     }else if(!l.mortgaged){
@@ -210,20 +262,28 @@ function move(s,n,special=false){
       if(b.kind==='utility')s.phase='utility'
       else requestRent(s)
     }
-  }else if(b.kind==='tax')charge(s,b.amount,0,b.name)
+  }else if(b.kind==='feature')stop(s,b,p)
+  else if(b.kind==='tax')charge(s,b.amount,0,b.name)
   else if(b.kind==='arrest')imprison(s)
   else if(b.kind==='jail')note(s,'@'+s.turn+' 仅探监，行动不受影响')
   else if(b.kind==='parking')note(s,'免费停车，无需付款')
   else if(decks[b.kind]){
     s.card=s.deck[b.kind].shift()
     s.phase='card'
-    note(s,b.name+' · '+cards[s.card].title)
+    note(s,b.name+' · '+map.cards[s.card].title)
   }
 }
+function payroll(s,p){
+  const {salary}=mapOf(s)
+  p.cash+=salary
+  note(s,'@'+s.turn+' 在市政厅领取 '+money(salary))
+  supplyGoods(s,p,s.map==='metro'?1:2)
+}
 function discard(s,i){
-  s.deck[cards[i].deck].push(i)
+  s.deck[mapOf(s).cards[i].deck].push(i)
 }
 function resolve(s,target){
+  const {board,cards}=mapOf(s)
   const choices=targets(s)
   requireThat(choices?.length?choices.includes(target):target===undefined,'请选择当前卡片允许的目标')
   const i=s.card,c=cards[i],p=player(s,s.turn)
@@ -239,18 +299,21 @@ function resolve(s,target){
   else if(c.house)repair(s,c)
   else if(c.each)payEach(s,c)
   else if(c.nearest){
-    const route=path(p.at,board.length)
+    const route=path(p.at,board.length,s)
     const steps=route.findIndex(i=>board[i].kind===c.nearest)+1
     requireThat(steps>0,'找不到对应的车站或公用事业')
-    move(s,steps,true)
-  }else move(s,c.steps??(c.to-p.at+board.length)%board.length)
+    move(s,steps,{special:true,direct:true})
+  }else move(s,c.steps??(c.to-p.at+board.length)%board.length,{direct:true})
 }
 function acquire(s,seat,at,price){
+  const {board}=mapOf(s)
   requireThat(!s.lands[at].owner&&player(s,seat).cash>=price,'余额不足或地块已售')
   player(s,seat).cash-=price;s.lands[at].owner=seat
+  if(['farm','island'].includes(s.map))supplyGoods(s,player(s,seat),1)
   note(s,'@'+seat+' 以 '+money(price)+' 购得'+board[at].name)
 }
 function auction(s,queue,resume='end'){
+  const {board}=mapOf(s)
   if(!queue.length){s.auction=null;s.phase=resume;return}
   const [at,...rest]=queue
   s.phase='auction'
@@ -259,6 +322,7 @@ function auction(s,queue,resume='end'){
   rotate(s,s.turn)
 }
 function rotate(s,after){
+  const {board}=mapOf(s)
   const a=s.auction
   const candidate=clockwise(s,after).find(p=>canBid(s,p.seat))
   if(candidate){a.next=candidate.seat;return}
@@ -279,6 +343,7 @@ function bid(s,seat,a){
   rotate(s,seat)
 }
 function transferCost(s,lots,redeem=[]){
+  const {board}=mapOf(s)
   requireThat(new Set(redeem).size===redeem.length&&redeem.every(i=>lots.includes(i)&&s.lands[i].mortgaged),'赎回地块不符')
   return lots.reduce((v,i)=>v+(s.lands[i].mortgaged?(redeem.includes(i)?board[i].redeem:board[i].interest):0),0)
 }
@@ -319,6 +384,7 @@ function respond(s,seat,a){
   if(s.debt)settle(s)
 }
 function manage(s,seat,a){
+  const {board}=mapOf(s)
   const {at:i,type}=a,p=player(s,seat),l=s.lands[i],b=board[i]
   const control=controls(s,seat,i)
   requireThat(control[type],type==='build'?'须在本次停留的自有普通地块上建设，每次限一层。请检查抵押、余额与库存。':'该地块不符合操作条件')
@@ -339,6 +405,7 @@ function resumeInheritance(s){
   else s.phase='roll'
 }
 function inherit(s,seat,type){
+  const {board}=mapOf(s)
   requireThat(seat===s.inherit.seat&&['repay','keep'].includes(type),'请由接收人处理抵押地契')
   const p=player(s,seat),at=s.inherit.lots[0],b=board[at]
   if(type==='repay'){
@@ -353,6 +420,7 @@ function inherit(s,seat,type){
   }
 }
 function eliminate(s){
+  const {board}=mapOf(s)
   const {debtor,to,amount,resume}=s.debt
   requireThat(liquid(s,debtor)<amount,'仍有可变现资产，请先筹款')
   const p=player(s,debtor),properties=titles(s,debtor)
@@ -377,6 +445,11 @@ function eliminate(s){
   s.debt=null;s.inherit=null
   if(debtor===s.turn){delete s.collection;s.doubles=0}
   const survivors=living(s)
+  if(s.map==='park'&&survivors.length>1){
+    delete s.collection
+    s.ending='bankruptcy'
+    return
+  }
   if(survivors.length===1){
     delete s.collection
     s.phase='finished';s.winner=survivors[0].seat;s.winners=[s.winner]
@@ -393,6 +466,8 @@ function eliminate(s){
   }else if(s.collection)collectNext(s)
 }
 function reduce(s,{seat,action:a},toss){
+  const {board}=mapOf(s)
+  requireThat([a.at,...a.give??[],...a.take??[],...a.redeem??[]].every(i=>i===undefined||i<board.length),'地块超出本局地图')
   const p=player(s,seat)
   requireThat(p&&!p.out&&!s.winner,'该席位不能操作')
   // Public cosmetic changes advance the SDK window, never the movement serial.
@@ -417,9 +492,46 @@ function reduce(s,{seat,action:a},toss){
   }
   requireThat(activeSeat(s)===seat,'还没轮到你')
   switch(s.phase+'/'+a.type){
-    case 'mode/start':
-      s.limit=a.limit;s.chooser=null;s.phase='roll'
-      note(s,(s.limit?'限期 '+s.limit+' 轮':'经典破产制')+' · @'+s.turn+' 先行')
+    case 'mode/selectMap':
+    case 'mode/start':{
+      s.map=a.map??s.map??'city'
+      const map=mapOf(s)
+      s.lands=map.board.map(()=>({owner:null,mortgaged:false,level:0}))
+      for(const stat of s.players){
+        stat.at=map.START;stat.cash=map.initial
+        delete stat.cargo;delete stat.floors
+        if(supply(s))stat.cargo=s.map==='farm'?2:1
+        if(s.map==='island')stat.floors=0
+      }
+      if(a.type==='selectMap')break
+      if(s.map!=='city')s.deck={news:newDeck('news',map.cards),fund:newDeck('fund',map.cards)}
+      note(s,map.name+' · 每人领取 '+money(map.initial))
+      s.limit=a.limit||(s.map==='park'?12:0);s.chooser=null;s.phase='roll'
+      note(s,winRule(s)+' · @'+s.turn+' 先行')
+      break
+    }
+    case 'route/route':{
+      const n=s.steps
+      delete s.steps
+      move(s,n,{direct:true,via:a.via})
+      break
+    }
+    case 'roll/ticket':
+      requireThat(s.map==='metro'&&mayUse(s,p),'无法使用定程票')
+      p.cargo--;s.dice=null;s.doubles=0
+      note(s,'@'+seat+' 使用定程票走 '+a.steps+' 格')
+      move(s,a.steps);break
+    case 'end/sellCrop':{
+      requireThat(s.map==='farm'&&mayUse(s,p),'没有可售麦穗')
+      const gain=p.cargo*harvest(s)
+      note(s,'@'+seat+' 卖出 '+p.cargo+' 篮麦穗，获得 '+money(gain))
+      p.cash+=gain;p.cargo=0;break
+    }
+    case 'end/raiseTower':
+      requireThat(s.map==='island'&&mayUse(s,p),'本回合无法建造灯塔')
+      p.cargo-=3;p.cash-=40;p.floors++;p.builtOn=s.turns
+      note(s,'@'+seat+' 交付三石和 ¥40，建成灯塔第 '+floors(s)+' 层')
+      if(floors(s)>=goal(s))s.ending='tower'
       break
     case 'roll/roll':roll(s,toss());break
     case 'end/roll':
@@ -463,18 +575,19 @@ function reduce(s,{seat,action:a},toss){
 }
 // Resolve the last turn's auctions and inheritance before comparing assets.
 function finish(s){
-  if(s.closing&&s.phase==='roll'&&!s.debt&&!s.auction&&!s.inherit&&!s.collection){
+  if(s.ending||s.closing&&s.phase==='roll'&&!s.debt&&!s.auction&&!s.inherit&&!s.collection){
+    if(s.closing&&wealthRace(s))s.ending='wealth'
     const order=ranking(s)
     s.winners=order.filter(row=>row.total===order[0].total).map(row=>row.seat)
     s.winner=s.winners[0] // UI cursor only. Every tied player receives the win.
     s.phase='finished'
-    note(s,'第 '+s.limit+' 轮结束，'+s.winners.map(id=>'@'+id).join('、')+' 总资产最高 '+money(order[0].total))
+    note(s,(s.ending==='tower'?'灯塔封顶':s.ending==='wealth'?'资产达到 ¥5,000':s.ending?'首次破产':'第 '+s.limit+' 轮结束')+'，'+s.winners.map(id=>'@'+id).join('、')+' 总资产最高 '+money(order[0].total))
   }
   return s.winner?{scores:s.players.map(p=>Number(s.winners.includes(p.seat)))}:{}
 }
 // The production worker never accepts dice from an action or a projected view.
 export function createDriver(toss=throwDice){
   return {bot:decide,min:2,max:6,action,view,setup,reduce(state,cmd){reduce(state,cmd,toss);return finish(state)},
-    project({deck,collection,remaining,closing,...s}){return {...s,players:s.players.map(p=>({role:roleIds[0],...p})),actor:activeSeat(s)}}}
+    project({deck,collection,remaining,closing,...s}){return {map:'city',...s,players:s.players.map(p=>({role:roleIds[0],...p})),actor:activeSeat(s)}}}
 }
 export default createDriver()

@@ -1,17 +1,20 @@
+import {journey} from './atlas.js'
+import {mayUse,harvest,stopInfo} from './maps.js'
 import {targets} from './events.js'
-import {board,cards,roadLots,roadEvent,buildingBlock,groups,player,titles,controls,liquid,settings,canBid,canOperate,canOffer,rent,transferable} from './table.js'
+import {mapOf,roadEvent,buildingBlock,player,titles,controls,liquid,settings,canBid,canOperate,canOffer,rent,transferable} from './table.js'
 
 // The only dynamic input is a projected table. Card order and dice are never sampled.
-const family=i=>groups[board[i].g]
-const missing=(s,seat,i)=>family(i).filter(j=>s.lands[j].owner!==seat)
-const completes=(s,seat,i)=>family(i).every(j=>j===i||s.lands[j].owner===seat)
+const family=(s,i)=>mapOf(s).groups[mapOf(s).board[i].g]
+const missing=(s,seat,i)=>family(s,i).filter(j=>s.lands[j].owner!==seat)
+const completes=(s,seat,i)=>family(s,i).every(j=>j===i||s.lands[j].owner===seat)
 const reserve=(s,seat)=>{
   const threats=s.lands.map((l,i)=>l.owner&&l.owner!==seat?rent(s,i,7):0)
   return Math.max(100,Math.min(320,Math.round(Math.max(...threats)*.65)))
 }
 function worth(s,seat,i){
+  const {board}=mapOf(s)
   const b=board[i]
-  const count=family(i).length-missing(s,seat,i).length
+  const count=family(s,i).length-missing(s,seat,i).length
   const block=s.players.some(p=>!p.out&&p.seat!==seat&&completes(s,p.seat,i))
   return Math.round(b.price*(completes(s,seat,i)?1.8:block?1.25:1+count*.14))
 }
@@ -25,10 +28,12 @@ function bid(s,p){
   return {type:'bid',price}
 }
 function yieldGain(s,i){
+  const {board}=mapOf(s)
   return board[i].rents[s.lands[i].level+1]-rent(s,i)
 }
 // Only public holdings and projected rents inform event choices.
 export function eventAction(s){
+  const {board,cards,roadLots}=mapOf(s)
   const c=cards[s.card],options=targets(s,c)
   if(!options?.length)return {type:'reveal'}
   const impact=i=>{
@@ -50,6 +55,7 @@ export function eventAction(s){
   return {type:'reveal',target:options.sort((a,b)=>impact(b)-impact(a))[0]}
 }
 function invest(s,p){
+  const {board}=mapOf(s)
   const budget=p.cash-reserve(s,p.seat)
   const options=[]
   for(const i of titles(s,p.seat)){
@@ -61,6 +67,7 @@ function invest(s,p){
   if(best)return {type:best.type,at:best.at}
 }
 function raiseCash(s,p){
+  const {board}=mapOf(s)
   if(liquid(s,p.seat)<s.debt.amount)return {type:'bankrupt'}
   // Prefer the smallest rent loss per unit of cash raised.
   const options=[]
@@ -74,6 +81,7 @@ function raiseCash(s,p){
   return {type,at}
 }
 function reply(s,p){
+  const {board}=mapOf(s)
   const t=s.trade
   if(!canOperate(s,t.by)||!canOperate(s,t.other))return {type:'decline'}
   const fees=t.give.reduce((v,i)=>v+(s.lands[i].mortgaged?board[i].interest:0),0)
@@ -84,6 +92,7 @@ function reply(s,p){
   return {type:net+gain>loss&&p.cash+net>=Math.min(p.cash,reserve(s,p.seat))?'accept':'decline'}
 }
 function offer(s,p){
+  const {board}=mapOf(s)
   if(s.offeredOn===s.turns||!canOffer(s,p.seat))return
   for(const i of titles(s,p.seat)){
     const rest=missing(s,p.seat,i)
@@ -97,11 +106,24 @@ function offer(s,p){
   }
 }
 
+// Evaluate only visible destinations, never the next card or roll.
+function landingValue(s,p,steps,via){
+  const map=mapOf(s)
+  const {to,cost,payroll}=journey(map,s,p.at,steps,via)
+  const b=map.board[to],l=s.lands[to]
+  const bonus=(payroll?map.salary:0)-cost
+  if(!b.price)return bonus+(stopInfo(s,b).cash??(b.kind==='arrest'?-150:b.amount?-b.amount:0))
+  if(l.owner===p.seat)return bonus+(!buildingBlock(s,to)?100:0)
+  if(l.owner)return bonus-rent(s,to,7)
+  return bonus+(p.cash+bonus>=b.price?worth(s,p.seat,to)*.32:0)
+}
 export function decide(s,seat){
+  const {board}=mapOf(s)
   if(s.actor!==seat||s.winner!==null)return null
   const p=player(s,seat)
   switch(s.phase){
     case 'mode':return {type:'start',limit:0}
+    case 'route':return {type:'route',via:landingValue(s,p,s.steps,true)>landingValue(s,p,s.steps,false)}
     case 'trade':return reply(s,p)
     case 'auction':return bid(s,p)
     case 'debt':return raiseCash(s,p)
@@ -122,8 +144,17 @@ export function decide(s,seat){
         if(p.passes.length)return {type:'useCard',card:p.passes[0]}
         if(p.cash>=settings.bail+reserve(s,seat)&&s.turns<30)return {type:'bail'}
       }
+      if(mayUse(s,p)){
+        const values=Array.from({length:6},(_,k)=>landingValue(s,p,k+1,false))
+        const best=Math.max(...values)
+        if(best>=70||p.cargo===2)return {type:'ticket',steps:values.indexOf(best)+1}
+      }
       return invest(s,p)??{type:'roll'}
     case 'end':
+      if(mayUse(s,p)){
+        if(s.map==='island')return {type:'raiseTower'}
+        if(harvest(s)===48||p.cash<300||p.cargo===8||s.round===s.limit)return {type:'sellCrop'}
+      }
       return invest(s,p)??offer(s,p)??{type:s.doubles?'roll':'end'}
     default:return null
   }

@@ -1,0 +1,36 @@
+async page=>{
+  if(new URL(page.url()).hostname!=='127.0.0.1')throw Error('仅限独立本地试玩桌')
+  const errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  const f=page.frameLocator('iframe'),field=s=>f.locator(s)
+  const pick=()=>f.getByRole('button',{name:'选地图',exact:true}).click()
+  const snap=async name=>{
+    await page.waitForTimeout(550)
+    await page.screenshot({path:'output/playwright/maps-'+name+'.png'})
+  }
+  await page.setViewportSize({width:1400,height:860})
+  await page.reload()
+  await pick()
+  await snap('picker')
+  for(const [id,count] of Object.entries({farm:32,tech:40,snow:36,island:44,dunes:34,lantern:38,park:28,metro:44,city:34})){
+    if(id!=='farm')await pick()
+    await field('[data-map="'+id+'"]').click()
+    await field('body[data-phase="mode"] .space[data-index="'+(count-1)+'"]').waitFor({state:'attached'})
+    await field('#actions .primary:enabled').waitFor()
+    await snap(id)
+    if(await field('.space').count()!==count)throw Error('地块数量 '+id)
+    if(id==='farm'||id==='tech'){
+      await field('#camera').click()
+      await page.waitForTimeout(950)
+      await snap(id+'-near')
+      await field('#camera').click()
+    }
+  }
+  await page.setViewportSize({width:390,height:844})
+  await pick()
+  await snap('phone-picker')
+  await field('[data-map="farm"]').click()
+  await snap('phone')
+  if(errors.length)throw Error(errors.join(' / '))
+  return {webgl:await field('#board').getAttribute('class'),errors}
+}
