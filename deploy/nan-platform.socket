@@ -1,0 +1,13 @@
+[Unit]
+Description=NanTrippleOne deployment requests from the lobby TLS proxy
+
+[Socket]
+ListenStream=/run/nan-platform.sock
+SocketMode=0600
+SocketUser=www-data
+Accept=yes
+MaxConnections=3
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -91,7 +91,16 @@ PR 检查记录候选 SHA-256 和语音、实时通道、机器人三项能力�
 
 平台变更独立构建、运行测试、检查模板和生产包。在站点源码根目录执行 `npm ci`、`npm run build`、`npm test`、`npm run production -- <唯一标签>`，得到 output/production-标签。CI 产物为 `platform-<commit>` 中的 platform.tgz。白名单见 [production.js](../tools/production.js)，仅入口 HTML、运行时脚本、精确匹配的构建资源、SDK、公开文档、迁移、管理工具、精简锁文件和校验清单。服务器执行 `sha256sum -c SHA256SUMS` 和 `npm ci --ignore-scripts --omit=dev`。运行依赖仅 ws 和 zod。平台版本单独审核和维护，游戏更新器没有替换平台的权限。
 
-**平台上线时间**。GitHub 工作流和评审规则从受保护的主线执行。修改网站前端、服务端或数据库时，合并只生成构建包。所有者明确批准目标提交和维护安排后，运维可在批准的窗口直接按下文核验、备份、切换运行包并检查健康。若使用 `site-schedule` 统一通知和释放旧局，要等下一轮六小时检查，再按人工流程切换。重新构建或触发游戏同步都不会部署平台。
+## 部署平台
+
+GitHub 工作流和评审规则从受保护的主线执行。平台合并只构建生产包。**所有者在 GitHub 发起，正式服务器执行**，无需等待六小时。游戏签名、同步和热更新仍走独立流程。
+
+1. 在 [Platform](https://github.com/infinityyf/NanTrippleOneTable/actions/workflows/verify.yml) 找到 main 成功的构建，确认提交和 `platform-<完整提交号>` 制品。复制网址 `/actions/runs/` 后的数字。若需要重建，选 Run workflow → main，只勾选平台构建，游戏留空。
+2. 仓库所有者进入 [部署平台](https://github.com/infinityyf/NanTrippleOneTable/actions/workflows/deploy-platform.yml) → Run workflow，使用 main，输入上一步的构建运行号。先选 `preview` 检查制品和副本启动，正式服务不切换。
+3. 核对摘要里的提交和哈希。再次发起时选 `idle` 或 `reconnect` 即批准该次精确部署。前者发现未关闭房间或对局即退出，后者允许短暂重连，保留房间、对局和存档。两者都不会清退玩家。需要全站通知和释放旧局时单独走 `site-schedule`，按钮与已排期的维护互斥。
+4. 查看运行摘要。只有 `deployed` 表示服务器已切换并验收，`current` 表示该版本已在运行，`verified` 是预检成功。检查公网首页、静态资源哈希、健康和游戏状态。请求超时时先核对当前版本和日志，避免重复切换。失败后使用新一次 Run workflow，不能重放旧任务。
+
+服务端只认可指定主线工作流、所有者数字身份、首次运行和短时 OIDC 签名。模式、构建号、提交、ZIP 摘要全部绑定。GitHub 运行时不检出代码，不保存生产登录密钥。主线若仅新增游戏目录改动，仍可使用平台文件树完全相同的成功构建。生产制品来自同仓库 main 的 Platform 工作流，禁止 PR 制品。数据库迁移、文件清单或依赖变化需要单独审核、隔离演练与手工部署。详见[主机安装和回退](../deploy/platform.md)。
 
 ## 人工签名和批准一款游戏
 
