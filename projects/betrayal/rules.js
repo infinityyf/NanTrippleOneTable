@@ -1,3 +1,6 @@
+import { activeUnit } from './engine/creatures.js'
+import { special } from './engine/quests.js'
+import { execute, offer } from './engine/reroll.js'
 import { z } from 'zod'
 import { bot } from './engine/bot.js'
 import { ensure } from './runtime.js'
@@ -89,7 +92,7 @@ export function legal(s, seat) {
     return actions
   }
   const h = s.h
-  if (s.phase === 'brief') {
+  if (s.phase === 'brief' && s.queue[0]?.type !== 'reroll') {
     if (!h.setup.includes(seat))
       add(
         '已读，进入作祟',
@@ -116,7 +119,8 @@ export function legal(s, seat) {
   const b = s.queue[0]
   if (b) {
     if (b.seat !== seat) return actions
-    if (b.type === 'place') placement(s, p, b, add)
+    if (b.type === 'reroll') offer(s, b, add, (tx) => dispatch(s, tx.seat, tx.id, tx))
+    else if (b.type === 'place') placement(s, p, b, add)
     else {
       decide(s, p, b, add)
       promptHaunt(s, p, b, add)
@@ -146,11 +150,24 @@ function reduce(s, { seat, action }) {
   const opt = legal(s, seat)[action.id]
   ensure(opt, 'INVALID', '请按当前步骤操作')
   s.serial++
-  opt.run()
-  if (s.phase === 'haunt' && !s.queue.length && !s.proposal && s.people[s.turn] && !s.people[s.turn].dead)
-    contact(s, s.people[s.turn])
-  drain(s)
+  dispatch(s, seat, action.id, undefined, opt)
   return s.result ? { scores: s.order.map((i) => Number(s.result.seats.includes(i))) } : {}
+}
+function dispatch(s, seat, id, tx, opt = legal(s, seat)[id]) {
+  ensure(opt, 'INVALID', '请按当前步骤操作')
+  if (s.queue[0]?.type === 'reroll') return opt.run()
+  execute(
+    s,
+    seat,
+    id,
+    () => {
+      opt.run()
+      if (s.phase === 'haunt' && !s.queue.length && !s.proposal && s.people[s.turn] && !s.people[s.turn].dead)
+        contact(s, s.people[s.turn])
+      drain(s)
+    },
+    tx,
+  )
 }
 function project(s, seat) {
   const p = s.people[seat],
@@ -167,9 +184,38 @@ function project(s, seat) {
       bag,
       track,
       dead,
-      at: invisible(s, q) && q !== p && !s.result ? null : at,
+      at: q.out ? null : invisible(s, q) && q !== p && !s.result ? null : at,
       status: [
         ...status,
+        ...(q.grab ? ['被抓住'] : []),
+        ...(q.corpse ? ['遗体'] : []),
+        ...(q.outside ? ['屋外'] : []),
+        ...(q.slime ? ['黏液人'] : []),
+        ...(q.plane ? ['已登机'] : []),
+        ...(q.boat ? ['划艇'] : []),
+        ...(q.spray ? ['除草喷剂'] : []),
+        ...(q.material ? ['原料 ×' + q.material] : []),
+        ...(q.age ? [q.age + ' 岁'] : []),
+        ...(q.paint ? ['颜料'] : []),
+        ...(q.wax ? ['蜡烛 ×' + q.wax] : []),
+        ...(q.silver ? ['银弹'] : []),
+        ...(q.wolf ? ['狼人'] : q.cursed ? ['被咬伤'] : []),
+        ...(q.frog ? ['青蛙'] : []),
+        ...(q.carried ? ['由 ' + q.carried + ' 号携带'] : []),
+        ...(q.root ? ['曼德拉草根'] : []),
+        ...(q.controlled ? ['受控'] : []),
+        ...(q.saved ? ['免疫控制'] : []),
+        ...(q.shield ? ['盾牌'] : []),
+        ...(q.mail ? ['古董盔甲'] : []),
+        ...(q.torch ? ['火把'] : []),
+        ...(h?.bones === q.seat ? ['骸骨'] : []),
+        ...(h?.n === 4 && h.revealer === q.seat
+          ? [...(!h.freed ? ['蛛网'] : []), ...(!h.eggs ? ['蜘蛛卵'] : [])]
+          : []),
+        ...(q.out ? ['已离场'] : []),
+        ...(q.chute ? ['降落伞'] : []),
+        ...(q.seals ? ['圣印 ×' + q.seals] : []),
+        ...(q.bomb ? ['定时炸弹'] : []),
         ...(q.timer ? [q.collar && !q.dead ? '项圈 ' + q.timer + ' 号' : '已解除项圈'] : []),
         ...(trap ? [trap.name] : []),
         ...(q.vaccine ? ['已接种'] : []),
@@ -192,19 +238,26 @@ function project(s, seat) {
         round: h.round,
         progress: h.progress,
         units: h.units,
+        active: s.phase === 'monster' ? (activeUnit(h) ?? null) : null,
+        origin: h.origin,
+        ...(p && s.bots.includes(p.seat) ? { passages: s.tunnels } : {}),
+        ...(p && !p.bad && h.n === 39 && h.heir ? { heir: h.heir } : {}),
+        used: h.used,
         mummy: h.mummy || null,
-        counters: h.counters,
+        counters: {
+          ...h.counters,
+          ...(h.offering ? { 祭品: h.offering } : {}),
+          ...(h.noise ? { 干扰: h.noise } : {}),
+          ...(h.ruined ? { 已毁颜料: h.ruined } : {}),
+        },
+        weapon: h.weapon,
+        ...(h.groom ? { groom: h.groom } : {}),
         herbs: h.herbs || 0,
         serum: h.serum || null,
         role: p ? (p.bad ? '叛徒' : '英雄') : '观众',
         tokens: p?.tokens || [],
         rules: handbook(s, p),
-        special:
-          p && h.n === 39 && !p.bad && h.heir
-            ? '继承人 · ' + h.heir + ' 号'
-            : p && h.n === 40 && p.bad && h.buried
-              ? '埋藏点 · ' + name(h.buried)
-              : '',
+        special: special(s, p),
       }
     : null
   return {

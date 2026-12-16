@@ -4,6 +4,9 @@ import game from '../rules.js'
 import { chart, reveal } from '../engine/haunts.js'
 import { take } from '../engine/core.js'
 import { bring } from '../engine/map.js'
+const rounds = Number(process.argv[2] || 140)
+assert.ok(Number.isInteger(rounds) && rounds > 0 && rounds <= 3000)
+const incomplete = []
 let actions = 0,
   finished = 0,
   natural = 0
@@ -29,6 +32,14 @@ for (let count = 3; count <= 6; count++)
       )
       game.reduce(s, { seat, action })
       actions++
+      if (actions % 11 === 1) s = JSON.parse(JSON.stringify(s))
+      if (!s.result && s.phase !== 'brief' && s.phase !== 'draft' && !s.queue.length && !s.proposal) {
+        const p = s.people[s.turn]
+        assert.ok(
+          (!p.dead && !p.out) || s.phase === 'monster',
+          'Invalid turn chapter ' + chapter + ' seat ' + s.turn,
+        )
+      }
     }
     for (const seat of seats) play(seat)
     const fresh = structuredClone(s)
@@ -43,7 +54,15 @@ for (let count = 3; count <= 6; count++)
     take(s, s.people[1], 'omen', id)
     reveal(s, chapter, 1)
     for (const seat of seats) play(seat)
-    for (let k = 0; k < 140 && !s.result; k++) play(s.queue[0]?.seat ?? s.turn)
+    for (let k = 0; k < rounds && !s.result; k++) play(s.queue[0]?.seat ?? s.turn)
     if (s.result) finished++
+    else incomplete.push(count + 'p-' + chapter)
   }
-console.log({ cases: 200, actions, naturalWithin125: natural, finishedWithin140: finished })
+console.log({
+  cases: 200,
+  actions,
+  naturalWithin125: natural,
+  rounds,
+  finished,
+  incomplete: rounds > 140 ? incomplete : incomplete.length,
+})

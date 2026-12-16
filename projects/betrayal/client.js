@@ -1,3 +1,4 @@
+import { art as cardIndex } from './catalog/art.js'
 import { connect } from './sdk/client.js'
 import host from '/config.js'
 import { C, K, R, labels, name, delta, tileURL } from './catalog/public.js'
@@ -130,7 +131,7 @@ function guide() {
         ['揭开预兆', '探索新房间时按标志抽牌。抽到预兆后结束回合，掷六骰总和低于已揭示预兆数才会触发作祟。'],
         [
           '阅读自己的剧本',
-          '请勿向其他阵营展示手册。本版有 7 个重点剧本提供专项自动步骤，其余按手册与桌面工具协作处理。辅助剧本的结算需全桌真人同意。',
+          '请勿向其他阵营展示手册。作祟后点开剧本查看本方目标和规则。任务、怪物和倒计时会随局面更新。标有“手册辅助”的剧本仍有例外需同桌裁定，使用桌面提议的结局须全桌真人确认。',
         ],
         ['对话与离席', '聊天面向全桌。作祟简报中的公开阵营分组语音由宿主提供。离席后请在房间有效期内返回。'],
       ].map(([a, b]) => div('paragraph', el('h3', '', a), el('p', '', b))),
@@ -249,6 +250,10 @@ function draft() {
     panel,
   )
 }
+function objectiveText(h) {
+  const i = h.rules.findIndex((r) => r.kind === 'heading' && /获胜条件|胜利条件|取胜条件/.test(r.text))
+  return i >= 0 ? h.rules[i + 1]?.text?.replace(/^……/, '') : ''
+}
 function handbook() {
   const h = d.scenario
   if (!h) return
@@ -257,6 +262,18 @@ function handbook() {
     div(
       'copy',
       div('flags', pill(h.role, 'red'), pill(h.manual ? '手册辅助' : '专项裁定')),
+      h.rules.length
+        ? div(
+            'mission-heading',
+            chapterArt(h),
+            objectiveText(h)
+              ? div('mission-summary', el('b', '', '本方目标'), el('p', '', objectiveText(h)))
+              : null,
+          )
+        : null,
+      h.manual && h.rules.length
+        ? el('p', 'muted', '如遇手册中尚未自动处理的规则，请与同桌确认后使用桌面工具。')
+        : null,
       h.special ? div('secret', h.special) : null,
       h.tokens.length ? div('secret', '你的暗标　' + h.tokens.join('　')) : null,
       h.rules.length
@@ -266,6 +283,102 @@ function handbook() {
     'handbook',
   )
 }
+function sprite([sheet, index], cls = '') {
+  const width = sheet === 'omens' ? 4 : 5
+  const artwork = img('detail/' + sheet + '.webp')
+  artwork.style.width = width * 100 + '%'
+  artwork.style.transform =
+    'translate(' + (-(index % width) * 100) / width + '%,' + (-Math.floor(index / width) * 100) / width + '%)'
+  return el('span', 'sprite ' + cls, artwork)
+}
+const monsterNames = [
+  '木乃伊',
+  '幽灵',
+  '女巫',
+  '猫',
+  '蜘蛛',
+  '狼人',
+  '外星人',
+  '藤蔓',
+  '女妖',
+  '提琴手',
+  '僵尸',
+  '幽影',
+  '邪教徒',
+  '巨龙',
+  '幽灵新娘',
+  '蝙蝠',
+  '老鼠',
+  '恶魔',
+  '吸血鬼',
+  '怪物',
+  '死神',
+  '刺客',
+  '蛇躯',
+  '娃娃',
+  '触手',
+]
+function chapterArt(h) {
+  const i = {
+    1: 0,
+    2: 1,
+    3: 2,
+    4: 4,
+    5: 5,
+    6: 6,
+    7: 7,
+    8: 8,
+    9: 9,
+    10: 10,
+    11: 11,
+    14: 12,
+    15: 13,
+    20: 14,
+    21: 10,
+    23: 24,
+    24: 15,
+    25: 23,
+    26: 16,
+    28: 17,
+    29: 19,
+    30: 18,
+    35: 3,
+    37: 20,
+    39: 21,
+    47: 22,
+  }[h.number]
+  return i != null && h.role !== '观众' ? sprite(['monsters', i], 'portrait-ink') : null
+}
+function tokenArt(notes, drops) {
+  const index = monsterNames.findLastIndex((item) =>
+    notes.some((note) =>
+      note
+        .replace(/^蛇头/, '蛇躯')
+        .replace(/^家猫/, '猫')
+        .replace(/^德古拉/, '吸血鬼')
+        .replace(/^火蝠/, '蝙蝠')
+        .startsWith(item),
+    ),
+  )
+  if (index !== -1) return sprite(['monsters', index], 'token-art')
+  const symbols = {
+    钥匙: ['omens', 13],
+    血清: ['items', 23],
+    线索: ['items', 22],
+    蛛网: ['events-b', 17],
+    骸骨: ['events-b', 8],
+    烟雾: ['events-b', 9],
+    滴水: ['events-a', 9],
+    壁橱: ['events-a', 4],
+    滑道: ['events-a', 23],
+    旋转墙: ['events-b', 2],
+    保险箱: ['events-a', 21],
+    秘密楼梯: ['events-b', 5],
+    秘密通道: ['events-b', 4],
+  }
+  const symbol = notes.map((n) => symbols[n]).find(Boolean) || cardIndex[drops[0]]
+  return symbol ? sprite(symbol, 'token-art') : null
+}
 function card(id) {
   const c = K[id]
   if (!c) return
@@ -273,7 +386,7 @@ function card(id) {
     c.name_zh,
     div(
       'card-view',
-      img('boot/cards_backs/card_back_' + c.type + '.webp'),
+      sprite(cardIndex[id], 'plate'),
       div(
         'copy',
         pill(labels[c.type]),
@@ -332,6 +445,30 @@ function inspect(t) {
       div('flags', pill(labels[t.floor]), pill(labels[r.symbol])),
       ...r.rules_zh.map((x) => el('p', '', x)),
       el('p', '', t.marks.join(' · ')),
+      ...(d.scenario?.units || [])
+        .filter((m) => m.at === t.id)
+        .map((m) =>
+          div(
+            'monster-summary',
+            tokenArt([m.label], []),
+            div(
+              'id',
+              el('b', '', m.label, m.stun ? ' · 眩晕' : m.stationary ? ' · 固定' : ''),
+              el(
+                'small',
+                '',
+                [
+                  m.speed ? '速度 ' + m.speed : '',
+                  m.might ? '力量 ' + m.might : '',
+                  m.sanity ? '理智 ' + m.sanity : '',
+                  m.knowledge ? '知识 ' + m.knowledge : '',
+                ]
+                  .filter(Boolean)
+                  .join('　'),
+              ),
+            ),
+          ),
+        ),
       ...t.drops.map((id) => btn(name(id), () => card(id), 'chip')),
     ),
   )
@@ -376,7 +513,7 @@ function brief() {
     div(
       'flags',
       btn([icon('book'), '阅读个人手册'], handbook, 'outlined'),
-      d.actions.length && v.canAct
+      d.ask == null && d.actions.length && v.canAct
         ? btn('已读，进入作祟', () => choose(d.actions[0]), 'gold')
         : el('span', 'muted', '已读 ' + d.players.filter((p) => p.read).length + ' / ' + d.players.length),
     ),
@@ -385,7 +522,8 @@ function brief() {
 let rotateIndex = 0,
   rotateRev = -1
 function mapView() {
-  const pos = d.phase === 'monster' ? d.scenario?.mummy?.at : player(v, d.turn)?.at || me?.at
+  const pos =
+    d.phase === 'monster' ? d.scenario?.mummy?.at || d.scenario?.active?.at : player(v, d.turn)?.at || me?.at
   const opts = v.canAct ? d.actions.filter((a) => a.tile) : []
   if (rotateRev !== d.rev || rotateIndex >= opts.length) {
     rotateIndex = 0
@@ -427,6 +565,7 @@ function mapView() {
     )
     const notes = [
       ...t.marks,
+      ...(t.parachutes ? ['降落伞 ×' + t.parachutes] : []),
       ...t.drops.map(name),
       ...(d.scenario?.units || []).filter((m) => m.at === t.id).map((m) => m.label + (m.stun ? '·晕' : '')),
     ]
@@ -438,6 +577,7 @@ function mapView() {
         el('span', 'symbol ' + r.symbol, { item: '物', omen: '兆', event: '事' }[r.symbol] || ''),
         tokens,
         el('small', 'marks', notes.join(' · ')),
+        tokenArt(notes, t.drops),
       ],
       () => {
         if (go && v.canAct) choose(go)
@@ -567,7 +707,7 @@ function journal() {
   )
 }
 function controls() {
-  if (d.phase === 'brief')
+  if (d.phase === 'brief' && d.ask == null)
     return div(
       'controls',
       el('h2', '', '等待同桌阅读'),
@@ -593,7 +733,9 @@ function controls() {
   const options = d.actions.filter((a) => a !== end)
   const groups = [...new Set(options.map((a) => a.group))]
   if (!groups.includes(selectedGroup))
-    selectedGroup = groups.find((g) => !['移动', '探索', '桌面'].includes(g)) || groups[0]
+    selectedGroup = groups.includes('任务')
+      ? '任务'
+      : groups.find((g) => !['移动', '探索', '桌面'].includes(g)) || groups[0]
   const last = d.last,
     roll = d.dice
   const status = !online
@@ -607,11 +749,14 @@ function controls() {
           : '等待 ' + human(v, actor)
   const prompt = d.proposal
     ? '提议胜者 · ' + winner(d.proposal.w)
-    : d.prompt || (d.phase === 'monster' ? '怪物行动' : human(v, actor) + ' 的回合')
+    : d.prompt ||
+      (d.phase === 'monster' ? (h.active?.label || '木乃伊') + ' · 怪物行动' : human(v, actor) + ' 的回合')
   const line = h
     ? [
         h.round ? '轮次 ' + h.round : '',
         h.progress ? '进度 ' + h.progress : '',
+        h.weapon ? '诅咒武器 · ' + name(h.weapon) : '',
+        h.groom ? '新郎 · ' + h.groom + ' 号' : '',
         h.herbs ? '草药 ' + h.herbs : '',
         ...Object.entries(h.counters).map(([k, n]) => k + ' ' + n),
       ]
@@ -620,7 +765,11 @@ function controls() {
     : ''
   return div(
     'controls',
-    div('heading', div('eyebrow', status), pill('剩余 ' + d.steps + ' 步')),
+    div(
+      'heading',
+      div('eyebrow', status),
+      pill('剩余 ' + (d.phase === 'monster' ? (h.active || h.mummy)?.steps || 0 : d.steps) + ' 步'),
+    ),
     el('h2', '', prompt),
     d.hint ? div('secret', d.hint) : null,
     h
@@ -631,6 +780,12 @@ function controls() {
         )
       : null,
     line ? el('p', 'muted', line) : null,
+    h && me && me.status.length
+      ? div(
+          'chips',
+          me.status.map((t) => pill(t)),
+        )
+      : null,
     !last && d.phase === 'explore'
       ? el(
           'p',
@@ -640,10 +795,10 @@ function controls() {
             : '等待同伴行动时，可切换楼层或点选人物查看物品和属性。',
         )
       : null,
-    last
+    last && (!h || last.no === d.rev)
       ? btn(
           [
-            img('boot/cards_backs/card_back_' + K[last.id].type + '.webp'),
+            sprite(cardIndex[last.id], 'miniature'),
             div(
               'id',
               el('small', '', human(v, last.seat) + ' · ' + labels[K[last.id].type]),

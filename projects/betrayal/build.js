@@ -32,7 +32,8 @@ function compactCatalog(platform) {
                 'traits',
                 'age',
                 'birthday',
-                ...(browser ? ['name_en', 'hobbies_zh'] : []),
+                'hobbies_zh',
+                ...(browser ? ['name_en'] : []),
               ]),
             ),
           }
@@ -47,7 +48,7 @@ function compactCatalog(platform) {
                 'is_starting_room',
                 ...(browser
                   ? ['rules_zh']
-                  : ['rules_raw', 'in_exploration_deck', 'allowed_floors', 'has_windows']),
+                  : ['rules_raw', 'in_exploration_deck', 'allowed_floors', 'has_windows', 'window_edges']),
               ]),
             ),
           }

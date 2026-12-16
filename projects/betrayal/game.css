@@ -838,10 +838,7 @@ button.active {
   color: var(--gold);
   background: #cb9c5521;
 }
-.card-link img {
-  width: 40px;
-  height: 51px;
-}
+
 .card-link svg {
   color: var(--quiet);
   margin-right: 6px;
@@ -991,11 +988,7 @@ dialog::backdrop {
   gap: 22px;
   align-items: flex-start;
 }
-.card-view img {
-  width: 22%;
-  border-radius: 5px;
-  transform: rotate(-3deg);
-}
+
 .entry {
   padding-bottom: 8px;
   border-bottom: 1px solid #ffffff12;
@@ -1424,5 +1417,131 @@ output:not(:empty),
   }
   .lock {
     margin-top: 13px;
+  }
+}
+.sprite {
+  display: block;
+  overflow: hidden;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  border: 1px solid #d3a56680;
+  box-shadow: 0 6px 18px #0004;
+  flex: none;
+}
+.sprite img {
+  max-width: none;
+  max-height: none;
+  height: auto;
+  object-fit: fill;
+  user-select: none;
+  pointer-events: none;
+}
+.plate {
+  width: min(38%, 190px);
+  border-radius: 12px;
+}
+.card-view .copy {
+  flex: 1;
+  min-width: 0;
+}
+.miniature {
+  width: 52px;
+}
+.token-art {
+  position: absolute;
+  bottom: 6px;
+  left: 4px;
+  width: 23%;
+  border-radius: 50%;
+}
+@media (max-width: 520px) {
+  .card-view {
+    flex-direction: column;
+    gap: 16px;
+  }
+  .plate {
+    width: 156px;
+    align-self: center;
+  }
+  .card-view .copy {
+    width: 100%;
+  }
+}
+.portrait-ink {
+  float: right;
+  width: clamp(78px, 23%, 150px);
+  margin: 10px 0 14px 18px;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 4px #161e25,
+    0 0 0 5px #be9860;
+}
+.mission-summary {
+  margin: 16px 0;
+  padding: 14px 16px;
+  border-left: 2px solid var(--gold);
+  background: #ba945712;
+}
+.mission-summary b {
+  color: var(--gold);
+  font-size: 14px;
+  letter-spacing: 0.12em;
+}
+.mission-summary p {
+  margin: 6px 0;
+}
+.monster-summary {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-top: 10px;
+}
+.monster-summary .token-art {
+  position: static;
+  width: 48px;
+}
+.faces {
+  flex-wrap: wrap;
+}
+.controls:has(.chapter) {
+  gap: 10px;
+}
+.controls:has(.chapter) .chapter {
+  min-height: 38px;
+}
+.controls .choices {
+  max-height: min(36vh, 320px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.controls .lock {
+  position: sticky;
+  bottom: 6px;
+  z-index: 1;
+}
+.mission-heading {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+.mission-heading .mission-summary {
+  flex: 1;
+  margin: 0;
+}
+.mission-heading .portrait-ink {
+  margin: 6px;
+}
+.mission-heading .mission-summary p {
+  line-height: 1.65;
+}
+@media (max-width: 520px) {
+  .mission-heading {
+    gap: 10px;
+  }
+  .mission-heading .mission-summary {
+    padding: 10px;
+  }
+  .mission-heading .portrait-ink {
+    width: 68px;
   }
 }

@@ -431,3 +431,526 @@ test('生日首席跨过 1 号位时只在完整一轮后递增轮数', () => {
   assert.equal(s.turn, 6)
   assert.equal(s.round, 2)
 })
+
+// Expansion regression fixtures use the same legal actions as the SDK. Serialise
+// between choices so an accidental closure or server-only object cannot mask a bug.
+import { gain, arrive } from './engine/core.js'
+import { dogRange } from './engine/items.js'
+import { art } from './catalog/art.js'
+import { startMonster } from './engine/haunts.js'
+const copy = (x) => JSON.parse(JSON.stringify(x))
+const first = (s, type) => {
+  assert.equal(s.queue[0]?.type, type)
+  return apply(s, s.queue[0].seat, () => true)
+}
+test('80 张插画逐卡映射且没有重复占用，五张图集可离线加载', () => {
+  assert.deepEqual(Object.keys(art).sort(), Object.keys(K).sort())
+  assert.equal(new Set(Object.values(art).map((a) => a.join('/'))).size, 80)
+  for (const [file, index] of [...Object.values(art), ['monsters', 24]]) {
+    assert.ok(Number.isInteger(index) && index >= 0 && index < (file === 'omens' ? 16 : 25))
+    assert.equal(readFileSync('resources/detail/' + file + '.webp').toString('ascii', 8, 12), 'WEBP')
+  }
+})
+test('重掷保持骰面，聊天、重连接续，旁观者不获取随机记录', () => {
+  let s = chapter(2),
+    i = s.turn
+  gain(s, s.people[i], 'rabbits_foot')
+  gain(s, s.people[i], 'lucky_stone')
+  apply(s, i, '知识检定')
+  const faces = copy(s.queue[0].faces)
+  assert.ok(faces.length > 1)
+  assert.equal(game.project(s, null).prompt, '')
+  assert.ok(!JSON.stringify(game.project(s, null)).includes('trace'))
+  for (const seat of s.order) if (seat !== i) assert.equal(legal(s, seat).length, 0)
+  game.reduce(s, { seat: i, action: { type: 'chat', text: '等一下' } })
+  s = copy(s)
+  apply(s, i, (a) => a.label.startsWith('兔脚'))
+  assert.deepEqual(s.dice.faces.slice(1), faces.slice(1))
+  assert.equal(s.chat[0].text, '等一下')
+  assert.equal(s.people[i].rabbit, s.turnNo)
+  apply(s, i, '知识检定')
+  assert.ok(!legal(s, i).some((a) => a.label.includes('兔脚')))
+  const second = copy(s.queue[0].faces)
+  apply(s, i, (a) => a.label.startsWith('○ 幸运石'))
+  apply(s, i, (a) => a.label.startsWith('○ 幸运石'))
+  s = copy(s)
+  apply(s, i, '弃幸运石，重掷 2 枚')
+  assert.deepEqual(s.dice.faces.slice(2), second.slice(2))
+  assert.ok(!s.people[i].bag.includes('lucky_stone'))
+  assert.equal(s.queue.length, 0)
+})
+test('狗沿门与楼梯送取物品，不走秘密通道，接收者确认后才移交', () => {
+  const s = open(),
+    p = s.people[s.turn],
+    q = Object.values(s.people).find((q) => q !== p)
+  q.at = 'foyer'
+  gain(s, p, 'dog')
+  gain(s, p, 'axe')
+  s.tunnels.push(['entrance_hall', 'basement_landing'])
+  assert.ok(!dogRange(s, p.at).includes('basement_landing'))
+  apply(s, p.seat, '狗 · 送出物品')
+  first(s, 'dogItem')
+  apply(s, p.seat, '送给 ' + q.seat + ' 号')
+  assert.ok(p.bag.includes('axe'))
+  assert.equal(s.queue[0].seat, q.seat)
+  first(s, 'trade')
+  assert.ok(q.bag.includes('axe') && !p.bag.includes('axe'))
+  assert.ok(!legal(s, p.seat).some((a) => a.label === '狗 · 送出物品'))
+})
+test('铃铛只向持有者靠近一间，不能引导自己穿墙', () => {
+  const s = chapter(2),
+    p = s.people[s.turn]
+  const q = Object.values(s.people).find((q) => !q.bad && q !== p)
+  q.at = 'grand_staircase'
+  gain(s, p, 'bell')
+  p.fixed = 6
+  apply(s, p.seat, (a) => a.label.includes('摇响铃铛'))
+  assert.equal(s.queue[0].seat, p.seat)
+  first(s, 'bell')
+  assert.equal(q.at, 'foyer')
+  assert.ok(!legal(s, p.seat).some((a) => a.label.includes('摇响铃铛')))
+})
+test('02 召唤前不能战斗，英雄安葬路线可以自动结算', () => {
+  const s = chapter(2),
+    p = s.people[s.turn]
+  assert.ok(!legal(s, p.seat).some((a) => a.group === '战斗'))
+  for (const [id, key] of [
+    ['pentagram_chamber', '降神会'],
+    ['attic', '寻找骸骨'],
+    ['crypt', '埋葬骸骨'],
+  ]) {
+    p.at = bring(s, id).id
+    begin(s, p)
+    p.fixed = 6
+    apply(s, p.seat, (a) => a.label.startsWith(key))
+  }
+  assert.deepEqual(s.result.seats, [3, 6])
+})
+test('04 三人蜘蛛玩家离场后继续控制怪物，被困者受保护', () => {
+  const s = chapter(4),
+    bad = s.people[s.h.traitor],
+    victim = s.people[1]
+  assert.ok(bad.dead)
+  adjust(s, victim, 'speed', -10)
+  assert.ok(!victim.dead && victim.track.speed === 1)
+  s.turn = bad.seat
+  assert.ok(startMonster(s, bad))
+  const a = legal(s, bad.seat)
+  assert.ok(a.length > 0 && !a.some((a) => a.label.endsWith('攻击 1 号')))
+  assert.ok(legal(s, victim.seat).length === 0)
+})
+test('06 受控者回合由外星人选择路径，抵达下一轮才登船', () => {
+  const s = chapter(6),
+    q = Object.values(s.people).find((q) => !q.bad)
+  q.at = 'foyer'
+  q.controlled = true
+  begin(s, q)
+  assert.equal(s.queue[0].seat, s.h.traitor)
+  first(s, 'control')
+  assert.equal(q.at, 'entrance_hall')
+  assert.ok(!q.out)
+  begin(s, q)
+  drain(s)
+  assert.ok(q.out)
+})
+test('08、11、38 全桌驱魔目标不能重复计数', () => {
+  for (const n of [8, 11, 38]) {
+    const s = chapter(n),
+      p = s.people[s.turn]
+    for (const id of ['chapel', 'library', 'research_laboratory']) {
+      p.at = bring(s, id).id
+      begin(s, p)
+      p.fixed = 8
+      apply(s, p.seat, (a) => a.label.startsWith('驱魔'))
+      if (!s.result) {
+        begin(s, p)
+        assert.ok(!legal(s, p.seat).some((a) => a.label.includes('驱魔') && a.label.includes(name(id))))
+      }
+    }
+    assert.equal(s.h.progress, 3)
+    assert.ok(s.result.seats.includes(p.seat))
+  }
+})
+test('25 娃娃位置仅向布置者显示，英雄只收到自己的提示', () => {
+  let s = chapter(25)
+  while (s.queue.length) first(s, 'doll')
+  s = copy(s)
+  const i = s.h.traitor,
+    secret = game.project(s, i).scenario.special
+  assert.ok(secret.includes(name(s.h.dolls[0].at)))
+  assert.equal(game.project(s, null).scenario.special, '')
+  for (const d of s.h.dolls) {
+    const view = game.project(s, d.who)
+    assert.ok(view.scenario.special && !view.scenario.special.includes(name(d.at)))
+    const p = s.people[d.who]
+    p.at = bring(s, d.at).id
+    begin(s, p)
+    p.fixed = 5
+    apply(s, d.who, (a) => a.label.includes('搜索娃娃'))
+    apply(s, d.who, '摧毁自己的娃娃')
+  }
+  assert.ok(!s.result.seats.includes(i))
+})
+test('31 收伞停止移动，跳伞只记录已逃脱的座位', () => {
+  const s = chapter(31),
+    p = s.people[s.turn]
+  p.at = bring(
+    s,
+    Object.keys(R).find((id) => R[id].symbol === 'omen' && R[id].allowed_floors.includes('upper')),
+    'upper',
+  ).id
+  assert.equal(R[p.at].symbol, 'omen')
+  p.fixed = 6
+  apply(s, p.seat, (a) => a.label.startsWith('寻找降落伞'))
+  assert.ok(p.chute && s.steps === 0)
+  p.at = 'entrance_hall'
+  begin(s, p)
+  p.fixed = 6
+  apply(s, p.seat, (a) => a.label.startsWith('跳伞'))
+  assert.deepEqual(s.result.seats, [p.seat])
+})
+test('37、39、40 对弈、秘密继承、掩埋与挖掘', () => {
+  const a = chapter(37)
+  first(a, 'chess')
+  for (const q of Object.values(a.people)) if (!q.bad) q.at = 'foyer'
+  begin(a, a.people[a.h.traitor])
+  apply(a, a.h.traitor, '结束回合')
+  assert.deepEqual(a.result.seats, [a.h.traitor])
+  const s = chapter(39)
+  first(s, 'heir')
+  while (s.queue.length) first(s, 'ambush')
+  const person = s.people[s.h.heir]
+  assert.ok(!person.bad)
+  assert.ok(!game.project(s, s.h.traitor).scenario.special.includes('继承人'))
+  assert.ok(game.project(s, person.seat).scenario.special.includes('继承人'))
+  person.at = 'statuary_corridor'
+  gain(s, person, 'spear')
+  gain(s, person, 'ring')
+  drain(s)
+  assert.ok(s.result.seats.includes(person.seat))
+  const b = chapter(40)
+  first(b, 'bury')
+  assert.equal(b.board.filter((t) => t.floor === 'basement').length, 5)
+  const p = b.people[b.turn]
+  assert.ok(!p.bad)
+  assert.equal(game.project(b, p.seat).scenario.special, '')
+  p.at = b.h.buried
+  p.fixed = 6
+  apply(b, p.seat, (a) => a.label.startsWith('搜索被埋者'))
+  for (let i = 0; i < 3; i++) {
+    begin(b, p)
+    p.fixed = 6
+    apply(b, p.seat, (a) => a.label.startsWith('挖掘'))
+  }
+  assert.ok(b.result.seats.includes(p.seat))
+})
+test('45 跨席协助需要同意，解除后不触发近距爆炸', () => {
+  const s = chapter(45),
+    p = s.people[s.turn],
+    q = Object.values(s.people).find((q) => !q.bad && q !== p)
+  p.track.knowledge = 8
+  p.fixed = 8
+  apply(s, p.seat, (a) => a.label.startsWith('协助'))
+  assert.equal(s.queue[0].seat, q.seat)
+  assert.ok(q.bomb)
+  apply(s, q.seat, '接受协助')
+  assert.ok(!q.bomb)
+  s.h.round = 1
+  q.at = 'upper_landing'
+  p.at = 'upper_landing'
+  arrive(s, q, room(s, 'foyer'))
+  assert.ok(!q.dead)
+  arrive(s, p, room(s, 'entrance_hall'))
+  assert.ok(p.dead && !s.people[s.h.traitor].dead)
+})
+
+test(
+  '成品在隔离进程处理每章作祟确认，确认前后与源码的可见内容一致',
+  { skip: !existsSync('dist/release.json') },
+  () => {
+    const packet = JSON.parse(readFileSync('dist/release.json'))
+    const job = (req) => {
+      const r = spawnSync(
+        process.execPath,
+        ['--permission', '--max-old-space-size=64', '--input-type=module', '-'],
+        {
+          input: 'globalThis.nanInput=' + JSON.stringify(req) + ';\n' + packet.worker,
+          timeout: 3500,
+          maxBuffer: 2 * 1024 * 1024,
+          env: { SystemRoot: process.env.SystemRoot || '' },
+          encoding: 'utf8',
+        },
+      )
+      assert.equal(r.status, 0, r.stderr?.slice(-500))
+      return JSON.parse(r.stdout)
+    }
+    for (let n = 1; n <= 50; n++) {
+      const s = open([1, 2, 4, 6])
+      const id = Object.keys(chart).find((i) => Object.values(chart[i]).includes(n))
+      const card = Object.keys(chart[id]).find((k) => chart[id][k] === n)
+      s.people[1].at = bring(s, id).id
+      s.decks.omen.splice(s.decks.omen.indexOf(card), 1)
+      gain(s, s.people[1], card)
+      reveal(s, n, 1)
+      for (const i of s.order.slice(0, -1)) apply(s, i, () => true)
+      const req = {
+        op: 'act',
+        seat: 6,
+        hostSeat: 1,
+        seats: s.order,
+        state: s,
+        action: { type: 'choose', rev: s.serial, id: 0 },
+      }
+      const packed = job(req)
+      assert.ok(!packed.error && packed.state.phase !== 'brief', 'chapter ' + n)
+      const expected = run(game, { ...req, op: 'project', state: packed.state })
+      assert.deepEqual(packed.views, copy(expected.views), 'views #' + n)
+      assert.deepEqual(packed.voice, expected.voice, 'voice #' + n)
+      assert.deepEqual(packed.views[0].scenario.rules, [])
+      if (!packed.state.result)
+        assert.ok(packed.views.filter((v) => v.actions.length > 0).length >= 1, 'playable #' + n)
+    }
+  },
+)
+test('14、17、19、20、29、32、33、36、44 的目标结算不依赖手工投票', () => {
+  for (const n of [14, 17, 19, 20, 29, 32, 33, 36, 44]) {
+    const s = chapter(n),
+      p = Object.values(s.people).find((q) => !q.bad)
+    const to = (id) => {
+      p.at = bring(s, id).id
+    }
+    const play = (label) => {
+      begin(s, p)
+      while (s.queue[0]?.type === 'trait') {
+        const i = s.queue[0].seat
+        apply(s, i, (a) => a.label.startsWith('力量'))
+      }
+      p.fixed = 8
+      apply(s, p.seat, (a) => a.label.startsWith(label))
+    }
+    for (const q of Object.values(s.people)) {
+      q.track.knowledge = 8
+      q.track.sanity = 8
+      q.track.might = 8
+    }
+    if (n === 14) {
+      p.at = links(s, 'pentagram_chamber')[0].to
+      s.h.progress = 2
+      p.paint = true
+      play('投掷颜料')
+    }
+    if (n === 17) {
+      p.wax = 1
+      s.h.progress = 1
+      play('点亮蜡烛')
+    }
+    if (n === 19) {
+      to('gallery')
+      s.h.progress = 1
+      p.paint = true
+      play('重绘肖像')
+    }
+    if (n === 20) {
+      p.at = 'chapel'
+      gain(s, p, 'ring')
+      p.corpse = true
+      drain(s)
+    }
+    if (n === 29) {
+      to('tower')
+      s.h.units[0].at = p.at
+      play('推落怪物')
+    }
+    if (n === 32) {
+      while (s.queue.length) first(s, 'trait')
+      to('organ_room')
+      gain(s, p, 'book')
+      gain(s, p, 'madman')
+      s.h.tunes = ['library', 'game_room', 'tower']
+      play('弹奏')
+    }
+    if (n === 33) {
+      to('chasm')
+      gain(s, p, 'book')
+      play('摧毁书')
+    }
+    if (n === 36) {
+      to('tower')
+      for (const q of Object.values(s.people)) if (!q.bad) q.at = p.at
+      p.boat = true
+      drain(s)
+    }
+    if (n === 44) {
+      to('gallery')
+      s.h.progress = 2
+      play('回春仪式')
+    }
+    assert.ok(s.result?.seats.includes(p.seat), 'hero wins #' + n)
+  }
+})
+test('46 受害者移动、47 蛇头探索与 49 号灵魂限制', () => {
+  const s = chapter(46),
+    p = s.people[s.turn]
+  p.at = s.h.units.find((m) => m.kind === '受害者').at
+  apply(s, p.seat, (a) => a.label.startsWith('带领受害者'))
+  assert.equal(s.queue[0].type, 'carryToken')
+  first(s, 'carryToken')
+  const r = chapter(47),
+    q = r.people[r.h.traitor]
+  r.turn = q.seat
+  startMonster(r, q)
+  const m = r.h.units[0]
+  m.steps = 1
+  const prior = r.board.length
+  apply(r, q.seat, (a) => a.group === '探索')
+  assert.equal(r.board.length, prior + 1)
+  assert.equal(r.h.progress, 1)
+  assert.equal(r.queue.length, 0)
+  const z = chapter(49)
+  assert.ok(!legal(z, z.turn).some((a) => a.group === '探索' || a.label.includes('力量攻击')))
+  assert.ok(legal(z, z.turn).some((a) => a.label.startsWith('攻击星界灵体')))
+})
+
+test('最后一人确认手册触发他人重掷时，重连后本人仍能决定', () => {
+  const s = chapter(32, false)
+  for (const q of Object.values(s.people)) gain(s, q, 'rabbits_foot')
+  for (const i of s.order) apply(s, i, (a) => a.group === '确认')
+  const b = s.queue[0]
+  assert.equal(b.type, 'reroll')
+  const restored = copy(s)
+  assert.ok(legal(restored, b.seat).some((a) => a.label === '接受原点数'))
+  for (const i of restored.order) if (i !== b.seat) assert.equal(legal(restored, i).length, 0)
+  apply(restored, b.seat, '接受原点数')
+  assert.equal(restored.phase, 'haunt')
+  assert.equal(restored.h.setup.length, s.order.length)
+})
+
+import { execute } from './engine/reroll.js'
+test('巨龙咬击的伤害按差值计算，仅持有古董盔甲时额外减五', () => {
+  for (const mail of [false, true]) {
+    const s = chapter(15),
+      b = s.people[s.h.traitor],
+      p = Object.values(s.people).find((p) => !p.bad)
+    if (mail) p.mail = true
+    s.turn = b.seat
+    startMonster(s, b)
+    const strike = legal(s, b.seat).find((a) => a.label.includes('攻击 ' + p.seat + ' 号'))
+    assert.ok(strike)
+    const trace = [...Array.from({ length: 8 }, () => [3, 2]), ...Array.from({ length: 8 }, () => [3, 0])]
+    execute(s, b.seat, strike.id, strike.run, { trace, choices: [] })
+    assert.equal(s.queue[0]?.type, 'hurt')
+    assert.equal(s.queue[0].seat, p.seat)
+    assert.equal(s.queue[0].n, mail ? 11 : 16)
+  }
+})
+
+test('39 号机器人把戒指交给同阵营继承人，叛徒和观众的投影均无继承人字段', () => {
+  const s = chapter(39)
+  while (s.queue.length) apply(s, s.queue[0].seat, () => true)
+  const other = Object.values(s.people).find((p) => !p.bad && p.seat !== s.h.heir)
+  s.bots = s.order
+  const heir = s.people[s.h.heir]
+  gain(s, other, 'ring')
+  begin(s, other)
+  const play = (i) => {
+    const view = game.project(lock(structuredClone(s)), i)
+    game.reduce(s, { seat: i, action: game.bot(view, i) })
+  }
+  for (const i of [null, s.h.traitor]) assert.equal(game.project(s, i).scenario.heir, undefined)
+  play(other.seat)
+  assert.equal(s.queue[0].seat, heir.seat)
+  play(heir.seat)
+  assert.ok(heir.bag.includes('ring'))
+  assert.ok(!other.bag.includes('ring'))
+})
+
+import { value } from './catalog/public.js'
+import { tile } from './engine/map.js'
+
+test('50 号超过 20 间候选房时将线索均匀分配各层，观众只能看见标记', () => {
+  const s = open()
+  const floors = ['basement', 'ground', 'upper']
+  const available = Object.values(R)
+    .filter((t) => t.symbol !== 'none')
+    .sort((a, b) => a.allowed_floors.length - b.allowed_floors.length)
+  for (const floor of floors) {
+    for (let i = 0; i < 7; i++) {
+      const index = available.findIndex((r) => r.allowed_floors.includes(floor))
+      assert.ok(index >= 0)
+      const [r] = available.splice(index, 1)
+      s.board.push(tile(r.id, floor, i + 3, 0))
+    }
+  }
+  reveal(s, 50, 1)
+  const marked = s.board.filter((r) => r.clue)
+  assert.equal(new Set(marked.map((r) => r.clue)).size, 20)
+  assert.deepEqual(floors.map((floor) => marked.filter((t) => t.floor === floor).length).sort(), [6, 7, 7])
+  assert.equal(game.project(s, null).board.filter((t) => t.marks.includes('线索')).length, 20)
+  assert.ok(game.project(s, null).board.every((t) => !('clue' in t)))
+})
+test('50 号空手玩家可被夺取线索，改选战斗伤害或转换伤害时属性至少为一', () => {
+  const s = chapter(50),
+    p = s.people[1],
+    q = s.people[3]
+  q.clues = [3]
+  q.track.speed = q.track.might = 1
+  begin(s, p)
+  const a = legal(s, 1).find((a) => a.label === '力量攻击 · 3 号')
+  assert.ok(a)
+  const trace = [
+    ...Array.from({ length: value(p, 'might') }, () => [3, 2]),
+    ...Array.from({ length: value(q, 'might') }, () => [3, 0]),
+  ]
+  execute(s, 1, a.id, a.run, { trace, choices: [] })
+  assert.equal(s.queue[0].type, 'steal')
+  const alt = copy(s)
+  apply(s, 1, '夺取线索 3')
+  assert.deepEqual(s.people[3].clues, [])
+  assert.deepEqual(s.people[1].clues, [3])
+  apply(alt, 1, (a) => a.label.startsWith('造成 '))
+  first(alt, 'hurt')
+  assert.equal(alt.people[3].dead, false)
+  gain(alt, alt.people[3], 'skull')
+  hurt(alt, alt.people[3], 3, true, '战斗')
+  apply(alt, 3, '头骨 · 改为身体伤害')
+  first(alt, 'hurt')
+  assert.equal(alt.people[3].dead, false)
+  hurt(alt, alt.people[3], 2)
+  first(alt, 'hurt')
+  assert.equal(alt.people[3].dead, true)
+})
+test('50 号机关盒成功时只拿取剩余线索，不等待不存在的选择', () => {
+  for (const count of [0, 1]) {
+    const s = chapter(50),
+      p = s.people[s.turn]
+    if (count) s.board[0].clue = 4
+    p.track.knowledge = 8
+    p.fixed = 5
+    s.queue.push({ type: 'box', seat: p.seat, id: p.at })
+    apply(s, p.seat, '尝试解开')
+    if (count) first(s, 'more')
+    assert.equal(s.queue.length, 0)
+    assert.equal(s.people[p.seat].clues.length, count)
+  }
+})
+test('50 号机器人依据已获得的书签前往图书馆，即使该房间标记已被拿走', () => {
+  const s = chapter(50),
+    p = s.people[1]
+  const t = bring(s, 'library', 'ground')
+  t.searched = true
+  p.at = links(s, t.id)[0].to
+  p.track.knowledge = 8
+  p.clues = [3, 9]
+  for (const q of Object.values(s.people)) if (q !== p) q.at = 'basement_landing'
+  s.bots = s.order
+  begin(s, p)
+  const move = game.bot(game.project(lock(copy(s)), 1), 1)
+  assert.equal(legal(s, 1).find((a) => a.id === move.id).to, t.id)
+  game.reduce(s, { seat: 1, action: move })
+  const search = game.bot(game.project(lock(copy(s)), 1), 1)
+  assert.ok(
+    legal(s, 1)
+      .find((a) => a.id === search.id)
+      .label.includes('搜索宝藏'),
+  )
+})

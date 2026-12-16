@@ -1,3 +1,6 @@
+import { clueBonus } from './treasure.js'
+import { value } from '../catalog/public.js'
+import { objective } from './strategy.js'
 import { choice } from './core.js'
 import { links, exits, room } from './map.js'
 
@@ -30,10 +33,6 @@ function destination(v, me) {
       if (me.bag.includes('holy_symbol'))
         return bad ? ['furnace_room', 'chasm', 'underground_lake'] : ['pentagram_chamber']
       return [...seeking('holy_symbol'), ...carrying('holy_symbol')]
-    case 22:
-      return bad
-        ? others.filter((q) => q.badge === '英雄').map((q) => q.at)
-        : ['library', 'research_laboratory', 'pentagram_chamber', 'crypt', 'chapel']
     case 34:
       return marked('钥匙')
     case 41:
@@ -44,36 +43,49 @@ function destination(v, me) {
       if (h.serum) return [others.find((q) => q.seat === h.serum)?.at]
       if (me.herbs || !h.progress) return ['research_laboratory']
       return ['conservatory', 'gardens']
-    case 50:
-      return marked('线索')
+    case 50: {
+      const searches = tiles.filter((t) => t.searched)
+      const expected = (t) => clueBonus(me, t) + value(me, 'knowledge')
+      const highest = Math.max(0, ...searches.map(expected))
+      const fresh = marked('线索')
+      if (highest >= 13 || !fresh.length)
+        return searches.filter((t) => expected(t) === highest).map((t) => t.id)
+      return fresh
+    }
     default:
-      return []
+      return objective(v, me)
   }
 }
 function movement(v, p) {
-  const board = { board: v.board, tunnels: [] },
-    here = v.phase === 'monster' ? v.scenario.mummy.at : p.at
-  const targets = new Set(destination(v, p).filter((id) => id && !room(board, id)?.gone && room(board, id)))
-  if (!targets.size) {
-    if (v.actions.some((a) => a.group === '探索')) return {}
-    for (const t of v.board) if (!t.gone && exits(board, t).length) targets.add(t.id)
+  const board = { board: v.board, tunnels: v.scenario?.passages || [] },
+    here = v.phase === 'monster' ? (v.scenario.mummy || v.scenario.active)?.at : p.at
+  const route = (targets) => {
+    const dist = new Map(targets.map((id) => [id, 0]))
+    for (const [id, n] of dist) {
+      if (id === here) break
+      for (const { to } of links(board, id)) if (!dist.has(to)) dist.set(to, n + 1)
+    }
+    return dist
   }
-  const dist = new Map([...targets].map((id) => [id, 0]))
-  for (const [id, n] of dist) {
-    if (id === here) break
-    for (const { to } of links(board, id)) if (!dist.has(to)) dist.set(to, n + 1)
-  }
-  return { dist, here }
+  const targets = destination(v, p).filter((id) => id && room(board, id) && !room(board, id).gone)
+  const dist = route(targets)
+  if (dist.has(here)) return { dist, here }
+  if (v.actions.some((a) => a.group === '探索')) return {}
+  // A visible target can be on a disconnected floor. Seek an accessible frontier instead.
+  const frontier = v.board.filter((t) => !t.gone && t.id !== here && exits(board, t).length)
+  return { dist: route(frontier.map((t) => t.id)), here }
 }
 export function bot(v, seat) {
   if (!v.actions.length) return null
   const me = v.players.find((p) => p.seat === seat)
   const { dist, here } = v.actions.some((a) => a.to) ? movement(v, me) : {}
+  const onGoal = dist?.get(here) === 0 && v.phase !== 'monster'
   const best = []
   let max = -Infinity
   for (const a of v.actions) {
     let score = a.rank ?? 0
-    if (a.group === '战斗' && me.track?.might <= 2) score -= 45
+    if (a.group === '战斗' && me.track?.might <= 2 && v.phase !== 'monster') score -= 45
+    if (a.to && dist?.get(here) === 0 && ['火蝠', '蝙蝠'].includes(v.scenario?.active?.kind)) score = 1
     if (a.to && dist?.has(a.to) && dist.get(a.to) < (dist.get(here) ?? Infinity)) score = 72
     if (
       dist?.get(here) === 0 &&
@@ -83,6 +95,21 @@ export function bot(v, seat) {
       a.group === '回合'
     )
       score = 62
+    if (
+      onGoal &&
+      v.scenario &&
+      [2, 4, 6, 13, 16, 19, 20, 24, 26, 31, 32, 33, 37, 40, 45, 48, 49].includes(v.scenario.number) &&
+      a.group === '回合'
+    )
+      score = Math.max(score, 63)
+    if (
+      onGoal &&
+      a.group === '回合' &&
+      v.scenario?.number === 39 &&
+      me.seat !== v.scenario.heir &&
+      (me.bag.includes('ring') || me.bag.includes('spear'))
+    )
+      score = 65
     if (a.group === '桌面') score = -100
     if (score > max) {
       max = score

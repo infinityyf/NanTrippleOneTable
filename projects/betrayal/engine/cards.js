@@ -1,3 +1,4 @@
+import { dog, bell, itemChoice } from './items.js'
 import { C, R, K, stats, name, value, labels } from '../catalog/public.js'
 import { room, links, bring, distances, locations, place } from './map.js'
 import {
@@ -36,12 +37,22 @@ function fall(s, floor) {
   return id ? bring(s, id, floor) : null
 }
 function assault(s, p) {
-  const diff = roll(s, 4, '突袭') - roll(s, value(p, 'might'), '力量防御')
+  const diff = roll(s, 4, '突袭') - roll(s, value(p, 'might'), '力量防御', 0, p)
   if (diff > 0) hurt(s, p, diff)
   return diff > 0
 }
 export function draw(s, p, type, id) {
   const h = s.h
+  if (p.frog || p.slime || (p.wolf && type !== 'event')) return
+  if (
+    h?.n === 4 &&
+    !p.bad &&
+    type === 'item' &&
+    !id &&
+    s.decks.item.includes('medical_kit') &&
+    !s.queue.some((b) => b.type === 'medkit')
+  )
+    return ask(s, p, 'medkit', '可改为寻找医疗包')
   if (type === 'omen' && h?.n === 1) {
     if (!p.bad && s.decks.omen.includes('book')) id = 'book'
     if (p.bad && ['ring', 'holy_symbol'].every((k) => s.decks.omen.includes(k))) id = 'ring'
@@ -93,7 +104,7 @@ function event(s, p, n) {
           .sort((x, y) => value(x, 'might') - value(y, 'might'))
         if (targets.length) {
           q = targets[0]
-          const d = roll(s, value(p, 'might'), '幻象攻击') - roll(s, value(q, 'might'), '防御')
+          const d = roll(s, value(p, 'might'), '幻象攻击', 0, p) - roll(s, value(q, 'might'), '防御', 0, q)
           hurt(s, d < 0 ? p : q, Math.abs(d))
         }
       }
@@ -130,14 +141,14 @@ function event(s, p, n) {
       break
     }
     case 8:
-      if (roll(s, 6, '不安的声响') >= s.omens) plus('sanity')
+      if (roll(s, 6, '不安的声响', 0, p) >= s.omens) plus('sanity')
       else hit(s, p, 1, true)
       break
     case 9:
       mark(t, '滴水')
       break
     case 10:
-      v = roll(s, t.id === 'chapel' ? 2 : 1, '脚步声')
+      v = roll(s, t.id === 'chapel' ? 2 : 1, '脚步声', 0, p)
       if (v >= 3) {
         const distancesFrom = distances(s, p.at)
         const nearest = a
@@ -235,7 +246,7 @@ function event(s, p, n) {
       if (test('knowledge') >= 5) plus('knowledge')
       break
     case 25:
-      v = roll(s, 2, '电话')
+      v = roll(s, 2, '电话', 0, p)
       if (v > 2) plus(v === 4 ? 'sanity' : 'knowledge')
       else hit(s, p, v ? 1 : 2, !!v)
       break
@@ -265,7 +276,7 @@ function event(s, p, n) {
       break
     case 29:
     case 30: {
-      v = n === 29 ? roll(s, 3, '通道出口') : 0
+      v = n === 29 ? roll(s, 3, '通道出口', 0, p) : 0
       const ids = s.board
         .filter(
           (r) =>
@@ -294,7 +305,7 @@ function event(s, p, n) {
     case 39:
       if (test('knowledge') >= 5) plus('knowledge')
       else {
-        v = roll(s, 3, '迷失者')
+        v = roll(s, 3, '迷失者', 0, p)
         moveTo(
           s,
           p,
@@ -344,6 +355,7 @@ function slide(s, p) {
   }
 }
 export function relocate(s, p, t, floor) {
+  if (s.h?.n === 31 && floor === 'basement') return
   const temp = { ...s, board: s.board.filter((r) => r !== t) }
   const options = locations(temp, t.id, floor)
   if (!options.length) {
@@ -354,11 +366,23 @@ export function relocate(s, p, t, floor) {
 }
 export function enter(s, p, t, fresh, d = -1) {
   arrive(s, p, t)
+  if (p.dead) return
   p.entry = d < 0 ? -1 : (d + 2) % 4
   if (fresh && R[t.id].symbol !== 'none') {
     s.steps = 0
-    draw(s, p, R[t.id].symbol)
+    if (
+      s.h?.n === 16 &&
+      !s.h.bombSite &&
+      !p.bad &&
+      t.floor === 'basement' &&
+      ['omen', 'event'].includes(R[t.id].symbol) &&
+      !s.h.units.some((m) => m.kind === '幻影')
+    ) {
+      s.h.duel = p.seat
+      s.attack = false
+    } else if (s.h?.n !== 35) draw(s, p, R[t.id].symbol)
   }
+  if (s.h?.n === 31 && ['coal_chute', 'collapsed_room'].includes(t.id)) return
   if (t.id === 'coal_chute') moveTo(s, p, 'basement_landing')
   if (t.id === 'collapsed_room' && fresh) {
     if (check(s, p, 'speed') < 5) collapse(s, p)
@@ -368,8 +392,16 @@ export function enter(s, p, t, fresh, d = -1) {
   if (here(s, p).some((q) => q.music && has(q, 'music_box')) && check(s, p, 'sanity') < 4) s.steps = 0
 }
 export function lift(s, p, t) {
+  if (
+    p.wolf ||
+    p.slime ||
+    (s.h?.n === 27 && t.marks.includes('黏液怪')) ||
+    s.h?.units.some((m) => m.kind === '藤蔓' && m.at === t.id)
+  )
+    return
+  if (s.h?.n === 45 && s.people[s.h.traitor].at === t.id) return
   s.used.push('lift')
-  const v = roll(s, 2, '神秘电梯')
+  const v = roll(s, 2, '神秘电梯', 0, p)
   if (!v) for (const q of here(s, p)) hit(s, q, 1)
   relocate(s, p, t, ['basement', 'basement', 'ground', 'upper', null][v])
 }
@@ -385,6 +417,7 @@ export function collapse(s, p) {
 
 // The queue contains plain data. Rebuilding all legal options from it also works after reconnect.
 export function decide(s, p, b, add) {
+  itemChoice(s, p, b, add)
   const option = (label, fn, meta = {}) =>
     add(
       label,
@@ -410,7 +443,8 @@ export function decide(s, p, b, add) {
         { rank: Math.min(p.track[keys[0]] - i, p.track[keys[1]] - j) },
       )
     }
-    if (b.mental && has(p, 'skull')) option('头骨 · 改为身体伤害', () => hurt(s, p, b.n, false))
+    if (b.mental && has(p, 'skull'))
+      option('头骨 · 改为身体伤害', () => hurt(s, p, b.n, false, b.safe ? '战斗' : '伤害'))
   } else if (b.type === 'trait') {
     for (const k of b.keys)
       option(stats[k] + (b.by > 0 ? ' +' : ' ') + b.by, () => adjust(s, p, k, b.by), {
@@ -487,7 +521,7 @@ export function decide(s, p, b, add) {
           ask(s, p, 'arrange', '依次选择放回顶部的牌', { key, rest: pile.slice(0, 3), picked: [] })
         })
     option('保留四骰结果', () => {
-      p.stored = roll(s, 4, '命中注定')
+      p.stored = roll(s, 4, '命中注定', 0, p)
     })
   } else if (b.type === 'arrange') {
     for (const id of b.rest)
@@ -505,11 +539,15 @@ export function decide(s, p, b, add) {
         })
   } else if (b.type === 'trade') {
     const q = s.people[b.from]
-    option('收下' + name(b.card), () => {
-      lose(s, q, b.card)
-      gain(s, p, b.card)
-      log(s, p.seat + ' 号收下了' + name(b.card))
-    })
+    option(
+      '收下' + name(b.card),
+      () => {
+        lose(s, q, b.card)
+        gain(s, p, b.card)
+        log(s, p.seat + ' 号收下了' + name(b.card))
+      },
+      { rank: s.h?.n === 39 && p.seat === s.h.heir && ['ring', 'spear'].includes(b.card) ? 110 : 0 },
+    )
     option('婉拒', () => {})
   } else if (b.type === 'heal') {
     for (const k of ['might', 'speed'])
@@ -526,12 +564,22 @@ export function decide(s, p, b, add) {
           option(q.seat + ' 号 → ' + name(edge.to), () => moveTo(s, q, edge.to))
   } else if (b.type === 'steal') {
     const q = s.people[b.from]
-    option('造成 ' + b.n + ' 点伤害', () => hurt(s, q, b.n, b.mental))
+    option('造成 ' + b.n + ' 点伤害', () => hurt(s, q, b.n, b.mental, '战斗'))
+    if (s.h?.n === 50)
+      for (const clue of q.clues)
+        option(
+          '夺取线索 ' + clue,
+          () => {
+            q.clues.splice(q.clues.indexOf(clue), 1)
+            p.clues.push(clue)
+          },
+          { rank: 85 },
+        )
     for (const id of q.bag)
       if (K[id].transfer.steal)
         option('夺取' + name(id), () => {
           lose(s, q, id)
-          gain(s, p, id)
+          if (!(s.h?.n === 40 && id === 'spirit_board')) gain(s, p, id)
           if (id === 'blood_dagger') hit(s, q, 2)
         })
   }
@@ -556,7 +604,7 @@ export function cards(s, p, add) {
         markId,
         '打开壁橱',
         () => {
-          const v = roll(s, 2, markId)
+          const v = roll(s, 2, markId, 0, p)
           if (v <= 1) erase(t, markId)
           draw(s, p, v === 4 ? 'item' : 'event')
         },
@@ -612,7 +660,7 @@ export function cards(s, p, add) {
       },
       80,
     )
-  for (const id of t.drops)
+  for (const id of s.h?.n === 49 && !p.bad ? [] : t.drops)
     if (!used(s, id))
       use(
         id,
@@ -629,6 +677,8 @@ export function cards(s, p, add) {
   for (const id of p.bag) {
     const title = name(id),
       activate = (fn, rank = 0, text = title) => use(id, text, fn, rank)
+    if (s.h?.n === 49 && !p.bad && K[id].transfer.trade) continue
+    if (id === 'spirit_board' && s.h?.n === 40) continue
     if (K[id].transfer.drop && !(s.h?.n === 9 && id === 'holy_symbol' && !p.bad)) {
       use(
         id,
@@ -645,28 +695,15 @@ export function cards(s, p, add) {
             id,
             '交给 ' + q.seat + ' 号 · ' + title,
             () => ask(s, q, 'trade', '来自 ' + p.seat + ' 号的赠予', { from: p.seat, card: id }),
-            -30,
+            s.h?.n === 39 && !p.bad && q.seat === s.h.heir && ['spear', 'ring'].includes(id) ? 107 : -30,
           )
     }
     if (id === 'spirit_board' && !s.moved && s.decks.room.length)
       activate(() => {
         p.hint = '下一块房间 · ' + name(s.decks.room[0])
       }, 15)
-    if (id === 'dog') {
-      const d = distances(s, p.at)
-      for (const u of s.board)
-        if (d[u.id] <= 6 && u !== t && !u.gone)
-          for (const a of u.drops)
-            if (K[a].type === 'item')
-              activate(
-                () => {
-                  u.drops.splice(u.drops.indexOf(a), 1)
-                  gain(s, p, a)
-                },
-                40,
-                '狗取回' + name(a),
-              )
-    }
+    if (id === 'dog' && s.h?.n !== 5) dog(s, p, activate)
+    if (id === 'bell' && s.h) activate(() => bell(s, p), 2, '摇响铃铛 · 理智 5+')
     if (id === 'mask')
       activate(
         () => {
@@ -679,7 +716,7 @@ export function cards(s, p, add) {
         0,
         p.mask ? '摘面具' : '戴面具',
       )
-    if (id === 'crystal_ball' && s.h)
+    if (id === 'crystal_ball' && s.h && s.h.n !== 23)
       activate(() => {
         const v = check(s, p, 'knowledge')
         if (v >= 4) ask(s, p, 'crystal', '指定牌堆顶部的卡')
@@ -755,7 +792,7 @@ export function cards(s, p, add) {
               )
     if (id === 'bottle' && s.h)
       activate(() => {
-        const v = roll(s, 3, title)
+        const v = roll(s, 3, title, 0, p)
         lose(s, p, id)
         if (v === 6) ask(s, p, 'go', '选择房间', { ids: s.board.filter((u) => !u.gone).map((u) => u.id) })
         else {
@@ -772,7 +809,7 @@ export function cards(s, p, add) {
       })
     if (id === 'dark_dice')
       activate(() => {
-        const v = roll(s, 3, title)
+        const v = roll(s, 3, title, 0, p)
         if (!v) {
           traits.forEach((k) => (p.track[k] = 1))
           lose(s, p, id)

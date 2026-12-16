@@ -57,7 +57,7 @@ const units = [
 ]
 export function table(s, p, add) {
   const h = s.h
-  if (!h.manual) return
+  if (!h.manual || s.bots.includes(p.seat)) return
   const cmd = (label, fn) => add(label, fn, '桌面', { rank: -99 })
   const t = room(s, p.at),
     token = units[h.n]
@@ -81,13 +81,14 @@ export function table(s, p, add) {
         log(s, '在' + name(t.id) + '放置' + k)
       })
   const choose = (title, kind, ids, labels = []) => ask(s, p, 'table', title, { kind, ids, labels })
-  if (h.units.length)
+  const editable = h.units.map((_, i) => i).filter((i) => !h.units[i].kind)
+  if (editable.length)
     cmd('移动、翻面或移除标记', () =>
       choose(
         '选择标记',
         'unit',
-        h.units.map((_, i) => i),
-        h.units.map((u) => u.label + ' · ' + name(u.at)),
+        editable,
+        editable.map((i) => h.units[i].label + ' · ' + name(h.units[i].at)),
       ),
     )
   cmd('按剧本移动', () =>

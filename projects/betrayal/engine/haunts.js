@@ -1,3 +1,33 @@
+import {
+  setupEncounter,
+  beginEncounter,
+  firstEncounter,
+  lateEncounter,
+  encounterOutcome,
+  encounterActions,
+  encounterDecision,
+} from './encounters.js'
+import {
+  extraSetup,
+  beginExtra,
+  firstExtra,
+  lateExtra,
+  resolveExtra,
+  chooseExtra,
+  ritualActions,
+} from './rituals.js'
+import { placeCreatures, updateTiles, hauntClock, startGroup, groupActions } from './creatures.js'
+import { morningMission, missionDecision, missionResults, missionActions, chooseRats } from './missions.js'
+import {
+  setupQuest,
+  beginQuest,
+  lateQuest,
+  questActions,
+  questOutcome,
+  questTiles,
+  questDecision,
+} from './quests.js'
+import { clueBonus } from './treasure.js'
 import { setupCollars, countdown, collarActions, collarDecision, putKey } from './collars.js'
 import table from '../catalog/haunt_chart.json' with { type: 'json' }
 import { chapters } from '../catalog/chapters.js'
@@ -127,8 +157,13 @@ export function reveal(s, n, seat) {
   }
   if (n === 50) {
     h.clues = shuffle(Array.from({ length: 20 }, (_, i) => i + 1))
-    const eligible = shuffle(s.board.filter((t) => R[t.id].symbol !== 'none'))
-    for (const t of eligible) clue(s, t)
+    const groups = shuffle(['upper', 'ground', 'basement']).map((floor) =>
+      shuffle(s.board.filter((t) => !t.gone && t.floor === floor && R[t.id].symbol !== 'none')),
+    )
+    // Deal one per available floor each pass, leaving unused tokens for later exploration.
+    while (h.clues.length && groups.some((group) => group.length)) {
+      for (const group of groups) if (group.length) clue(s, group.pop())
+    }
   }
   if (n === 34) {
     setupCollars(s)
@@ -137,8 +172,12 @@ export function reveal(s, n, seat) {
   if (n === 31) {
     h.counters['降落伞'] = Math.floor(s.order.length / 2)
   }
-  if (n === 12) h.units = all(s).map((p) => ({ label: p.seat + ' 号的镜像', at: 'entrance_hall', stun: false }))
   if (n === 33) h.extra = true
+  setupQuest(s)
+  placeCreatures(s)
+  extraSetup(s)
+  setupEncounter(s)
+  questTiles(s)
 }
 function clue(s, t) {
   if (s.h.clues.length && R[t.id].symbol !== 'none' && !t.searched) {
@@ -154,15 +193,22 @@ export function onNew(s, t) {
 export function beginHaunt(s) {
   const h = s.h
   s.phase = 'haunt'
+  beginExtra(s)
+  beginEncounter(s)
+  if (h.n === 26) chooseRats(s, s.order.length * 2)
   if (h.n === 41) ask(s, s.people[h.traitor], 'hide', '秘密选择藏身处')
   if (h.n === 1) ask(s, s.people[h.revealer], 'girl', '在同层安置女孩')
   if (h.n === 22) ask(s, s.people[h.traitor], 'abyss', '选择深渊起点')
   if (h.n === 39) ask(s, s.people[h.revealer], 'heir', '秘密指定另一位英雄为继承人')
+  beginQuest(s)
   if (h.n === 40) ask(s, s.people[h.traitor], 'bury', '暗中埋藏被困者')
 }
 export function newTurn(s, p) {
   const h = s.h
   if (!h) return
+  morningMission(s, p)
+  firstExtra(s, p)
+  firstEncounter(s, p)
   if (h.n === 9) {
     if (p.bad) {
       if (check(s, p, 'might') < 3) {
@@ -233,6 +279,10 @@ function serum(s, p) {
 }
 export function endHauntTurn(s, p) {
   const h = s.h
+  lateQuest(s, p)
+  lateExtra(s, p)
+  lateEncounter(s, p)
+  hauntClock(s, p)
   if (h.n === 34) countdown(s, p)
   if (
     h.n === 9 &&
@@ -278,6 +328,12 @@ export function outcome(s) {
   const alive = living(s),
     good = alive.filter((p) => !p.bad),
     bad = alive.filter((p) => p.bad)
+  questTiles(s)
+  updateTiles(s)
+  questOutcome(s, good, bad)
+  missionResults(s, good, bad)
+  resolveExtra(s, good, bad)
+  encounterOutcome(s, good, bad)
   if (h.n === 43) {
     if (alive.length && alive.every((p) => p.vaccine) && h.serum) victory(s, false, '所有生者已接种')
     else if (!good.length) finish(s, h.converted.slice(0, -1), '感染扩散 · 最后转化者落败')
@@ -338,23 +394,6 @@ function sink(s, b, t) {
     for (const q of living(s)) die(s, q)
   if (b.count > 1 && sinkOptions(s).length) s.queue.push({ ...b, count: b.count - 1 })
 }
-const cluePlaces = [
-  [],
-  ['catacombs'],
-  ['wine_cellar'],
-  ['library'],
-  ['dining_room'],
-  ['conservatory', 'underground_lake'],
-  ['crypt', 'chapel'],
-  ['attic', 'kitchen', 'storeroom', 'larder'],
-  [],
-  [],
-  ['research_laboratory', 'operating_laboratory'],
-  ['organ_room'],
-  ['game_room'],
-  ['statuary_corridor'],
-  ['furnace_room'],
-]
 function gainClue(s, p, r) {
   const n = r.clue
   delete r.clue
@@ -373,14 +412,7 @@ function anyDamage(s, p, n) {
 }
 function search(s, p, t, risk) {
   s.steps--
-  let extra = p.clues.length
-  for (const i of p.clues) {
-    if (i === 8 && t.floor === 'basement') extra += 4
-    if (i === 9) extra += 3
-    if (!cluePlaces[i]?.includes(t.id)) continue
-    extra +=
-      i <= 4 ? 7 : i <= 6 ? 6 : i === 7 ? 5 : value(p, i <= 12 ? 'knowledge' : i === 13 ? 'might' : 'sanity')
-  }
+  const extra = clueBonus(p, t)
   const v = check(s, p, 'knowledge') + extra + risk
   log(s, '搜寻总计 ' + v + ' 点')
   if (risk && v < 13) return die(s, p)
@@ -402,6 +434,10 @@ export function promptHaunt(s, p, b, add) {
       meta,
     )
   const open = s.board.filter((r) => !r.gone)
+  missionDecision(s, p, b, add)
+  chooseExtra(s, p, b, add)
+  encounterDecision(s, p, b, add)
+  questDecision(s, p, b, add)
   if (h?.n === 34) collarDecision(s, p, b, add)
   if (b.type === 'exchange') for (const i of b.ids) option(i + ' 号', () => exchange(s, p, s.people[i]))
   if (b.type === 'inject') {
@@ -455,8 +491,10 @@ export function promptHaunt(s, p, b, add) {
       )
   if (b.type === 'box') {
     option('尝试解开', () => {
-      if (check(s, p, 'knowledge') >= 5) ask(s, p, 'more', '拿取线索', { count: 2 })
-      else anyDamage(s, p, 4)
+      if (check(s, p, 'knowledge') >= 5) {
+        const count = Math.min(2, open.filter((r) => r.clue).length)
+        if (count) ask(s, p, 'more', '拿取线索', { count })
+      } else anyDamage(s, p, 4)
     })
     option('放回此处', () => {
       const r = room(s, b.id)
@@ -468,7 +506,7 @@ export function promptHaunt(s, p, b, add) {
     for (const r of open.filter((r) => r.clue))
       option(name(r.id), () => {
         gainClue(s, p, r)
-        if (b.count > 1) s.queue.push({ ...b, count: 1 })
+        if (b.count > 1 && open.some((t) => t.clue)) s.queue.push({ ...b, count: 1 })
       })
   if (b.type === 'mummyHit') {
     const q = s.people[b.target]
@@ -490,7 +528,8 @@ export function promptHaunt(s, p, b, add) {
   }
 }
 
-export function objectives(s, p, add) {
+export function objectives(s, p, add, end) {
+  questActions(s, p, add, end)
   const h = s.h,
     t = room(s, p.at),
     n = h.n
@@ -506,6 +545,9 @@ export function objectives(s, p, add) {
         { rank },
       )
   }
+  missionActions(s, p, add, task, end)
+  ritualActions(s, p, add, task)
+  encounterActions(s, p, add, task, end)
   if (n === 1) {
     const m = h.mummy
     if (!p.bad) {
@@ -554,9 +596,9 @@ export function objectives(s, p, add) {
     task('对抗琴声 · 理智 5+', () => {
       if (check(s, p, 'sanity') >= 5 && ++h.progress >= s.order.length) victory(s, false, '放逐黑暗提琴手')
     })
-  if (n === 22 && !p.bad) {
+  if ([8, 11, 22, 38].includes(n) && !p.bad) {
     for (const [k, ids] of [
-      ['sanity', ['chapel', 'crypt', 'pentagram_chamber', 'holy_symbol', 'ring']],
+      ['sanity', ['chapel', 'crypt', 'pentagram_chamber', 'holy_symbol', n === 8 ? 'spirit_board' : 'ring']],
       ['knowledge', ['library', 'research_laboratory', 'book', 'crystal_ball']],
     ]) {
       for (const id of ids)
@@ -565,7 +607,7 @@ export function objectives(s, p, add) {
             if (check(s, p, k) >= 5) {
               h.used.push(id)
               h.progress++
-              if (h.progress >= s.order.length) victory(s, false, '驱魔完成，房屋停止坍塌')
+              if (h.progress >= s.order.length) victory(s, false, '驱魔完成 · ' + chapters[n].title_zh)
             }
           })
     }
@@ -655,7 +697,7 @@ export function objectives(s, p, add) {
   if (n === 50) {
     if (t.searched && s.steps > 0) {
       add('搜索宝藏 · 知识检定', () => search(s, p, t, 0), '任务', {
-        rank: t.clue || p.clues.length > 4 ? 83 : 32,
+        rank: t.clue || clueBonus(p, t) + value(p, 'knowledge') >= 13 ? 83 : 19,
       })
       if (p.clues.includes(15) && (['tower', 'balcony'].includes(t.id) || R[t.id].has_windows))
         add('冒险搜寻 +6 · 不足 13 即死', () => search(s, p, t, 6), '任务')
@@ -680,6 +722,7 @@ export function objectives(s, p, add) {
   if (n === 34) collarActions(s, p, add)
 }
 export function monsterActions(s, p, add, end) {
+  if (s.h.n !== 1) return groupActions(s, p, add, end)
   const m = s.h.mummy
   const targets = living(s).filter((q) => !q.bad && q.at === m.at)
   if (m.steps > 0 && !m.hit) {
@@ -718,7 +761,8 @@ export function monsterActions(s, p, add, end) {
   if (!targets.length || m.hit) add('结束怪物回合', end, '回合', { rank: 10 })
 }
 export function startMonster(s, p) {
-  if (!p.bad || s.h?.n !== 1) return false
+  if ((!p.bad && s.h.n !== 12) || s.result) return false
+  if (s.h?.n !== 1) return startGroup(s, p)
   const m = s.h.mummy
   if (m.stun) {
     m.stun = false

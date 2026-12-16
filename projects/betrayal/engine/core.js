@@ -1,6 +1,7 @@
-import { randomInt } from 'node:crypto'
+import { random as randomInt, chooseFaces } from './reroll.js'
+
 import { C, K, name, stats, value } from '../catalog/public.js'
-import { room } from './map.js'
+import { room, nextTo } from './map.js'
 export const choice = (a) => (a.length ? a[randomInt(a.length)] : null)
 export function shuffle(a) {
   for (let i = a.length - 1; i > 0; i--) {
@@ -23,8 +24,9 @@ export function log(s, line) {
 export function ask(s, p, type, title, extra = {}) {
   s.queue.push({ seat: p.seat, type, title, ...extra })
 }
-export function roll(s, count, why, bonus = 0) {
+export function roll(s, count, why, bonus = 0, owner = null) {
   const faces = Array.from({ length: Math.max(0, count) }, () => randomInt(3))
+  chooseFaces(s, owner, faces, why, bonus)
   const total = faces.reduce((a, b) => a + b, 0) + bonus
   s.dice = { faces, total, why, bonus, no: s.serial }
   log(s, why + ' · ' + total + ' 点')
@@ -53,7 +55,7 @@ export function check(s, p, key, mod = 0, event = false) {
     log(s, reason + ' · 指定点数 ' + result)
     return result
   }
-  return roll(s, Math.min(8, Math.max(1, n)), reason, boost === 'adrenaline_shot' ? 4 : 0)
+  return roll(s, Math.min(8, Math.max(1, n)), reason, boost === 'adrenaline_shot' ? 4 : 0, p)
 }
 export function restore(p, keys = traits) {
   for (const k of keys) p.track[k] = Math.max(p.track[k], C[p.hero].traits[k].start_index)
@@ -72,6 +74,18 @@ export function convert(s, p) {
 export function die(s, p) {
   if (p.dead) return
   p.dead = true
+  p.diedTurn = s.turnNo
+  if (p.silver) {
+    mark(room(s, p.at), '银弹')
+    p.silver = false
+  }
+  if (p.paint) {
+    const t = room(s, p.at)
+    mark(t, '颜料')
+    t.paint = (t.paint || 0) + 1
+    p.paint = false
+  }
+  if (p.wolfBite && s.h?.n === 5) s.people[p.wolfBite].kill = true
   const tile = room(s, p.at)
   if (tile && !tile.gone) tile.drops.push(...p.bag.filter((id) => K[id]?.transfer.drop))
   p.bag = []
@@ -83,8 +97,13 @@ export function die(s, p) {
 }
 export function adjust(s, p, k, by) {
   if (p.dead || !by) return
+  if (s.h?.n === 42 && p.bad && by < 0 && s.h.statue !== p.at) return
+  if (s.h?.n === 19 && p.bad && by < 0 && p.at !== 'gallery') return
   const prior = p.track[k]
-  p.track[k] = Math.max(s.h ? 0 : 1, Math.min(8, prior + by))
+  p.track[k] = Math.max(
+    s.h && !p.wolf && !(s.h.n === 4 && !s.h.eggs && s.h.revealer === p.seat) ? 0 : 1,
+    Math.min(8, prior + by),
+  )
   if (prior !== p.track[k])
     log(s, p.seat + ' 号 ' + stats[k] + (by > 0 ? ' +' : ' −') + Math.abs(p.track[k] - prior) + ' 格')
   if (!p.track[k]) {
@@ -94,6 +113,13 @@ export function adjust(s, p, k, by) {
 }
 export function hurt(s, p, n, mental = false, source = '伤害') {
   if (p.dead) return
+  if (
+    (s.h?.n === 42 && p.bad) ||
+    (s.h?.n === 18 && p.bad && !mental) ||
+    (s.h?.n === 19 && p.bad && p.at !== 'gallery')
+  )
+    return
+  if (s.h?.n === 49 && !p.bad) mental = true
   if (!mental && has(p, 'armor') && n > 0) n--
   if (n > 0)
     ask(s, p, 'hurt', source + ' · 分配 ' + n + ' 点' + (mental ? '精神' : '身体') + '伤害', {
@@ -102,7 +128,8 @@ export function hurt(s, p, n, mental = false, source = '伤害') {
       safe: s.h?.n === 50 && source === '战斗',
     })
 }
-export const hit = (s, p, n, mental = false) => hurt(s, p, roll(s, n, mental ? '精神伤害' : '身体伤害'), mental)
+export const hit = (s, p, n, mental = false) =>
+  hurt(s, p, roll(s, n, mental ? '精神伤害' : '身体伤害', 0, p), mental)
 export function lose(s, p, id) {
   if (!has(p, id)) return
   p.bag.splice(p.bag.indexOf(id), 1)
@@ -167,6 +194,8 @@ export function take(s, p, type, id) {
 export function arrive(s, p, u) {
   p.at = u.id
   p.entry = -1
+  questEntry(s, p, u)
+  if (p.dead) return
   if (!invisible(s, p)) log(s, p.seat + ' 号来到' + name(p.at))
   if (u.drops.includes('girl') && s.h?.n === 1) {
     u.drops.splice(u.drops.indexOf('girl'), 1)
@@ -181,4 +210,30 @@ export function mark(r, k) {
 }
 export function erase(r, k) {
   r.marks = r.marks.filter((v) => v !== k)
+}
+
+export function blast(s, id, immune) {
+  log(s, name(id) + ' 的定时炸弹爆炸')
+  for (const p of living(s))
+    if (p.at === id && !(p.bad && immune)) {
+      p.bag = []
+      p.bomb = false
+      die(s, p)
+    }
+}
+export function questEntry(s, p, t) {
+  const h = s.h
+  if (!h) return
+  if (h.n === 19 && p.bad && t.id === 'gallery' && check(s, p, 'sanity') < 4) hit(s, p, 1, true)
+  if (p.bad) return
+  if (h.n === 45 && h.round && p.bomb) {
+    const bad = s.people[h.traitor]
+    if (!bad.dead && (bad.at === t.id || [0, 1, 2, 3].some((i) => nextTo(s, t, i)?.id === bad.at)))
+      blast(s, t.id, true)
+  }
+  if (h.n === 39 && !s.people[h.traitor].dead && h.ambush.includes(t.id))
+    ask(s, s.people[h.traitor], 'surprise', '刺客埋伏 · 是否偷袭 ' + p.seat + ' 号？', {
+      at: t.id,
+      victim: p.seat,
+    })
 }
