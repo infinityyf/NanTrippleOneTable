@@ -41,7 +41,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      actions: read
+      actions: write
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -73,3 +73,13 @@ jobs:
           path: ${{ runner.temp }}/verified-base.txt
           if-no-files-found: error
           retention-days: 30
+      # A bot-triggered CI can finish without a downstream workflow_run event.
+      # Dispatch only an immutable selector, never a verdict or a CI result.
+      - if: steps.update.outputs.updated != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.update.outputs.updated }}
+          PR_NUMBER: ${{ matrix.number }}
+        run: |
+          gh workflow run review.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f sync="$PR_NUMBER:$HEAD_SHA"

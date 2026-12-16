@@ -1,5 +1,6 @@
 // workflow_run uses this file from protected main. Only inspect Git objects and repository APIs.
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync } from 'node:fs'
+import { reviewEvent } from './review-event.mjs'
 import { fileURLToPath } from 'node:url'
 import { api, repo, git, str, pullScope, highRisk, decide, reviewBlocked } from './publish-policy.mjs'
 import { runItems } from './run-evidence.mjs'
@@ -127,7 +128,7 @@ async function evaluate(event) {
   return status('success', 'Codex and author policy verified')
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH)).workflow_run
+  const event = await reviewEvent(true)
   const ok = await evaluate(event)
   appendFileSync(process.env.GITHUB_OUTPUT, 'approved=' + ok + '\n')
 }

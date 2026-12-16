@@ -7,6 +7,7 @@ import test from 'node:test'
 import { pullScope, repo, scopes } from '../.github/publish-policy.mjs'
 import { readCodex } from '../.github/codex-review.mjs'
 import { synchronize, targets } from '../.github/sync-main.mjs'
+import { syncBuild } from '../.github/review-event.mjs'
 import { authorForSync, verifiedAuthor } from '../.github/trusted-review.mjs'
 
 const base = '1'.repeat(40),
@@ -261,4 +262,40 @@ test('An Actions actor cannot inherit trust without a protected sync for precise
     { head_repository: { full_name: 'fork/other' } },
   ])
     assert(!(await check(change)))
+})
+
+test('Resuming waits for approved CI and rejects replayed, changed or non-PR builds', async () => {
+  const selector = '82:' + head
+  const ok = {
+    ...run,
+    id: 11,
+    status: 'completed',
+    actor: { id: 41898282, type: 'Bot', login: 'github-actions[bot]' },
+  }
+  const simulate =
+    (builds, current = pr) =>
+    async (path, method) => {
+      assert.equal(method, undefined)
+      if (path === 'pulls/82') return current
+      assert.equal(path, 'actions/workflows/verify.yml/runs?event=pull_request&head_sha=' + head)
+      return { workflow_runs: [builds.shift()] }
+    }
+  const waiting = { ...ok, conclusion: 'action_required' }
+  const skip = async () => {}
+  assert.equal(await syncBuild(selector, base, simulate([waiting, ok]), skip, 2), ok)
+  await assert.rejects(syncBuild(selector, base, simulate([waiting])), /Missing successful/)
+  await assert.rejects(syncBuild('82:main', base, simulate([ok])), /Invalid/)
+  assert.equal(await syncBuild(selector, head, simulate([ok])), undefined)
+  assert.equal(await syncBuild(selector, base, simulate([ok], { ...pr, draft: true })), undefined)
+  assert.equal(await syncBuild(selector, base, simulate([{ ...ok, conclusion: 'failure' }])), undefined)
+  for (const patch of [
+    { head_sha: updated },
+    { actor: user },
+    { event: 'push' },
+    { head_branch: 'other' },
+    { path: 'other.yml' },
+    { head_repository: { full_name: 'fork/other' } },
+    { pull_requests: [{ number: 83 }] },
+  ])
+    await assert.rejects(syncBuild(selector, base, simulate([{ ...ok, ...patch }])), /Missing successful/)
 })
