@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
   <title>骗子酒馆 · Liar's Bar</title>
   <link rel="stylesheet" href="game.css">
 </head>
@@ -36,22 +36,27 @@
           <span class="voice-dot"></span>
           <span id="voice-label">语音</span>
         </button>
-        <button id="btn-grain" class="btn btn-etched" type="button" title="切换胶片颗粒强度">
-          <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2.5" width="12" height="11" rx="1"/><path d="M5 2.5v11M11 2.5v11M2 6h3M11 6h3M2 10h3M11 10h3"/></svg>
-          <span id="grain-label">胶片·重</span>
+        <button id="btn-menu" class="btn btn-etched menu-toggle" type="button" aria-expanded="false" title="菜单">
+          <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 4.2h11M2.5 8h11M2.5 11.8h11"/></svg>
         </button>
-        <button id="btn-mute" class="btn btn-etched" type="button" title="静音或恢复音效">
-          <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.5 6h2.8L9 3v10L5.3 10H2.5z"/><path d="M11.3 5.5a3.5 3.5 0 0 1 0 5M13.2 3.8a6 6 0 0 1 0 8.4"/></svg>
-          <span id="mute-label">音效</span>
-        </button>
-        <button id="btn-help" class="btn btn-etched" type="button" title="桌规与快捷键">
-          <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M3 2.5h10v11H3zM5.5 6h5M5.5 8.8h5M5.5 11.4h3"/></svg>
-          <span>桌规</span>
-        </button>
-        <button id="btn-back" class="btn btn-etched" type="button" title="返回好友房">
-          <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M6.5 3H3v10h3.5M9.5 5l3 3-3 3M6 8h6.5"/></svg>
-          <span>回房</span>
-        </button>
+        <div id="hud-tools" class="hud-tools">
+          <button id="btn-grain" class="btn btn-etched" type="button" title="切换胶片颗粒强度">
+            <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2.5" width="12" height="11" rx="1"/><path d="M5 2.5v11M11 2.5v11M2 6h3M11 6h3M2 10h3M11 10h3"/></svg>
+            <span id="grain-label">胶片·重</span>
+          </button>
+          <button id="btn-mute" class="btn btn-etched" type="button" title="静音或恢复音效">
+            <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.5 6h2.8L9 3v10L5.3 10H2.5z"/><path d="M11.3 5.5a3.5 3.5 0 0 1 0 5M13.2 3.8a6 6 0 0 1 0 8.4"/></svg>
+            <span id="mute-label">音效</span>
+          </button>
+          <button id="btn-help" class="btn btn-etched" type="button" title="桌规与快捷键">
+            <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M3 2.5h10v11H3zM5.5 6h5M5.5 8.8h5M5.5 11.4h3"/></svg>
+            <span>桌规</span>
+          </button>
+          <button id="btn-back" class="btn btn-etched" type="button" title="返回好友房">
+            <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M6.5 3H3v10h3.5M9.5 5l3 3-3 3M6 8h6.5"/></svg>
+            <span>回房</span>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -73,9 +78,9 @@
       </div>
 
       <div class="action-wrap">
+        <div id="touch-hint" class="touch-hint" hidden>← 左右滑动环顾对手 · 直接点击手牌 →</div>
         <div id="pile-count" class="pile-count" hidden></div>
         <div id="action-btns" class="action-btns"></div>
-        <div id="hand-strip" class="hand-strip" hidden></div>
       </div>
 
       <div class="chat-wrap">

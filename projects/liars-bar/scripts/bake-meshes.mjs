@@ -232,7 +232,12 @@ function packMesh(parsed, rig) {
     }
   }
   for (let ch = 0; ch < channels; ch++) {
-    for (let i = 0; i < vc; i++) buf[o++] = qVerts[i][ch]
+    let p = 0
+    for (let i = 0; i < vc; i++) {
+      const v = qVerts[i][ch]
+      buf[o++] = ch < 7 ? (v - p) & 255 : v
+      p = v
+    }
   }
   for (let i = 0; i < idxBytes.length; i++) buf[o++] = idxBytes[i]
   return { buf, vc, tc, boneHist }

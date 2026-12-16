@@ -35,7 +35,12 @@ export function createSceneState() {
     rouletteResultStartT: 0,
     muzzleFlashT: -10,
     muzzlePos: [0, 1.35, 0],
+    bloodBurstT: -10,
+    bloodOrigin: [0, 1.32, 0],
+    bloodDir: [0, 0.18, 1],
+    bloodBorn: new Map(),
     camShake: 0,
+    autoYaw: 0,
     handRects: [],
     seatAnchors: new Map(),
     lastVP: null,
@@ -65,6 +70,7 @@ export function buildFrame({
   camYaw,
   camPitch,
   camTilt,
+  userIdle,
   selectedCards,
   hoverCard,
   grainLevel,
@@ -83,6 +89,7 @@ export function buildFrame({
     scene.lastRevealSeq = view.reveal.seq
     scene.revealStartT = time
   }
+  if (view?.phase === 'setup') scene.bloodBorn.clear()
   if (view?.roulette && (view.roulette.seq !== scene.lastRouletteSeq || view.phase !== scene.roulettePhase)) {
     const prevPhase = scene.roulettePhase
     const prevActor = scene.rouletteActor
@@ -99,6 +106,22 @@ export function buildFrame({
         const slot = slotMap.get(view.roulette.actorSeat) ?? 2
         const sc = SLOT_COORDS[slot]
         scene.muzzlePos = [sc.x * 0.90, 1.32, sc.z * 0.90]
+        scene.bloodBurstT = time
+        scene.bloodBorn.set(view.roulette.actorSeat, time)
+        const bOrg = [
+          [0.04, 1.28, 0.96],
+          [-0.96, 1.32, 0.02],
+          [0.04, 1.32, -0.96],
+          [0.96, 1.32, -0.02],
+        ]
+        const bVec = [
+          [-0.68, 0.14, -0.72],
+          [0.76, 0.18, -0.62],
+          [0.48, 0.18, 0.86],
+          [-0.76, 0.18, 0.62],
+        ]
+        scene.bloodOrigin = bOrg[slot] || bOrg[2]
+        scene.bloodDir = bVec[slot] || bVec[2]
       }
     }
   } else if (!view?.roulette) {
@@ -133,18 +156,27 @@ export function buildFrame({
   ]
   const spotPower = (3.65 + lowTimePulse + Math.sin(time * 17.3) * 0.03) * (isDevil ? 1.2 : 1.0)
 
-  // First-person seated camera (framed directly to concept_scene_lighting!)
+  // First-person seated camera (adaptive portrait framing for mobile Option B!)
+  const pMob = isSpectator ? 0 : clamp((0.85 - aspect) / 0.40, 0, 1)
   let eye = [0, 1.46, 1.32]
   let target = [0, 1.12, -0.35]
   let up = [0, 1, 0]
+  let effYaw = camYaw
+  let effPitch = camPitch
   if (isSpectator) {
     const ang = camYaw * 0.85 + 0.46
     eye = [Math.sin(ang) * 2.18, 1.84 + camPitch * 0.42, Math.cos(ang) * 2.18]
     target = [0, 0.98, 0]
   } else {
-    let effYaw = camYaw
-    let effPitch = camPitch
     let zoom = 0
+    let glance = 0
+    if (pMob > 0.05 && userIdle && view?.phase === 'turn' && view.turnSeat !== mySeat) {
+      const tSlot = slotMap.get(view.turnSeat)
+      if (tSlot === 1) glance = -0.40
+      else if (tSlot === 3) glance = 0.40
+    }
+    scene.autoYaw = lerp(scene.autoYaw, glance, Math.min(1, dt * 3.5))
+    effYaw += scene.autoYaw
     if (view?.phase === 'reveal') {
       zoom = 0.24 * easeOutCubic((time - scene.revealStartT) / 0.55)
       effYaw *= 0.45
@@ -158,16 +190,17 @@ export function buildFrame({
     }
     const shakeX = scene.camShake > 0 ? Math.sin(time * 74) * 0.055 * scene.camShake : 0
     const shakeY = scene.camShake > 0 ? Math.cos(time * 61) * 0.045 * scene.camShake : 0
-    eye = [Math.sin(camTilt) * 0.13 + shakeX, 1.46 + shakeY - zoom * 0.10, 1.34 - zoom]
+    eye = [Math.sin(camTilt) * 0.13 + shakeX, 1.46 + 0.05 * pMob + shakeY - zoom * 0.10, 1.34 + 0.28 * pMob - zoom]
     const lookR = 1.6
+    const pOff = -0.14 - 0.04 * pMob
     target = [
       eye[0] + Math.sin(effYaw) * Math.cos(effPitch) * lookR,
-      eye[1] + Math.sin(effPitch - 0.14) * lookR,
+      eye[1] + Math.sin(effPitch + pOff) * lookR,
       eye[2] - Math.cos(effYaw) * Math.cos(effPitch) * lookR,
     ]
     up = [Math.sin(camTilt * 0.85), Math.cos(camTilt * 0.85), 0]
   }
-  const proj = mat4Perspective(isSpectator ? 0.88 : 0.94, aspect, 0.05, 18.0)
+  const proj = mat4Perspective(isSpectator ? 0.88 : lerp(0.94, 1.28, pMob), aspect, 0.05, 18.0)
   const vp = mat4Mul(proj, mat4LookAt(eye, target, up))
   scene.lastVP = vp
 
@@ -369,14 +402,14 @@ export function buildFrame({
     })
   }
 
-  // --- Center Table Card Pile ---
+  // --- Center Table Card Pile (base y=0.7815 clears the 4.5mm inverted card arch above 0.7740 felt!) ---
   const pileVis = Math.min(view?.pileCount ?? 0, 12)
   for (let i = 0; i < pileVis; i++) {
     const ang = (i * 2.39996) % (Math.PI * 2)
     const rad = Math.min(0.11, i * 0.011)
     drawList.push({
       mesh: 'card',
-      model: mat4Transform(Math.cos(ang) * rad, 0.776 + i * 0.0028, Math.sin(ang) * rad, ang * 0.8, Math.PI, 0, 1.05),
+      model: mat4Transform(Math.cos(ang) * rad, 0.7815 + i * 0.0034, Math.sin(ang) * rad, ang * 0.8, Math.PI, 0, 1.05),
       cardCell: CARD_CELLS.B,
       castShadow: i === pileVis - 1,
     })
@@ -447,26 +480,45 @@ export function buildFrame({
     const isMyTurn = view?.phase === 'turn' && view.turnSeat === mySeat
     const canPick = !(isMyTurn && view.mustCall)
     const corners = [[-0.047, 0, -0.068], [0.047, 0, -0.068], [0.047, 0, 0.068], [-0.047, 0, 0.068]]
+    // Orthonormal camera basis for portrait 3D hand fan (fits all 5 cards inside 390px with zero cropping!)
+    let fx = target[0] - eye[0], fy = target[1] - eye[1], fz = target[2] - eye[2]
+    const fl = Math.hypot(fx, fy, fz) || 1
+    fx /= fl; fy /= fl; fz /= fl
+    let rx = fy * up[2] - fz * up[1], ry = fz * up[0] - fx * up[2], rz = fx * up[1] - fy * up[0]
+    const rl = Math.hypot(rx, ry, rz) || 1
+    rx /= rl; ry /= rl; rz /= rl
+    const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx
+
     for (let i = 0; i < n; i++) {
       const t = n === 1 ? 0 : (i / (n - 1)) * 2 - 1
       const isSel = selectedCards.has(i)
       const isHov = hoverCard === i
+      const isValid = myHand[i] === view.tableCard || myHand[i] === 'J'
       const lift = (isSel ? (isMyTurn ? 0.062 : 0.038) : 0) + (isHov && canPick ? 0.022 : 0)
-      const wx = t * Math.min(0.25, 0.060 * n) + Math.sin(camYaw) * 0.03
-      const wy = 1.145 - Math.abs(t) * 0.028 + lift
-      const wz = 0.86 + Math.abs(t) * 0.018 - (isSel ? 0.026 : 0)
-      const roll = -t * 0.18
-      const pitch = 0.98 - (isSel ? 0.14 : 0)
-      const cm = mat4Transform(wx, wy, wz, 0, pitch, roll, 1.28)
+      let cm
+      if (pMob > 0.01) {
+        const lx = t * Math.min(0.132, 0.035 * n)
+        const ly = -0.285 - Math.abs(t) * 0.020 + lift * 0.68
+        const ld = 0.56 - Math.abs(t) * 0.010 - (isSel ? 0.022 : 0) - i * 0.002
+        const wx = eye[0] + fx * ld + rx * lx + ux * ly
+        const wy = eye[1] + fy * ld + ry * lx + uy * ly
+        const wz = eye[2] + fz * ld + rz * lx + uz * ly
+        cm = mat4Transform(wx, wy, wz, -effYaw, 1.16 + effPitch - (isSel ? 0.10 : 0), -t * 0.16, lerp(1.28, 0.90, pMob))
+      } else {
+        const wx = t * Math.min(0.25, 0.060 * n) + Math.sin(camYaw) * 0.03
+        const wy = 1.145 - Math.abs(t) * 0.028 + lift
+        const wz = 0.86 + Math.abs(t) * 0.018 - (isSel ? 0.026 : 0)
+        cm = mat4Transform(wx, wy, wz, 0, 0.98 - (isSel ? 0.14 : 0), -t * 0.18, 1.28)
+      }
       drawList.push({
         mesh: 'card',
         model: cm,
         cardCell: CARD_CELLS[myHand[i]] ?? CARD_CELLS.B,
         castShadow: false,
         noShadow: true,
-        emissive: isSel ? (isMyTurn ? 0.50 : 0.38) : isHov && canPick ? 0.36 : 0.26,
-        tint: isSel ? [1.0, 0.93, 0.75] : isHov && canPick ? [1.0, 0.97, 0.90] : [1, 1, 1],
-        tintMix: isSel ? 0.22 : isHov && canPick ? 0.10 : 0,
+        emissive: isSel ? (isMyTurn ? 0.56 : 0.40) : isHov && canPick ? 0.36 : isValid ? 0.30 : 0.21,
+        tint: isSel ? [1.0, 0.91, 0.68] : isHov && canPick ? [1.0, 0.97, 0.90] : [1, 1, 1],
+        tintMix: isSel ? 0.26 : isHov && canPick ? 0.10 : 0,
       })
       const mvp = mat4Mul(vp, cm)
       let x0 = 9, x1 = -9, y0 = 9, y1 = -9, ok = false
@@ -494,6 +546,37 @@ export function buildFrame({
   else if (view?.phase === 'roulette_aim') tension = 0.42
   else if (mePlayer && mePlayer.alive && mePlayer.shotsFired >= 4 && view?.phase === 'turn') tension = 0.28
 
+  // Permanent in-match PBR blood stains on felt, rail & booth for all eliminated seats (survives reload!)
+  const bloodStains = new Float32Array(16)
+  const bloodDirs = new Float32Array(8)
+  const STAIN_POS = [
+    [-0.14, 0.774, 0.56, -0.82, -0.57],
+    [-0.56, 0.774, -0.08, 0.65, -0.76],
+    [0.12, 0.774, -0.56, 0.55, 0.83],
+    [0.56, 0.774, 0.08, -0.65, 0.76],
+  ]
+  if (view && view.phase !== 'setup') {
+    for (const p of players) {
+      if (p.alive) continue
+      const slot = slotMap.get(p.seat)
+      if (slot === undefined || slot > 3) continue
+      const sp = STAIN_POS[slot]
+      const born = scene.bloodBorn.get(p.seat)
+      const grow = born !== undefined ? easeOutCubic(clamp((time - born - 0.05) / 0.38, 0, 1)) : 1.0
+      bloodStains[slot * 4] = sp[0]
+      bloodStains[slot * 4 + 1] = sp[1]
+      bloodStains[slot * 4 + 2] = sp[2]
+      bloodStains[slot * 4 + 3] = grow
+      bloodDirs[slot * 2] = sp[3]
+      bloodDirs[slot * 2 + 1] = sp[4]
+    }
+  }
+  let bloodScreen = 0
+  if (!isSpectator && mePlayer && !mePlayer.alive && view?.phase !== 'setup') {
+    const born = scene.bloodBorn.get(mySeat)
+    bloodScreen = born !== undefined ? lerp(0.95, 0.26, easeOutCubic(clamp((time - born) / 1.8, 0, 1))) : 0.26
+  }
+
   return {
     vp,
     eye,
@@ -503,6 +586,12 @@ export function buildFrame({
     spotPower,
     flashPos: scene.muzzlePos,
     flashPower,
+    bloodAge: time - scene.bloodBurstT,
+    bloodOrigin: scene.bloodOrigin,
+    bloodDir: scene.bloodDir,
+    bloodStains,
+    bloodDirs,
+    bloodScreen,
     coneModel,
     beamIntensity: isDevil ? 0.12 : 0.068,
     time,
