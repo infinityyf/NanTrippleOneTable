@@ -45,6 +45,22 @@
       "offline"
     ]
   },
+  "people": {
+    "format": 1,
+    "sdkMethods": [
+      "openPlayer",
+      "getAvatar"
+    ],
+    "avatarPixels": 88,
+    "hostOnly": [
+      "friends/request",
+      "friends/accept",
+      "friends/remove",
+      "matches/people",
+      "matches/time",
+      "account/time"
+    ]
+  },
   "voice": {
     "format": 1,
     "enabled": false,

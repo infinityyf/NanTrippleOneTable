@@ -51,3 +51,7 @@ description: 在独立游戏工程中接入 NanTrippleOne（南桌游社）平�
 ## 可选对局语音
 
 先读 discovery.voice 与[语音协议](references/voice.md)。仅在 format=1 时选择 contract.voice=1，检查 enabled，模板支持 driver.voice。规则每个结果单独返回服务器矩阵，禁止放进投影。前端只用 onVoice 和 openVoice，不能发起采集、自动开麦或展示隐私名单。保留文字路径，服务端逐条复核发言权。验证发言中撤权、只听、断线、旧设备、旁观、频道和再来一局。
+
+## 同桌和资料
+
+平台托管好友与计时，禁止游戏自行调用社交、账号和时长接口。按 discovery.people.format=1 和 integration.md 接入可选的 openPlayer(seat) 与 getAvatar(seat)。仅用户点击真人头像时打开资料卡。无自定义 PNG、未支持、机器人或错误时回退数值 avatar。不得按昵称识别玩家或在每次视图推送时下载头像。

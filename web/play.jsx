@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
+import {useTable} from './people.jsx'
 import { Voice } from './voice.jsx'
 import { call, subscribe } from './api.js'
 const back = () => location.replace('/#room')
@@ -19,6 +20,9 @@ export function Play({ matchId }) {
     [status, setStatus] = useState('正在恢复对局…'),
     [notice, setNotice] = useState(''),
     [online, setOnline] = useState(false)
+  const table=useTable(matchId,Boolean(view))
+  const peopleRef=useRef()
+  peopleRef.current=table
   const bridge = useRef(),
     voiceState = useRef()
   function report(state) {
@@ -34,6 +38,22 @@ export function Play({ matchId }) {
     fallback = useRef(),
     windowSeen = useRef(-1),
     controller = useRef(sessionStorage.getItem(matchId))
+  const activeController=view?.canAct && view.status==='active'?controller.current:null
+  useEffect(()=>{
+    if(!activeController)return
+    let running=false
+    const send=event=>call('matches/time',{matchId,controller:activeController,event},{keepalive:event==='stop'}).catch(()=>{})
+    const pause=()=>{if(running)send('stop'); running=false}
+    const resume=()=>{
+      if(document.hidden||!navigator.onLine)return pause()
+      if(!running){running=true;send('start')}
+    }
+    const events=[[document,'freeze',pause],[document,'resume',resume],[document,'visibilitychange',resume],[window,'offline',pause],[window,'online',resume],[window,'pagehide',pause],[window,'pageshow',resume]]
+    for(const [node,key,fn] of events)node.addEventListener(key,fn)
+    resume()
+    const timer=setInterval(()=>{if(running&&!document.hidden)send('pulse')},15000)
+    return ()=>{clearInterval(timer);for(const [node,key,fn] of events)node.removeEventListener(key,fn);pause()}
+  },[matchId,activeController])
   function update(data) {
     if (data.window < windowSeen.current) return
     windowSeen.current = data.window
@@ -111,14 +131,14 @@ export function Play({ matchId }) {
     }
     let checkMode = true,
       retryConfig,
-      recovering = false
+      recovering = false, recoveryAbort
     let current = 0,
       closed = false
-    refresh.current = async (explicit = false) => {
+    refresh.current = async (explicit = false,signal) => {
       const request = ++current
       const before = pushed.current
       try {
-        const data = await call('matches/view', { matchId, controller: controller.current })
+        const data = await call('matches/view', { matchId, controller: controller.current },{signal})
         if (closed) return
         watch(data.game)
         // A new push can revoke control or change a private view without
@@ -192,6 +212,15 @@ export function Play({ matchId }) {
     const stop = subscribe(
       (e) => {
         if (closed) return
+        if(e?.type==='people'){peopleRef.current.reload(true);return}
+        if(e?.type==='resume'){
+          recoveryAbort?.abort()
+          peopleRef.current.reload(true)
+          // A healthy push channel still needs one authoritative catch-up:
+          // a frozen tab might have missed the last round or a seat takeover.
+          e=undefined
+          recovering=false
+        }
         if (e?.type === 'snapshot') {
           if (e.view.window < windowSeen.current) return
           subscribed.current = true
@@ -214,8 +243,9 @@ export function Play({ matchId }) {
         if (!e?.type) {
           if (recovering) return
           recovering = true
-          return refresh.current().finally(() => {
-            recovering = false
+          const abort=recoveryAbort=new AbortController()
+          return refresh.current(false,AbortSignal.any([abort.signal,AbortSignal.timeout(8000)])).finally(() => {
+            if(abort===recoveryAbort)recovering = false
           })
         }
         refresh.current()
@@ -229,7 +259,7 @@ export function Play({ matchId }) {
           push = subscribed.current = false
           for (const id of pending.keys()) finish(id)
         }
-        setOnline(value)
+        if(!value || !latest.current?.game.realtime)setOnline(value)
       },
       matchId,
     )
@@ -286,6 +316,19 @@ export function Play({ matchId }) {
       link.onmessage = async ({ data }) => {
         if (!data || typeof data.id !== 'string' || link !== port.current) return
         const { id, method, body } = data
+        if(method==='openPlayer'||method==='getAvatar'){
+          const seat=body?.seat
+          const player=latest.current?.players.find(p=>p.seat===seat&&!p.bot)
+          let result
+          if(method==='openPlayer'){
+            if(player)peopleRef.current.open(seat)
+            result={ok:!!player}
+          }else{
+            try{result={png:player?await peopleRef.current.portrait(seat):null}}catch{result={png:null}}
+          }
+          if(link===port.current)link.postMessage({type:'reply',id,result})
+          return
+        }
         if (method === 'openVoice') {
           const ok = !!bridge.current
           if (ok) bridge.current()
@@ -347,6 +390,7 @@ export function Play({ matchId }) {
             接管座位
           </button>
         )}
+        {view && table.button}
         {enabled &&
           view?.game.voice === 1 &&
           view.me.seat &&
@@ -361,10 +405,12 @@ export function Play({ matchId }) {
             />
           )}
       </header>
+      {table.dialog}
       {!!status && <div class="load">{status}</div>}
       {safe && (
         <iframe
           ref={frame}
+          inert={table.dialog ? true : undefined}
           allow="microphone 'none'; camera 'none'"
           sandbox="allow-scripts allow-same-origin"
           referrerPolicy="no-referrer"

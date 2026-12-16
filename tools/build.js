@@ -25,7 +25,7 @@ if (covers.length !== Object.keys(legacy).length) throw Error('Missing legacy ar
 writeFileSync('dist/icons.svg', '<svg xmlns="http://www.w3.org/2000/svg">' + symbols.join('') + '</svg>')
 await build({
   entryPoints: ['web/app.jsx'],
-  define: { __COVER_URLS__: JSON.stringify(covers) },
+  define: { __COVER_URLS__: JSON.stringify(covers), __ICONS__: JSON.stringify('/static/'+createHash('sha256').update(readFileSync('dist/icons.svg')).digest('hex')+'/icons.svg') },
   outdir: 'dist',
   minify: true,
   bundle: true,

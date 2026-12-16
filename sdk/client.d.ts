@@ -46,6 +46,10 @@ export type VoiceState = {
 export interface Client<T, Action> {
   connected: Promise<void>
   /** Opens host controls only. */
+  /** Request the host-owned profile. The game cannot send a friend request. */
+  openPlayer(seat:number):Promise<{ok:boolean}>
+  /** A normalized PNG for a participant, or null for the numeric fallback. */
+  getAvatar(seat:number):Promise<{png:ArrayBuffer|null}>
   openVoice(): Promise<{ok:boolean}>
   input(action: Action, commandId?: string): Promise<Receipt>
   act(action: Action, window: number, commandId?: string): Promise<Receipt>

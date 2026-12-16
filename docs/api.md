@@ -10,10 +10,13 @@
 | POST | register | public | 注册并签发当前浏览器会话 | login, password, name | ok |
 | POST | login | public | 登录并替换本浏览器会话 | login, password | ok |
 | POST | logout | member | 注销本次或全部登录 | all? | ok |
-| POST | profile | member | 更新统一昵称与头像 | name, avatar | ok |
-| POST | friends/request | member | 通过账号申请好友 | login | ok |
-| POST | friends/accept | member | 接受好友申请 | userId | ok |
-| POST | friends/remove | member | 解除好友或拒绝申请 | userId | ok |
+| POST | profile | member | 更新统一昵称与头像 | name, avatar, photo? | ok |
+| POST | friends/request | member | 通过账号、同房成员或当前对局席位申请好友 | login 或 roomId, userId 或 matchId, seat, playerId | ok |
+| POST | friends/accept | member | 接受好友申请 | userId 或 matchId, seat, playerId | ok |
+| POST | friends/remove | member | 解除好友或拒绝申请 | userId 或 matchId, seat, playerId | ok |
+| POST | matches/people | member | 宿主查看本局真人和好友状态 | matchId | players |
+| POST | matches/time | member | 记录控制设备前台游玩时间 | matchId, controller, event | ok |
+| POST | account/time | member | 个人累计和分游戏时长（毫秒） | 无 | ms, games |
 | POST | rooms/create | member | 新建好友房，可预选游戏 | game? | roomId, code |
 | POST | rooms/apply | member | 凭房号申请加入 | code | ok |
 | POST | rooms/review | host | 处理入房申请 | roomId, userId, allow | ok |

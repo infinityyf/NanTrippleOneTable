@@ -1,3 +1,4 @@
+import { setPortrait,profilePhotos,matchPeople,socialTarget,playPulse,playSummary } from './people.js'
 import { admit, catalogStatus } from './operations.js'
 import { seatChanges } from './seating.js'
 import { randomInt } from 'node:crypto'
@@ -63,7 +64,7 @@ function getState({ db, user, room, now, online }) {
     now,
   )
   state.history = db.all(
-    `SELECT m.id,game,version,seat,score,reason,ended FROM matches m JOIN participants p
+    `SELECT m.id,game,version,seat,score,reason,ended,(SELECT elapsed FROM play_time WHERE match=m.id AND uid=p.uid) AS playedMs FROM matches m JOIN participants p
      ON p.match=m.id WHERE uid=? AND ended IS NOT NULL ORDER BY ended DESC LIMIT 30`,
     user,
   )
@@ -140,8 +141,9 @@ function invitations(c) {
     db.run('UPDATE invites SET remaining=remaining-1 WHERE id=?', invite.id)
   return ok
 }
-function social({ db, user, op, b, notify }) {
-  const target = b.userId ?? db.one('SELECT id FROM users WHERE login=?', b.login)?.id
+function social(c) {
+  const {db,user,op,b,notify}=c
+  const target = socialTarget(c)
   ensure(target && target !== user, 'NO_PLAYER', '未找到该玩家', 404)
   if (op === 'friends/request') {
     const inserted = db.run('INSERT OR IGNORE INTO friends(sender,recipient) VALUES(?,?)', user, target)
@@ -153,6 +155,8 @@ function social({ db, user, op, b, notify }) {
       '申请不存在',
       404,
     )
+  } else if(b.matchId) {
+    ensure(db.run('DELETE FROM friends WHERE sender=? AND recipient=? AND accepted=0',target,user).changes,'NO_REQUEST','申请已处理',404)
   } else
     db.run(
       'DELETE FROM friends WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?)',
@@ -161,6 +165,8 @@ function social({ db, user, op, b, notify }) {
       target,
       user,
     )
+  notify.people?.(user)
+  notify.people?.(target)
   notify.user(user)
   notify.user(target)
   return ok
@@ -175,7 +181,14 @@ export function dispatch(c) {
     notify.user(user)
     return ok
   }
+  if (op==='account/time')return playSummary(c)
+  if (op==='matches/people')return matchPeople(c)
+  if (op==='matches/time')return playPulse(c)
   if (op === 'profile') {
+    setPortrait(db,user,b.photo)
+    notify.people?.(user)
+    const table=db.one('SELECT room FROM members WHERE uid=?',user)
+    if(table)for(const m of db.all('SELECT uid FROM members WHERE room=?',table.room))notify.people?.(m.uid)
     db.run('UPDATE users SET name=?,avatar=? WHERE id=?', b.name, b.avatar, user)
     notify.related(user)
     return ok
@@ -183,7 +196,7 @@ export function dispatch(c) {
   if (op.startsWith('friends/')) return social(c)
   const room = user ? currentRoom(c, user) : null
   c.room = room
-  if (op === 'state') return getState(c)
+  if (op === 'state') return profilePhotos(db,getState(c))
   if (op.startsWith('invites/')) return invitations(c)
   if (op.startsWith('matches/') || op.startsWith('saves/')) return matchCall(c)
   if (op === 'rooms/create') {

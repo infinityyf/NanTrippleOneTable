@@ -47,7 +47,7 @@ export const files = obj({
   'client.js': str.min(1).max(200000),
   'game.css': str.max(60000).optional(),
 })
-const player = obj({ id, login: str, name: str, avatar: int })
+const player = obj({ id, login: str, name: str, avatar: int, portrait:id.optional() })
 const member = player.extend({ seat: int.nullable(), ready: bool, online: bool })
 const room = obj({
   id,
@@ -70,7 +70,7 @@ const lobby = obj({
   friends: z.array(player.extend({ online: bool, status: z.enum(['accepted', 'incoming', 'outgoing']) })),
   invitations: z.array(obj({ id, roomId: id, code: str, sender: str, expires: int })),
   history: z.array(
-    obj({ id, game: gameId, version, seat: int, score: int.nullable(), reason: str, ended: int }),
+    obj({ id, game: gameId, version, seat: int, score: int.nullable(), reason: str, ended: int, playedMs:int.nullable() }),
   ),
 })
 const actor = obj({ bot: z.literal(true).optional(), id: str, name: str, avatar: int, seat: int.nullable() })
@@ -103,6 +103,8 @@ const roomId = { roomId: id },
   guarded = { ...roomId, revision: int }
 const session = { matchId: id },
   control = { ...session, controller: id }
+const tablePlayer=obj({...session,seat:int.min(1).max(12),playerId:str.regex(/^[0-9a-f]{32}$/)})
+const contact=z.union([obj({userId:id}),tablePlayer])
 const ticket = z.union([obj({ inviteId: id }), obj({ token })])
 const invite = obj({ id, token: token.nullable(), expires: int })
 const choice = obj({ id: gameId, version })
@@ -155,10 +157,13 @@ export const api = {
   register: spec('注册并签发当前浏览器会话', obj({ ...auth, name }), ok, 'public'),
   login: spec('登录并替换本浏览器会话', obj(auth), ok, 'public'),
   logout: spec('注销本次或全部登录', obj({ all: bool.optional() })),
-  profile: spec('更新统一昵称与头像', obj({ name, avatar })),
-  'friends/request': spec('通过账号申请好友', obj({ login: handle })),
-  'friends/accept': spec('接受好友申请', obj({ userId: id })),
-  'friends/remove': spec('解除好友或拒绝申请', obj({ userId: id })),
+  profile: spec('更新统一昵称与头像', obj({ name, avatar,photo:str.length(30976).regex(/^[A-Za-z0-9+/]+$/).nullable().optional() })),
+  'friends/request': spec('通过账号、同房成员或当前对局席位申请好友', z.union([obj({ login: handle }),obj({roomId:id,userId:id}),tablePlayer])),
+  'friends/accept': spec('接受好友申请', contact),
+  'friends/remove': spec('解除好友或拒绝申请', contact),
+  'matches/people':spec('宿主查看本局真人和好友状态',obj(session),obj({players:z.array(actor.extend({portrait:id.optional(),online:bool,status:z.enum(['none','self','incoming','outgoing','accepted'])}))})),
+  'matches/time':spec('记录控制设备前台游玩时间',obj({...control,event:z.enum(['start','pulse','stop'])})),
+  'account/time':spec('个人累计和分游戏时长（毫秒）',obj({}),obj({ms:int,games:z.array(obj({game:gameId,ms:int,sessions:int}))})),
   'rooms/create': spec(
     '新建好友房，可预选游戏',
     obj({ game: choice.optional() }),

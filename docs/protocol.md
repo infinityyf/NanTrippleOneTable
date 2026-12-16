@@ -130,3 +130,12 @@ SDK 额外可能报告 NETWORK 或 TIMEOUT。收到超时无法推断服务端�
 ## 独立语音通道
 
 详见[语音协议](voice.md)。语音不进 live 和动作回执。声明语音的活动局拒绝 rooms/chat，返回 403 GAME_CHAT_ONLY，结束后恢复。SDK v1 保持兼容。
+
+## 同桌、头像与时长
+
+- `friends/request` 继续接受 `{login}`。宿主可提交 `{roomId,userId}`，事务内检查双方仍在对应房间。对局中使用 `{matchId,seat,playerId}`，其中 playerId 为当前游戏的局内标识。服务端重新定位真人席位，验证成员、身份和对局。结算后要求申请者实际参赛并留在原房。禁止自己、机器人和错误席位。互相申请不会自动成为好友。
+- `matches/people` 输入 `{matchId}`，返回本局真人席位、昵称、预设头像、可选头像令牌、在线状态和关系。关系为 self、none、incoming、outgoing 或 accepted。对局中同意与拒绝使用上述局内三字段请求 `friends/accept` 或 `friends/remove`，拒绝只能移除对方待处理的申请。原好友页的 userId 流程保留。v2 对局连接可收到 `people` 失效通知，由宿主单独刷名单，关系不进入规则或游戏投影。
+- `profile` 保留整数 avatar。photo 省略表示保留，null 表示恢复预设。自定义值为 88 × 88 的 RGB8，按行从左到右、从上到下，标准 Base64 恰好 30976 字符。服务端按固定尺寸重新编码 PNG。宿主用登录会话访问 `/avatars/<portrait>.png`，换图替换旧记录。游戏只通过 SDK 按席获取本局 PNG。
+- `matches/time` 接受 matchId、controller 和 event（start、pulse、stop）。页面前台开始、每 15 秒及离开时由宿主上报，服务端检查登录会话、当前控制设备和活动局。每个人每局只有一条游标。超过 20 秒的间隔舍弃，重新进入不补算后台，结算按同一上限结清尾段。不写房间活动时间，不产生游戏指令。异常终止、丢包可能漏计尾段。此功能用于个人统计，不能作为防作弊或计费凭证。
+- `account/time` 只返回本人累积和各游戏的毫秒数及有计时的局数。state.history 的 playedMs 为该局记录，旧局没有采样时为 null。无历史补算。迁移 012 只新增表、索引和触发器。
+- 恢复前台时驱动 v2 ping，复用有效通道，握手和 HTTP 刷新并行。版本化静态资源可长期缓存，页面入口、状态和操作响应保持 no-store。切回不会重新 claim，不改变语音权限。

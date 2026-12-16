@@ -1,3 +1,4 @@
+import {Icon,Avatar,Person,Modal,FriendButtons,PictureEditor,PlayStats,duration} from './people.jsx'
 import { render } from 'preact'
 import { useState, useEffect, useRef } from 'preact/hooks'
 import { call, subscribe } from './api.js'
@@ -22,58 +23,6 @@ function GameCover({ game }) {
   )
 }
 
-function Icon({ i, size = 20 }) {
-  return (
-    <svg width={size} height={size} aria-hidden="true">
-      <use href={'/icons.svg#' + i} />
-    </svg>
-  )
-}
-const avatars = ['planet', 'sun', 'club', 'diamond', 'lightning', 'spade', 'leaf', 'heart']
-function Avatar({ p }) {
-  return (
-    <span class={'avatar a' + p.avatar}>
-      <Icon i={avatars[p.avatar]} size={23} />
-    </span>
-  )
-}
-function Person({ p, note, children }) {
-  return (
-    <div class="person">
-      <Avatar p={p} />
-      <div class="grow">
-        <b>{p.name}</b>
-        <small>{note ?? '@' + p.login}</small>
-      </div>
-      {children}
-    </div>
-  )
-}
-function Modal({ title, close, children }) {
-  const node = useRef()
-  useEffect(() => {
-    node.current.showModal()
-  }, [])
-  return (
-    <dialog
-      ref={node}
-      onCancel={close}
-      onClick={(e) => {
-        if (e.target === node.current) close()
-      }}
-    >
-      <article>
-        <div class="line">
-          <h2>{title}</h2>
-          <button class="icon" aria-label="关闭" onClick={close}>
-            <Icon i="x" />
-          </button>
-        </div>
-        {children}
-      </article>
-    </dialog>
-  )
-}
 const read = (e) => {
   e.preventDefault()
   return Object.fromEntries(new FormData(e.currentTarget))
@@ -162,15 +111,46 @@ function App() {
     clearTimeout(toastTimer.current)
     toastTimer.current = setTimeout(() => setToast(''), 3500)
   }
-  async function refresh() {
+  const loads=useRef({stamp:0})
+  function refresh(event){
+    const a=loads.current
+    // Supersede an old frozen request. A notification after a mutation must
+    // still get a trailing read even when another request is already running.
+    if(event?.type==='resume' && a.abort){
+      a.abort.abort()
+      a.active=null
+      a.repeat=false
+    }
+    if(event?.type==='catalog')a.stamp=0
+    if(a.active){
+      a.repeat=true
+      return a.active
+    }
+    a.abort=new AbortController()
+    const signal=AbortSignal.any([a.abort.signal,AbortSignal.timeout(8000)])
+    const work=load(signal).finally(()=>{
+      if(a.active!==work)return
+      a.abort=a.active=null
+      if(a.repeat){a.repeat=false;return refresh()}
+    })
+    a.active=work
+    return work
+  }
+  async function load(signal) {
     const n = ++request.current
     try {
       // Opening a match only depends on authenticated room state. The optional
       // catalog may arrive several seconds later on a slow link.
-      const pending = call('state')
-      const catalog = call('games/status').catch(() => null)
+      const pending = call('state',undefined,{signal})
+      const a=loads.current
+      if(!a.catalog||Date.now()-a.stamp>30000){
+        a.stamp=Date.now()
+        a.catalog=call('games/status').catch(()=>null)
+      }
+      const catalog=a.catalog
       const state = await pending
       if (n !== request.current) return
+      setError(old=>old==='连接失败，请检查网络后重试'?'':old)
       const previous = sessionStorage.getItem('nanRoomId')
       if (state.room) {
         sessionStorage.setItem('nanRoomId', state.room.id)
@@ -189,7 +169,8 @@ function App() {
       }
       setData((prev) => ({ ...state, catalog: prev?.catalog }))
       catalog.then((info) => {
-        if (n === request.current) setData((prev) => ({ ...prev, catalog: info?.games }))
+        if (!info && catalog===a.catalog)a.stamp=0
+        if (info && n === request.current) setData((prev) => ({ ...prev, catalog: info.games }))
       })
     } catch {
       if (n === request.current) setError('连接失败，请检查网络后重试')
@@ -654,7 +635,7 @@ function Home({ maintenance, r, data, open, protect, choose, run, joinGame }) {
   )
 }
 
-function Room({ maintenance, r, me, owner, roomId, guard, open, run, mutate, joinGame }) {
+function Room({ maintenance, data, r, me, owner, roomId, guard, open, run, mutate, joinGame }) {
   if (!r)
     return (
       <section class="pane empty">
@@ -846,6 +827,7 @@ function Room({ maintenance, r, me, owner, roomId, guard, open, run, mutate, joi
                 p.seat ? p.seat + ' 号位' : '旁观',
               ].join(' · ')}
             >
+              {p.id!==me.id&&<FriendButtons status={data.friends.find(f=>f.id===p.id)?.status} send={op=>mutate('friends/'+op,{userId:p.id,...(op==='request'?{roomId}:{})})}/>}
               {owner && p.id !== me.id && (
                 <button
                   onClick={() =>
@@ -1023,9 +1005,10 @@ function Friends({ maintenance, data, mutate, note, roomId }) {
   )
 }
 function Account({ data, me, note, mutate, logout }) {
-  const [avatar, setAvatar] = useState(me.avatar)
+  const [avatar, setAvatar] = useState(me.avatar), [photo,setPhoto]=useState()
   return (
-    <div class="columns">
+    <div class="columns account-grid">
+      <div class="stack"><PlayStats data={data}/>
       <section class="pane">
         <h2>最近对局</h2>
         {!data.history.length && <p>完成对局后，这里会显示你的记录。</p>}
@@ -1034,34 +1017,23 @@ function Account({ data, me, note, mutate, logout }) {
             <div class="grow">
               <b>{data.games.find((g) => g.id === m.game)?.name ?? m.game}</b>
               <small>
-                {new Date(m.ended).toLocaleString()} · {m.seat} 号位
+                {new Date(m.ended).toLocaleString()} · {m.seat} 号位 · {duration(m.playedMs)}
               </small>
             </div>
             {m.score === null ? '已中止' : m.score + ' 分'}
           </div>
         ))}
-      </section>
+      </section></div>
       <form
         class="pane"
-        onSubmit={(e) => mutate('profile', { ...read(e), avatar }, () => note('资料已更新'))}
+        onSubmit={(e) => mutate('profile', { ...read(e), avatar,photo }, () => {setPhoto(undefined);note('资料已更新')})}
       >
-        <Person p={{ ...me, avatar }} />
+        <h2>个人资料</h2>
+        <PictureEditor key={me.portrait??'preset'} me={me} avatar={avatar} photo={photo} change={setPhoto} choose={setAvatar}/>
         <label>
           昵称
           <input name="name" defaultValue={me.name} maxLength={18} required />
         </label>
-        <div class="actions">
-          {avatars.map((a, i) => (
-            <button
-              type="button"
-              class={'icon ' + (avatar === i ? 'selected' : '')}
-              aria-label={a}
-              onClick={() => setAvatar(i)}
-            >
-              <Avatar p={{ avatar: i }} />
-            </button>
-          ))}
-        </div>
         <button class="primary">保存资料</button>
         <button type="button" onClick={() => logout(false)}>
           退出登录

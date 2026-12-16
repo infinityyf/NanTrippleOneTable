@@ -1,3 +1,5 @@
+import { gzipSync } from 'node:zlib'
+import { hash } from './security.js'
 import { advance } from './operations.js'
 import { publisherRequest } from './sync.js'
 import { resourceView, sendResource, route as resourceRoute, immutable } from '../sdk/resource-pack.mjs'
@@ -32,6 +34,21 @@ const mime = {
 const json = (res, code, body) => {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' })
   res.end(JSON.stringify(body))
+}
+// Keep the shell and personal responses uncached. Only the exact public bytes
+// named by a digest get long-lived caching, including after a game hot update.
+function publicAssets(){
+ let html=readFileSync(join(root,'web/index.html'),'utf8')
+ const files=new Map()
+ for(const name of ['app.js','app.css','icons.svg']){
+   const src=join(root,'dist',name)
+   if(!existsSync(src))continue
+   const bytes=readFileSync(src)
+   const path='/static/'+hash(bytes)+'/'+name
+   html=html.replace('/'+name,path)
+   files.set(path,{bytes,gzip:gzipSync(bytes),type:mime[name.split('.').pop()]})
+ }
+ return {files,html}
 }
 function asset(res, path) {
   const file = join(root, path)
@@ -91,6 +108,7 @@ export function platform({
   origin = 'http://127.0.0.1:' + port,
   gameOrigin = 'http://localhost:' + gamePort,
 } = {}) {
+  const assets=publicAssets()
   const db = openStore(path)
   const transact = createRuntime(db, runtime)
   const automaticKey=delivery && process.env.NAN_AUTOMATIC_KEY ? readFileSync(process.env.NAN_AUTOMATIC_KEY) : null
@@ -133,10 +151,12 @@ export function platform({
   const clients = new Map()
   const online = (u) => !!clients.get(u)?.size
   const batch = () => {
+    const people=new Set()
     const users = new Set()
     const changed = new Set()
     const released = new Set()
     return {
+      people:(id)=>people.add(id),
       voice: (id) => changed.add(id),
       release: (id) => released.add(id),
       user: (id) => users.add(id),
@@ -157,7 +177,10 @@ export function platform({
         for (const id of users)
           for (const s of clients.get(id) ?? []) {
             if (!principal(db, s.key)) s.close(4001, 'signed out')
-            else if (s.readyState === 1) live.sync(s)
+            else if (s.readyState === 1) {
+ if(people.has(id) && s.match && s.protocol==='nan.live.v2')s.send(JSON.stringify({type:'people'}))
+ live.sync(s)
+}
           }
       },
     }
@@ -193,9 +216,26 @@ export function platform({
       )
         res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()')
     }
+    const portrait=/^\/avatars\/([0-9a-f-]{36})\.png$/.exec(pathname)
+    if(portrait){
+      ensure(req.method==='GET' && principal(db,sessionKey(req.headers.cookie)),'UNAUTHORIZED','请先登录',401)
+      const image=db.one('SELECT png FROM portraits WHERE token=?',portrait[1])
+      ensure(image,'NOT_FOUND','头像已更新',404)
+      res.writeHead(200,{'Content-Type':'image/png','Cross-Origin-Resource-Policy':'same-origin','Cache-Control':'private, max-age=3600, immutable'})
+      return res.end(image.png)
+    }
     if (pathname === '/mic.js') return asset(res, 'web/mic.js')
     if (pathname === '/voice.md') return asset(res, 'docs/voice.md')
-    if (pathname === '/' || isPlay) return asset(res, 'web/index.html')
+    if (pathname === '/' || isPlay){
+      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'})
+      return res.end(assets.html)
+    }
+    const file=assets.files.get(pathname)
+    if(file){
+      const compressed=/(?:^|,)\s*gzip\s*(?:,|$)/i.test(req.headers['accept-encoding']??'')
+      res.writeHead(200,{'Vary':'Accept-Encoding','Cache-Control':'public, max-age=31536000, immutable','Content-Type':file.type+'; charset=utf-8',...(compressed?{'Content-Encoding':'gzip'}:{})})
+      return res.end(compressed?file.gzip:file.bytes)
+    }
     if (['/app.js', '/app.css', '/icons.svg'].includes(pathname)) return asset(res, 'dist' + pathname)
     const custom = /^\/game-covers\/([a-z][a-z0-9-]{1,39})\/([a-f0-9]{64})\.webp$/.exec(pathname)
     if (custom) {
@@ -294,6 +334,7 @@ export function platform({
     ensure(user || spec.access === 'optional', 'UNAUTHORIZED', '请先登录', 401)
     if (user) {
       limit('user:' + user, 1200)
+      if (op==='profile' && b.photo) limit('portrait:'+user,10)
       if (['rooms/chat', 'rooms/apply', 'rooms/invite', 'friends/request'].includes(op)) limit(op + user, 30)
     }
     const result = await transact((compute) => {

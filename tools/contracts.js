@@ -113,6 +113,7 @@ output(
         events: 'catalog',
         modes: ['online', 'draining', 'maintenance', 'offline'],
       },
+      people: {format:1, sdkMethods:['openPlayer','getAvatar'], avatarPixels:88, hostOnly:['friends/request','friends/accept','friends/remove','matches/people','matches/time','account/time']},
       voice: { format: 1, enabled: false, guide: '/voice.md', transport: 'wss', endpoint: '/api/v1/voice', codec: 'opus', frameMs: 20, bitrate: 24000 },
       realtime: { format: 1, operation: 'frame', sdkMethod: 'input', stepMs: 50, maxMessageBytes: 2048 },
       hostSeat: { format: 1, view: 'hostSeat', operations: ['setup', 'act', 'frame'], nullable: true },

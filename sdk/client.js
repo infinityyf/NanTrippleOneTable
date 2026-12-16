@@ -61,6 +61,8 @@ export function connect({ host, onView, onStatus = () => {}, onVoice = () => {} 
   }
   return {
     connected,
+    openPlayer: (seat) => request('openPlayer', { seat }),
+    getAvatar: (seat) => request('getAvatar', { seat }),
     openVoice: () => request('openVoice'),
     input: (action, commandId = crypto.randomUUID()) => request('input', { action, commandId }),
     act: (action, window, commandId = crypto.randomUUID()) => request('act', { action, window, commandId }),

@@ -30,7 +30,7 @@ const files = [
   'sdk/resources.d.ts',
   'sdk/resource-pack.mjs',
   'sdk/cover.mjs',
-  ...'app catalog db lobby matches operations packages preflight realtime rooms runtime schema seating security start sync voice'
+  ...'app catalog db lobby matches operations packages people preflight realtime rooms runtime schema seating security start sync voice'
     .split(' ')
     .map((x) => 'server/' + x + '.js'),
   ...'discovery.json openapi.json game.schema.json resources.schema.json release.schema.json resources.md integration.md voice.md boundaries.md game-updates.md'

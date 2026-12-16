@@ -186,3 +186,7 @@ CPU 含同进程的测试驱动，不含浏览器和游戏子进程。延时统�
 ### 可信开发者发布回归
 
 运行 `node --test tests/review.test.js tests/delivery.test.js`。核验名单、撤销写权限、外仓、过期提交、敏感依赖、越权能力、伪造审批和双游戏隔离。正式试运行逐项确认 PR 的机器人审批、自动合并、主线构建、签名清单、服务器版本和其他游戏摘要。
+
+## 同桌与前台恢复
+
+运行 `npm run build`、`npm run contracts`、`npm test`，另运行 `node tests/visibility-browser.js`、`node tests/people-browser.js`、`node tests/latency-browser.js 200 turn 5 --stall` 和 `node tests/latency-browser.js 200 clock 5 --stall`。用隔离数据库覆盖错席、控制权、被拒申请、双方界面同步、本人时长和旧局空值。Chrome 测试覆盖后台切换、持续可用和中断连接、上传并恢复预设。真机锁屏和蜂窝网络切换须单独验证。切回不得自动接管其他设备，静态资源和应用状态使用独立的缓存策略。

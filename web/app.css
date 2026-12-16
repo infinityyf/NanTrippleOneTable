@@ -754,3 +754,42 @@ iframe {
  .play header:has(.voice .ptt) > b {display:none}
  .voice {margin-left:auto}
 }
+
+/* Host-owned social controls remain outside the isolated game. */
+.add-friend,.table-people {display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.table-people em {border-radius:20px;padding:0 6px;background:var(--lime);color:var(--bg);font-style:normal}
+.relationship,.play-stats strong {color:var(--lime)}
+.play-stats strong {font-size:2rem;font-variant-numeric:tabular-nums;line-height:1.15}
+.play-stats .line>span,.time-row b {font-size:14px}
+.play-stats>.line>span {color:var(--muted)}
+.play-stats,.portrait-editor {display:grid;gap:14px}
+.time-row {display:grid;gap:6px}
+.time-track {height:5px;background:var(--border);border-radius:5px;overflow:hidden}
+.time-track div {height:100%;background:var(--lime)}
+.portrait-line {display:flex;gap:20px;align-items:center}
+.portrait-line>div {min-width:0;overflow-wrap:anywhere}
+.portrait-line button {margin-top:8px;padding:7px 14px}
+.portrait-line .avatar,.portrait-line canvas {height:88px;width:88px;flex-shrink:0;border-radius:50%;outline:2px solid var(--border)}
+.portrait-line svg {width:48px;height:48px}
+.portrait-line canvas {touch-action:none;cursor:move}
+.portrait-editor input[hidden]{display:none}
+.portrait-editor input[type=range] {padding:0;accent-color:var(--lime);width:100%}
+.portrait-editor [role=alert]{color:#ffc38b}
+.preset-grid {display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.preset-grid button.icon {justify-self:center;width:46px;height:46px}
+.play dialog {text-align:left;font-size:15px}
+.play .table-people {font-size:14px}
+@media(max-width:680px){
+ .account-grid > form {order:-1}
+ .play header{gap:6px;padding:6px 8px}
+ .play header button {font-size:12px;padding:7px}
+ .play header>span {display:none}
+ .play header>b {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:32px}
+ .play .table-people svg {display:none}
+ .play article {padding:18px}
+ .play .person{gap:8px}
+ .time-row .line {gap:8px;flex-wrap:wrap}
+}
+
+/* Keep the isolated frame from retaining pointer capture behind a host dialog. */
+.play:has(dialog[open]) > iframe {pointer-events:none}

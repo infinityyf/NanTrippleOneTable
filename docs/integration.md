@@ -162,3 +162,11 @@ view.me.id 是游戏内稳定代号。me.seat 从 1 开始，旁观者为 null�
 ## 可选对局语音 v1
 
 检查 discovery.voice 的 format 和 enabled。签名规则可声明 contract.voice=1，模板实现 driver.voice。细节与示例见[语音协议](voice.md)。只通过 SDK onVoice 和 openVoice 接入可信宿主，保留文字回退及服务端禁言。
+
+## 同桌与自定义头像
+
+宿主统一提供「同桌」入口和好友申请。游戏不保存好友关系或登录信息，不能自动替用户发申请。使用 SDK 的项目可在 discovery.people.format 为 1 时按需调用以下方法。
+
+- 玩家主动点击真人头像时调用 `client.openPlayer(player.seat)`，返回 `{ok}`。宿主校验席位并展示资料卡，好友操作必须由用户在宿主内完成。
+- `client.getAvatar(player.seat)` 返回 `{png: ArrayBuffer | null}`。有图片时可用 `createImageBitmap(new Blob([png], {type:'image/png'}))` 解码到画布，渲染结束后关闭 bitmap。空图、超时、机器人或旧平台继续使用数值 avatar。按需读取，禁止逐帧请求。仅在本局使用，不向第三方发送。
+- 沿用旧包的游戏可以直接使用宿主面板。自己的棋盘头像要接入新方法才会显示上传图片。宿主已负责前台计时，游戏无需维护定时器、账号或数据库。
