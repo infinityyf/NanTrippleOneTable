@@ -128,6 +128,23 @@ class RuntimeComparisonTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'artifact'):
             gate.verify_build(*self.args)
 
+    def test_preview_then_idle_after_review_merge(self):
+        # A verified preview binds the old build. A fresh owner dispatch on a
+        # newer main can reuse it, but a release input in the same merge blocks it.
+        with patch.object(gate, 'github', api().__getitem__):
+            gate.verify_build(claims(), *gate.check_claims(claims(), b'zip'))
+        self.data['actions/runs/456'] = dict(self.data['actions/runs/123'], display_title='platform 99 idle')
+        request = dict(self.args[0], run_id='456', aud=f'nan-platform:99:idle:{SHA}:sha256:{SUM}')
+        args = gate.check_claims(request, b'zip')
+        _, workflows = self.mixed('.github', ['workflows/verify.yml', 'workflows/review.yml'])
+        workflows[-1]['sha'] = OTHER
+        _, docs = self.mixed('docs', ['discovery.json', 'integration.md', 'delivery.md'])
+        docs[-1]['sha'] = OTHER
+        gate.verify_build(request, *args)
+        docs[1]['sha'] = OTHER
+        with self.assertRaisesRegex(ValueError, 'stale platform'):
+            gate.verify_build(request, *args)
+
     def test_runtime_and_dependencies_invalidate(self):
         for name in ('web', 'server', 'sdk', 'migrations', 'package.json', 'package-lock.json', '.gitattributes'):
             old, new = self.change(name)
