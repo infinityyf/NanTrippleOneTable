@@ -8,11 +8,11 @@ import {
   roomOf,
   botPath,
   clear,
-  walkable,
   jobCode,
   weather,
   roleTeam,
 } from './maps.js'
+import { walk, walkingSpeed, direction } from './movement.js'
 import { action, view } from './contract.js'
 import { ensure } from './runtime.js'
 import { decide } from './strategy.js'
@@ -28,8 +28,21 @@ const shuffle = (values) => {
 const byId = (s, id) => s.actors.find((a) => a.id === id)
 const drift = (a) => a.role === 'rift'
 const timer = (s, until) => Math.max(0, until - s.elapsed)
-const canSee = (s, a, p) =>
-  a.exit < 0 && (p.exit ?? -1) < 0 && dist(a, p) <= sight(s, a) && clear(maps[s.map], a, p)
+const canSee = (s, a, p, line = clear) =>
+  a.exit < 0 && (p.exit ?? -1) < 0 && dist(a, p) <= sight(s, a) && line(maps[s.map], a, p)
+
+// Reuse geometry only during the read-only projection pass. Never cache roles or sight ranges.
+function sightLines() {
+  const cache = new Map()
+  return (map, a, b) => {
+    let row = cache.get(a)
+    if (row?.has(b)) return row.get(b)
+    if (!row) cache.set(a, row = new Map())
+    const result = clear(map, a, b)
+    row.set(b, result)
+    return result
+  }
+}
 function sight(s, a) {
   const fog = s.clearAir > s.elapsed ? -1 : weather(s.map, s.elapsed)
   if (fog === -2 || (fog > 0 && roomOf(maps[s.map], a) === fog)) return 145
@@ -163,7 +176,7 @@ function victory(s) {
 function canSpeak(actor) {
   return !!actor && !actor.ghost && actor.exit < 0
 }
-function voice(s, seats) {
+function voice(s, seats, line = clear) {
   const meeting = s.phase === 'meeting' || s.phase === 'result'
   const open = s.phase === 'pick' || s.phase === 'end'
   const channel = open ? s.phase : meeting ? 'meeting' : 'field'
@@ -178,7 +191,7 @@ function voice(s, seats) {
       const p = actors[j]
       if (!p || p.exit >= 0) return 0
       const distance = dist(a, p)
-      if (distance >= 420 || !clear(map, a, p)) return 0
+      if (distance >= 420 || !line(map, a, p)) return 0
       // Quantize attenuation so tiny movements do not churn the routing table.
       const gain = Math.max(20, 100 - Math.floor(Math.max(0, distance - 100) / 40) * 10)
       return roomOf(map, a) === roomOf(map, p) ? gain : Math.round(gain * 0.65)
@@ -186,7 +199,7 @@ function voice(s, seats) {
   })
   return { channel, rows }
 }
-function project(s, seat) {
+function project(s, seat, line = clear) {
   const a = byId(s, seat),
     m = maps[s.map],
     end = s.phase === 'end'
@@ -195,7 +208,7 @@ function project(s, seat) {
     lost = []
   if (a && (s.phase === 'run' || s.phase === 'intro')) {
     for (const p of s.actors) {
-      if (p !== a && (p.ghost || !canSee(s, a, p))) continue
+      if (p !== a && (p.ghost || !canSee(s, a, p, line))) continue
       const { x, y, id, walking, face, ghost } = p
       visible.push({ x, y, id, walking, face, ghost, fx: p.fxEnd > s.elapsed ? p.fx : '' })
     }
@@ -331,8 +344,8 @@ function command(s, a, c) {
     atCenter = here >= 0 && dist(a, m.rooms[here]) <= reach.center
   if (c.type === 'move') {
     a.path = []
-    const length = Math.hypot(c.x, c.y)
-    a.motion = length < 1e-6 ? null : { x: c.x / length, y: c.y / length, until: now + 340 }
+    const dir = direction(c.x, c.y)
+    a.motion = dir && { ...dir, until: now + 340 }
     return
   }
   if (c.type === 'task') {
@@ -455,18 +468,6 @@ function command(s, a, c) {
     }
   }
 }
-const walkingSpeed = 225 // world units per second for every role, surface and control method
-function walk(m, a, dx, dy) {
-  const { x, y } = a
-  if (walkable(m, { x: x + dx, y: y + dy })) {
-    a.x += dx
-    a.y += dy
-  } else {
-    if (dx && walkable(m, { x: x + dx, y })) a.x += dx
-    if (dy && walkable(m, { x: a.x, y: y + dy })) a.y += dy
-  }
-  return x !== a.x || y !== a.y
-}
 function move(s, a, dt) {
   const m = maps[s.map]
   if (a.exit >= 0) {
@@ -568,4 +569,4 @@ function frame(s, { now, inputs }) {
 function bot(v, seat) {
   return v.phase === 'pick' && seat === v.leader ? { type: 'launch', map: randomInt(5) } : null
 }
-export default { min: 4, max: 12, action, view, voice, setup, reduce, project, frame, bot }
+export default { min: 4, max: 12, action, view, voice, sightLines, setup, reduce, project, frame, bot }

@@ -1,3 +1,4 @@
+import './motion.test.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -841,6 +842,19 @@ test('knife, disruption and report have separate controls and only a local repai
   assert.equal(button(s, witness, 'report').enabled, false)
   step(s, 0, cmd(witness.id, 'repair'))
   assert.equal(button(s, witness, 'repair').enabled, false)
+})
+
+test('12-seat cached geometry matches independent visibility and voice on every map', () => {
+  for (let i = 0; i < maps.length; i++) {
+    const seats = range(12)
+    const s = create(i, seats)
+    for (let tick = 0; tick < 8; tick++) {
+      step(s, 50, ...seats.map(id => cmd(id, 'move', { x: Math.cos(id), y: Math.sin(id) })))
+      const { views, voice } = run(driver, { op: 'project', seats, state: s })
+      assert.deepEqual(views, [null, ...seats].map(seat => view(s, seat)))
+      assert.deepEqual(voice, driver.voice(s, seats))
+    }
+  }
 })
 
 const audio = s => run(driver, { op:'project', seats:s.seats, state:restore(s) }).voice

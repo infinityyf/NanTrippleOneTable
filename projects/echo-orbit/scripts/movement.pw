@@ -1,0 +1,54 @@
+async page=>{
+ const ctx=await page.context().browser().newContext({viewport:{width:1280,height:720}})
+ const client=await ctx.newPage()
+ const errors=[]
+ client.on('pageerror',err=>errors.push(err.message))
+ try {
+  await client.addInitScript(()=>{
+   if(window===top){
+    const post=MessagePort.prototype.postMessage
+    MessagePort.prototype.postMessage=function(msg,...args){
+      if(msg?.type==='view' && msg.view.data.phase==='run'){
+        window.snap=msg.view
+        if(msg.view.window%2)return
+        return setTimeout(()=>post.call(this,msg,...args),90)
+      }
+      return post.call(this,msg,...args)
+    }
+    return
+   }
+   window.samples=[]
+   let count=0
+   const proto=CanvasRenderingContext2D.prototype, transform=proto.setTransform, translate=proto.translate
+   proto.setTransform=function(...args){if(this.canvas.id==='world')count=0;return transform.apply(this,args)}
+   proto.translate=function(x,y){
+     if(this.canvas.id==='world'&& ++count===2)window.samples.push([performance.now(),-x,-y])
+     return translate.call(this,x,y)
+   }
+   addEventListener('keydown',e=>{if(e.code==='KeyW')window.started=performance.now()})
+  })
+  const origin=new URL(page.url()).origin
+  await client.goto(origin+'/?size=12&humans=12&seat=1&room=lat'+Date.now())
+  const ui=client.frameLocator('iframe')
+  await ui.locator('.start').click()
+  await ui.locator('.stick').waitFor({timeout:10000})
+  await client.waitForTimeout(850)
+  const f=client.frames()[1]
+  const visible=await client.evaluate(()=>window.snap.data.visible.length)
+  await client.keyboard.down('w')
+  await client.waitForTimeout(840)
+  await client.keyboard.up('w')
+  await client.waitForTimeout(900)
+  const stats=await f.evaluate(()=>{
+     const q=window.samples, base=q.filter(([t])=>t<window.started).at(-1)
+     const first=q.find(([t,x,y])=>t>=window.started && Math.abs(y-base[2])>0.25)
+     const active=q.filter(([t])=>t>=window.started && t<window.started+820)
+     const gaps=active.slice(1).map(([t],i)=>t-active[i][0])
+     return {latency:Math.round(first[0]-window.started),frames:active.length,maxGap:Math.round(Math.max(...gaps)),stalled:active.slice(1).filter(([,x,y],i)=>Math.abs(y-active[i][2])<0.2).length,end:q.at(-1).slice(1)}
+  })
+  const real=await client.evaluate(()=>{const a=window.snap.data.visible.find(a=>a.id===1);return [a.x,a.y]})
+  if (errors.length || visible !== 12 || Math.hypot(real[0]-stats.end[0],real[1]-stats.end[1])>1)
+    throw Error(JSON.stringify({visible,...stats,real,errors}))
+  return {visible,...stats,real,errors}
+ }finally{await ctx.close()}
+}

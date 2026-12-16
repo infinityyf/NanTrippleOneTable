@@ -23,6 +23,7 @@ export function run(driver, input) {
       throw e
     }
   }
-  const views = [null, ...seats].map((s) => driver.view.parse(driver.project(state, s)))
-  return { state, views, out, voice: driver.voice(state, seats) }
+  const line = driver.sightLines()
+  const views = [null, ...seats].map((s) => driver.view.parse(driver.project(state, s, line)))
+  return { state, views, out, voice: driver.voice(state, seats, line) }
 }
