@@ -407,6 +407,23 @@ export function table(canvas, bg, shadow, hits, choose, knock = () => {}) {
   }
   function controls() {
     hits.replaceChildren()
+    const won = layout.wins.filter((p) => p.seat === current.me.seat)
+    if (won.length && layout.targets.length) {
+      const seal = document.createElement('span')
+      seal.className = 'win-seal'
+      seal.textContent = '胡'
+      seal.setAttribute('role', 'img')
+      seal.ariaLabel = '已胡 ' + won.map((p) => choose.nameOf(p.t)).join('、')
+      const last = layout.targets.at(-1)
+      const edge = won[0].x - won[0].a / 2
+      const gap = edge - last.x - last.w
+      Object.assign(seal.style, {
+        left: edge - gap / 2 + 'px',
+        top: won[0].y + 'px',
+        fontSize: Math.min(gap * 0.56, last.w * 0.45) + 'px',
+      })
+      hits.append(seal)
+    }
     for (const r of layout.targets) {
       const b = document.createElement('button')
       b.className = 'hit'

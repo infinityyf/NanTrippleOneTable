@@ -265,7 +265,22 @@ export function turn(before, after, incoming, selection = []) {
   const drawn = draw && after.hands.findLast((t) => t.seat === draw.seat)
   const removed = before.wall.filter((t) => !kept.has(t.id))
   const changes = after.melds.filter((t) => !sources.has(t.id))
-  const delay = landing ? 278 : changes.length ? 220 : 0
+  // Only one physical tile travels on a shared win. Other seats get their
+  // public markers without taking anything out of their concealed hands.
+  const win = incoming.findLast((e) => ['胡', '抢杠胡', '自摸', '杠上开花'].includes(e.kind))
+  for (const t of after.wins) {
+    const old = sources.get(t.id)
+    if (old) mark(old, t, 0, 227, 0)
+    else if (t.seat === win?.seat && t.t === win.tile) {
+      const from = win.kind === '抢杠胡' ? before.offer?.from : win.kind === '胡' ? discard?.seat : t.seat
+      const source =
+        win.kind === '胡' && departing?.t === t.t
+          ? departing
+          : before.hands.findLast((s) => s.seat === from && (s.t === t.t || s.t < 0))
+      mark(source, t, 0, 360, 1.85 * a, source?.t < 0)
+    }
+  }
+  const delay = landing || win ? 278 : changes.length ? 220 : 0
   if (drawn) mark(removed.at(-1), drawn, delay, 390, a * 2.38, drawn.local)
   for (const [i, t] of changes.entries()) {
     const s =

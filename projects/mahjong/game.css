@@ -122,6 +122,20 @@ header {
 .hit:disabled {
   cursor: default;
 }
+.win-seal {
+  position: absolute;
+  translate: -50% -50%;
+  pointer-events: none;
+  width: 1.45em;
+  line-height: 1.45em;
+  text-align: center;
+  border-radius: 50%;
+  background: radial-gradient(at 38% 20%, #d95034, #881e19);
+  color: #fff1bd;
+  font-family: KaiTi, STKaiti, serif;
+  font-weight: bold;
+  box-shadow: 0 0 0 0.06em #fad482, 0 0.13em 0.32em #00140d;
+}
 .seat {
   position: absolute;
   text-align: left;
@@ -373,6 +387,23 @@ p {
 }
 .result b {
   margin-right: auto;
+  min-width: 4em;
+  overflow-wrap: anywhere;
+}
+.result-wins {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  color: var(--gold);
+  gap: 0.12em;
+}
+.result-wins canvas {
+  width: 1.52em;
+  height: auto;
+}
+.result small {
+  white-space: nowrap;
 }
 .result strong {
   color: var(--gold);
