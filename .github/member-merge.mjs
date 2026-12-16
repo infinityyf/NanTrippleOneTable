@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { readCodex, samePull, waitForCodex } from './codex-review.mjs'
 import { api, repo, git, str, scope, approval } from './publish-policy.mjs'
 const e = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH)).workflow_run
 async function run() {
@@ -47,15 +48,11 @@ async function run() {
     return
   const checks = await api('actions/workflows/verify.yml/runs?event=pull_request&head_sha=' + head)
   if (!checks.workflow_runs.some((r) => r.head_sha === head && r.conclusion === 'success')) return
+  const ai = await waitForCodex(api, p)
+  if (ai !== 'passed') return console.log('manual: Codex ' + ai)
   const latest = await api(endpoint)
-  if (
-    latest.state !== 'open' ||
-    latest.head.sha !== head ||
-    latest.base.sha !== base ||
-    latest.mergeable_state !== 'clean' ||
-    latest.labels.some((l) => l.name === 'manual-review')
-  )
-    return
+  if (!samePull(p, latest) || latest.mergeable_state !== 'clean' || !(await approval(latest, s))) return
+  if ((await readCodex(api, p)) !== 'passed') return
   if ((await api(endpoint + '/merge', 'PUT', { sha: head, merge_method: 'squash' })).merged)
     await api('actions/workflows/verify.yml/dispatches', 'POST', { ref: 'main', inputs: { game: s.id } })
 }

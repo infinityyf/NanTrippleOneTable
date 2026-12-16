@@ -1,6 +1,7 @@
 import { readFileSync, appendFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { readCodex, samePull, waitForCodex } from './codex-review.mjs'
 import { classify } from './classify.mjs'
 import { repo, api, git, str, scope, highRisk } from './publish-policy.mjs'
 import { standardRelease, supportingChange, trustedBuild } from './trusted-review.mjs'
@@ -83,6 +84,9 @@ async function run() {
   const blocked = (rs) =>
     rs.length >= 100 ||
     rs.some((r) => r.state === 'CHANGES_REQUESTED' || (r.state === 'DISMISSED' && r.commit_id === head))
+  const ai = await waitForCodex(api, pr)
+  if (ai !== 'passed') return 'manual: Codex ' + ai
+  if (!samePull(pr, await api(endpoint))) return 'changed during Codex review'
   const reviews = await checks()
   if (blocked(reviews)) return 'manual: review pending or dismissed'
   const approved = (rs) =>
@@ -102,6 +106,7 @@ async function run() {
     if (p.mergeable_state !== 'clean') continue
     const rs = await checks()
     if (blocked(rs) || !approved(rs)) return 'manual: review changed'
+    if ((await readCodex(api, pr)) !== 'passed') return 'manual: Codex review changed'
     const merged = await api(endpoint + '/merge', 'PUT', { sha: head, merge_method: 'squash' })
     if (!merged.merged) break
     // GitHub token merges need an explicit main build.

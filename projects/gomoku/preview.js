@@ -8,9 +8,10 @@ const pkg = JSON.parse(readFileSync('dist/release.json', 'utf8'))
 const port = Number(process.env.PORT || JSON.parse(readFileSync('preview.json', 'utf8')).port)
 const origin = 'http://127.0.0.1:' + port
 const seats = Array.from({ length: driver.min }, (_, n) => n + 1)
-let step, windowId
+let step, windowId, matchId
 const reset = () => {
   step = run(driver, { op: 'setup', seats })
+  matchId = crypto.randomUUID()
   windowId = 1
 }
 reset()
@@ -51,7 +52,7 @@ const server = createServer(async (req, res) => {
       const scores = step.out.scores
       res.end(
         JSON.stringify({
-          matchId: 'local',
+          matchId,
           roomId: 'local',
           gameId: pkg.manifest.id,
           game: { ...pkg.manifest, minPlayers: driver.min, maxPlayers: driver.max },
