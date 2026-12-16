@@ -25,7 +25,8 @@ jobs:
           sparse-checkout: |
             /.github/
             /tools/delivery/trust.js
-      - id: check
+      - name: Check Codex, applicable CI jobs and reviewer permissions (nan-review)
+        id: check
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/author-policy.mjs
@@ -49,7 +50,7 @@ jobs:
           sparse-checkout: |
             /.github/
             /tools/delivery/trust.js
-      - name: Review an exact head and merge eligible changes
+      - name: Approve the verified head, merge and request the main build
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/review.mjs
