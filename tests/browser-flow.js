@@ -17,6 +17,15 @@ async (page) => {
   }
   let step = ''
   const click = (p, name) => p.getByRole('button', { name, exact: true }).click()
+  async function checkVersion(p, container, text) {
+    const badge = p.locator(container).getByText(text, { exact: true })
+    await badge.waitFor()
+    const fits = await badge.evaluate((el) => {
+      const box = el.getBoundingClientRect()
+      return box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth
+    })
+    if (!fits) throw Error('clipped version: ' + text)
+  }
   const id = Date.now().toString(36)
   async function register(p, name) {
     await click(p, '还没有账号？立即注册')
@@ -28,6 +37,13 @@ async (page) => {
   try {
     step = 'login via game'
     await a.goto(base)
+    const { games } = await (await a.request.get(base + '/api/v1/state')).json()
+    const duel = games.find((g) => g.id === 'duel')
+    const dice = games.find((g) => g.id === 'dice')
+    for (const g of games) {
+      const card = a.locator('.game').filter({ has: a.getByRole('heading', { name: g.name, exact: true }) })
+      await card.getByText('上架版 v' + g.version, { exact: true }).waitFor()
+    }
     await a.getByText('暗牌对决', { exact: true }).click()
     await register(a, 'Alice')
     step = 'create room'
@@ -50,10 +66,28 @@ async (page) => {
     await click(a, '生成邀请链接')
     const watchLink = await a.locator('dialog input[readonly]').inputValue()
     await click(a, '关闭')
+    // Only this spectator sees a new listing, plus a second update still missing from
+    // the cached catalog. The actual room, match and SDK traffic stay unchanged.
+    const listed = '1234.5678.9012'
+    const freshDice = '8.7.6'
+    await spectator.route('**/api/v1/{state,games/status}', async (route) => {
+      const response = await route.fetch()
+      const json = await response.json()
+      const row = json.games.find((g) => g.id === duel.id)
+      const manifest = row.game ?? row
+      manifest.version = listed
+      if (!row.game) json.games.find((g) => g.id === dice.id).version = freshDice
+      await route.fulfill({ response, json })
+    })
     await spectator.goto(watchLink)
     await register(spectator, 'Clara')
     await spectator.locator('dialog').getByRole('button', { name: '进入房间' }).click()
     await a.getByText('Clara', { exact: true }).first().waitFor()
+    await checkVersion(spectator, '.selection', '本桌 v' + duel.version)
+    await click(spectator, '游戏大厅')
+    await checkVersion(spectator, '.grid', '上架版 v' + listed)
+    await checkVersion(spectator, '.grid', '上架版 v' + freshDice)
+    await click(spectator, '我的房间')
     step = 'match despite slow catalog'
     let resumeCatalog
     const hold = new Promise((resolve) => {
@@ -66,6 +100,7 @@ async (page) => {
     try {
       await click(a, '开始游戏')
       await Promise.all([a, b].map((p) => p.waitForURL(/\/play\//)))
+      for (const p of [a, b]) await checkVersion(p, '.play header', 'v' + duel.version)
     } finally {
       resumeCatalog()
       await b.unroute('**/api/v1/games/status')
@@ -73,6 +108,9 @@ async (page) => {
     if (a.url() !== b.url()) throw Error('split match')
     await spectator.getByRole('button', { name: '进入观战', exact: true }).waitFor()
     if (spectator.url() !== base + '/#room') throw Error('spectator redirected')
+    await click(spectator, '进入观战')
+    await spectator.setViewportSize({ width: 320, height: 700 })
+    await checkVersion(spectator, '.play header', 'v' + duel.version)
     const other = await b.context().newPage()
     const claimed = other.waitForResponse((r) => r.url().endsWith('/matches/claim'), { timeout: 6000 })
     await other.goto(base + '/#room')
@@ -85,6 +123,7 @@ async (page) => {
     await click(fa, '5')
     await fa.getByText(/已选 5/).waitFor()
     await a.reload()
+    await checkVersion(a, '.play header', 'v' + duel.version)
     await fa.getByText(/已选 5/).waitFor()
     step = 'offline reveal'
     await a.context().setOffline(true)
@@ -93,6 +132,7 @@ async (page) => {
     await a.context().setOffline(false)
     await fa.getByText(/第 2 \/ 6 轮/).waitFor()
     await a.screenshot({ path: 'output/playwright/duel.png' })
+    await b.screenshot({ path: 'output/playwright/duel-phone.png' })
     step = 'switch'
     await click(a, '返回房间')
     await click(a, '更换游戏')
@@ -101,6 +141,7 @@ async (page) => {
     await b.waitForURL(base + '/#room')
     for (const p of [a, b]) {
       await p.getByText('骰子工坊', { exact: true }).waitFor()
+      await checkVersion(p, '.selection', '本桌 v' + dice.version)
       await p.getByText('2 号 · 已入座').waitFor()
     }
     step = 'offline at start'
@@ -112,6 +153,7 @@ async (page) => {
     await phone.setOffline(false)
     await b.waitForURL(a.url())
     await fb.getByText(/投出了/).waitFor()
+    for (const p of [a, b]) await checkVersion(p, '.play header', 'v' + dice.version)
     step = 'settle and retain seats'
     await click(fa, '结束并计分')
     await fa.getByText(/对局结束/).waitFor()

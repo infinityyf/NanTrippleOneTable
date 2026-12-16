@@ -105,6 +105,8 @@ uniform vec3 uTint;
 uniform float uTintMix;
 uniform float uEmissiveBoost;
 uniform float uNoShadow;
+uniform vec4 uBlood[4];
+uniform vec2 uBloodDir[4];
 
 out vec4 oCol;
 
@@ -235,6 +237,38 @@ void main() {
 
   // Convert sRGB albedo to linear for rich realistic noir contrast
   vec3 linAlb = pow(max(albedo, vec3(0.001)), vec3(2.2));
+  // Permanent in-match PBR glossy wet blood splatters on felt, walnut rail & tavern booth/wall (never stains cards!)
+  if (tag == 1 || tag == 2 || tag == 5 || tag == 6) {
+    float bm = 0.0;
+    for (int k = 0; k < 4; k++) {
+      float bw = uBlood[k].w;
+      if (bw <= 0.01) continue;
+      float yd = abs(vWorld.y - uBlood[k].y);
+      if (yd > 0.74) continue;
+      vec2 rel = vWorld.xz - uBlood[k].xz;
+      vec2 bd = uBloodDir[k];
+      float al = dot(rel, bd);
+      float ac = dot(rel, vec2(-bd.y, bd.x));
+      vec2 sp = vec2(al * 0.52 - 0.09, ac * 1.15);
+      float ang = atan(sp.y, sp.x);
+      float nOrg = sin(rel.x * 27.0 + rel.y * 19.0) * cos(rel.y * 31.0 - rel.x * 23.0);
+      float lb = 0.135 + 0.055 * sin(ang * 5.0 + float(k) * 2.1) + 0.036 * sin(ang * 9.0 - float(k) * 3.7) + 0.028 * nOrg;
+      float pool = smoothstep(lb * bw + 0.018, lb * bw - 0.016, length(sp));
+      vec2 g = rel * 18.0 + float(k) * 7.3;
+      vec2 cl = floor(g);
+      vec2 fr = fract(g) - 0.5;
+      float rn = fract(sin(dot(cl, vec2(127.1, 311.7))) * 43758.5453);
+      float ic = smoothstep(0.62 * bw, 0.06, length(vec2(al * 0.44 - 0.16, ac * 1.22)));
+      float dr = mix(0.06, 0.31, rn * rn) * step(0.44, rn) * ic;
+      float drops = smoothstep(dr + 0.05, dr - 0.02, length(fr + (vec2(rn, fract(rn * 17.3)) - 0.5) * 0.44));
+      bm = max(bm, clamp(pool + drops * 0.94, 0.0, 1.0) * smoothstep(0.72, 0.06, yd));
+    }
+    if (bm > 0.01) {
+      linAlb = mix(linAlb, vec3(0.044, 0.0018, 0.0025), bm * 0.94);
+      rough = mix(rough, 0.12, bm * 0.88);
+      metal = mix(metal, 0.02, bm);
+    }
+  }
   vec3 f0 = mix(vec3(0.04), linAlb, metal);
   float ndv = clamp(dot(n, v), 0.001, 1.0);
 
@@ -456,6 +490,55 @@ void main() {
   oCol = vec4(col * a, a);
 }`
 
+// Pass 3C: Ballistic 3D Gunshot Blood Splatter Burst (gravity parabolic droplets + dark arterial mist)
+const BLOOD_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec4 aVel;
+uniform mat4 uVP;
+uniform vec3 uOrigin;
+uniform vec3 uDir;
+uniform float uAge;
+uniform float uDpr;
+out float vAlpha;
+out float vSeed;
+out float vMist;
+void main() {
+  vec3 F = normalize(uDir);
+  vec3 R = normalize(cross(F, vec3(0.0, 1.0, 0.0)));
+  vec3 U = cross(R, F);
+  float mist = step(0.62, aVel.w);
+  vMist = mist;
+  vSeed = aVel.w * 29.3 + aVel.x * 7.1;
+  float drag = mix(0.85, 2.5, mist);
+  float t = uAge / (1.0 + uAge * drag);
+  vec3 v0 = F * aVel.x + R * aVel.y + U * aVel.z;
+  vec3 p = uOrigin + v0 * t + vec3(0.0, -3.5 * t * t * (1.0 - mist * 0.65), 0.0);
+  p.y = max(p.y, 0.778);
+  float dur = mix(1.35, 0.78, mist);
+  float life = clamp(uAge / dur, 0.0, 1.0);
+  vAlpha = smoothstep(0.0, 0.03, life) * pow(1.0 - life, mix(1.15, 1.6, mist)) * mix(0.96, 0.58, mist);
+  gl_PointSize = mix(7.0 + fract(vSeed) * 14.0, 28.0 + life * 52.0, mist) * uDpr;
+  gl_Position = uVP * vec4(p, 1.0);
+}`
+
+const BLOOD_FS = `#version 300 es
+precision mediump float;
+in float vAlpha;
+in float vSeed;
+in float vMist;
+out vec4 oCol;
+void main() {
+  vec2 c = gl_PointCoord - 0.5;
+  float ang = atan(c.y, c.x);
+  float r = length(c) * 2.0;
+  float edge = 1.0 - (1.0 - vMist) * 0.22 * sin(ang * 3.0 + vSeed);
+  if (r > edge) discard;
+  float mask = vMist > 0.5 ? exp(-r * r * 3.2) : smoothstep(edge, edge * 0.35, r);
+  float spec = (1.0 - vMist) * smoothstep(0.45, 0.0, length(c - vec2(-0.14, -0.14))) * 0.35;
+  vec3 col = mix(vec3(0.42, 0.014, 0.016), vec3(0.28, 0.010, 0.012), vMist) + vec3(0.75, 0.12, 0.10) * spec;
+  oCol = vec4(col, mask * vAlpha);
+}`
+
 // Pass 4A/4B: Half-Resolution Separable HDR Cinema Bloom (soft-knee bright extract + subtle anamorphic horizontal blur)
 const BLOOM_FS = `#version 300 es
 precision highp float;
@@ -510,6 +593,7 @@ uniform float uGrainLevel;
 uniform float uTension;
 uniform float uFlash;
 uniform float uDevil;
+uniform float uBloodScreen;
 out vec4 oCol;
 
 float hash12(vec2 p) {
@@ -631,6 +715,12 @@ void main() {
   float scratch = smoothstep(0.0012, 0.0, abs(uv.x - scratchX)) * step(0.91, hash12(vec2(fFrame, 4.1))) * 0.036 * uGrainLevel;
   col = col * flicker + vec3(scratch * 0.78, scratch * 0.70, scratch * 0.56);
 
+  if (uBloodScreen > 0.005) {
+    float a = atan(uv.y - 0.5, uv.x - 0.5);
+    float j = 0.09 * sin(a * 7.0 + 1.2) + 0.05 * sin(a * 13.0 - 2.4);
+    float bEdge = smoothstep(0.34, 0.86, length((uv - 0.5) * vec2(1.12, 1.0)) + j);
+    col = mix(col, vec3(0.16, 0.006, 0.008), bEdge * uBloodScreen * 0.88);
+  }
   oCol = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`
 
@@ -815,6 +905,33 @@ function createParticles(gl) {
   return { vao, count: 68 }
 }
 
+function createBloodBurst(gl) {
+  const count = 84
+  const data = new Float32Array(count * 4)
+  let seed = 42071
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+  for (let i = 0; i < count; i++) {
+    const isMist = i >= 52
+    const fwd = isMist ? 0.45 + rnd() * 1.45 : 1.35 + rnd() * 3.1
+    const spread = isMist ? 0.95 : 0.72
+    const latX = (rnd() - 0.5) * 2.0 * spread * fwd * 0.55
+    const latY = (rnd() - 0.35) * 2.0 * spread * fwd * 0.45
+    const sVal = isMist ? 0.65 + rnd() * 0.34 : rnd() * 0.60
+    data[i * 4] = fwd
+    data[i * 4 + 1] = latX
+    data[i * 4 + 2] = latY
+    data[i * 4 + 3] = sVal
+  }
+  const vao = gl.createVertexArray()
+  gl.bindVertexArray(vao)
+  const vbo = gl.createBuffer()
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo)
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW)
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0)
+  gl.bindVertexArray(null)
+  return { vao, count }
+}
+
 export async function createRenderer(canvas) {
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' })
   if (!gl) throw Error('当前浏览器不支持 WebGL2')
@@ -824,33 +941,33 @@ export async function createRenderer(canvas) {
   const pGlass = compileProg(gl, GLASS_VS, GLASS_FS)
   const pCone = compileProg(gl, CONE_VS, CONE_FS)
   const pPart = compileProg(gl, PART_VS, PART_FS)
+  const pBlood = compileProg(gl, BLOOD_VS, BLOOD_FS)
   const pBloom = compileProg(gl, POST_VS, BLOOM_FS)
   const pPost = compileProg(gl, POST_VS, POST_FS)
 
-  const loc = (p, names) => Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(p, n)]))
-  const uS = loc(pShadow, ['uLightVP', 'uModel', 'uSkinned', 'uBones'])
-  const uM = loc(pMain, [
-    'uVP', 'uModel', 'uLightVP', 'uSkinned', 'uBones',
-    'uShadowMap', 'uTexFelt', 'uTexFeltNrm', 'uTexWood', 'uTexWoodNrm', 'uTexCards',
-    'uTexWall', 'uTexWallNrm', 'uTexLeather', 'uTexLeatherNrm', 'uTexHeroCol', 'uTexHeroNrm',
-    'uEye', 'uSpotPos', 'uSpotDir', 'uSpotCol', 'uSpotPower',
-    'uFlashPos', 'uFlashPower', 'uCardCell', 'uTint', 'uTintMix', 'uEmissiveBoost', 'uNoShadow',
-  ])
-  const uG = loc(pGlass, ['uVP', 'uModel', 'uEye', 'uSpotPos', 'uSpotCol'])
-  const uC = loc(pCone, ['uVP', 'uModel', 'uEye', 'uBeamCol', 'uTime', 'uIntensity'])
-  const uPt = loc(pPart, ['uVP', 'uTime', 'uSpotPos', 'uSpotDir', 'uDpr', 'uBeamCol'])
-  const uBl = loc(pBloom, ['uTex', 'uTexel', 'uMode'])
-  const uPo = loc(pPost, ['uScene', 'uDepth', 'uBloom', 'uRes', 'uTime', 'uGrainLevel', 'uTension', 'uFlash', 'uDevil'])
+  const loc = (p, s) => Object.fromEntries(s.split(' ').map((n) => [n, gl.getUniformLocation(p, n)]))
+  const uS = loc(pShadow, 'uLightVP uModel uSkinned uBones')
+  const uM = loc(pMain, 'uVP uModel uLightVP uSkinned uBones uShadowMap uTexFelt uTexFeltNrm uTexWood uTexWoodNrm uTexCards uTexWall uTexWallNrm uTexLeather uTexLeatherNrm uTexHeroCol uTexHeroNrm uEye uSpotPos uSpotDir uSpotCol uSpotPower uFlashPos uFlashPower uCardCell uTint uTintMix uEmissiveBoost uNoShadow uBlood uBloodDir')
+  const uG = loc(pGlass, 'uVP uModel uEye uSpotPos uSpotCol')
+  const uC = loc(pCone, 'uVP uModel uEye uBeamCol uTime uIntensity')
+  const uPt = loc(pPart, 'uVP uTime uSpotPos uSpotDir uDpr uBeamCol')
+  const uBd = loc(pBlood, 'uVP uOrigin uDir uAge uDpr')
+  const uBl = loc(pBloom, 'uTex uTexel uMode')
+  const uPo = loc(pPost, 'uScene uDepth uBloom uRes uTime uGrainLevel uTension uFlash uDevil uBloodScreen')
+
+  const allocDepthTex = (tex, w, h) => {
+    gl.bindTexture(gl.TEXTURE_2D, tex)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  }
 
   // Shadow Map FBO (1536x1536 for crisp rotated Poisson soft penumbras)
   const shadowSize = 1536
   const shadowTex = gl.createTexture()
-  gl.bindTexture(gl.TEXTURE_2D, shadowTex)
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, shadowSize, shadowSize, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  allocDepthTex(shadowTex, shadowSize, shadowSize)
   const shadowFbo = gl.createFramebuffer()
   gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo)
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0)
@@ -883,12 +1000,7 @@ export async function createRenderer(canvas) {
     bloomW = Math.max(2, w >> 1); bloomH = Math.max(2, h >> 1)
     let useHdr = hdrSupported
     allocColorTex(sceneTex, w, h, useHdr)
-    gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    allocDepthTex(sceneDepthTex, w, h)
     gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneTex, 0)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, sceneDepthTex, 0)
@@ -978,7 +1090,11 @@ export async function createRenderer(canvas) {
     }
     const chCount = isSkinned ? 11 : 8
     const ch = []
-    for (let c = 0; c < chCount; c++) { ch.push(raw.subarray(o, o + vc)); o += vc }
+    for (let c = 0; c < chCount; c++) {
+      const sl = raw.subarray(o, o + vc); o += vc
+      if (c < 7) for (let i = 1; i < vc; i++) sl[i] = (sl[i] + sl[i - 1]) & 255
+      ch.push(sl)
+    }
     // Interleaved 18 floats = 72 bytes/vert: pos(3), norm(3), uv(2), col(3), pbr(4), skin(3)
     const vbuf = new Float32Array(vc * 18)
     for (let i = 0; i < vc; i++) {
@@ -1039,13 +1155,14 @@ export async function createRenderer(canvas) {
 
   const cone = createVolumetricCone(gl)
   const particles = createParticles(gl)
+  const bloodBurst = createBloodBurst(gl)
   const postVao = gl.createVertexArray()
 
   return {
     gl,
     rigs,
     renderFrame(frame) {
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.75)
+      const dpr = Math.min(window.devicePixelRatio || 1, canvas.clientWidth <= 720 ? 1.5 : 1.75)
       const w = Math.max(2, Math.floor(canvas.clientWidth * dpr))
       const h = Math.max(2, Math.floor(canvas.clientHeight * dpr))
       if (canvas.width !== w || canvas.height !== h) {
@@ -1114,6 +1231,8 @@ export async function createRenderer(canvas) {
       gl.uniform1f(uM.uSpotPower, frame.spotPower)
       gl.uniform3fv(uM.uFlashPos, frame.flashPos)
       gl.uniform1f(uM.uFlashPower, frame.flashPower)
+      gl.uniform4fv(uM.uBlood, frame.bloodStains)
+      gl.uniform2fv(uM.uBloodDir, frame.bloodDirs)
 
       for (const item of frame.drawList) {
         if (item.glass) continue
@@ -1179,6 +1298,19 @@ export async function createRenderer(canvas) {
       gl.bindVertexArray(particles.vao)
       gl.drawArrays(gl.POINTS, 0, particles.count)
 
+      // --- PASS 3C: Ballistic 3D Gunshot Blood Splatter Burst ---
+      if (frame.bloodAge >= 0 && frame.bloodAge < 1.45) {
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+        gl.useProgram(pBlood)
+        gl.uniformMatrix4fv(uBd.uVP, false, frame.vp)
+        gl.uniform3fv(uBd.uOrigin, frame.bloodOrigin)
+        gl.uniform3fv(uBd.uDir, frame.bloodDir)
+        gl.uniform1f(uBd.uAge, frame.bloodAge)
+        gl.uniform1f(uBd.uDpr, dpr)
+        gl.bindVertexArray(bloodBurst.vao)
+        gl.drawArrays(gl.POINTS, 0, bloodBurst.count)
+      }
+
       // --- PASS 4A/4B: Half-Res Separable HDR Cinema Bloom ---
       gl.disable(gl.DEPTH_TEST)
       gl.disable(gl.BLEND)
@@ -1214,6 +1346,7 @@ export async function createRenderer(canvas) {
       gl.uniform1f(uPo.uTension, frame.tension)
       gl.uniform1f(uPo.uFlash, frame.screenFlash)
       gl.uniform1f(uPo.uDevil, frame.devilGlow)
+      gl.uniform1f(uPo.uBloodScreen, frame.bloodScreen || 0)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
 
       gl.depthMask(true)

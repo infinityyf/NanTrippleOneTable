@@ -108,7 +108,8 @@ output(
         policy: 'when-idle',
         automatic: false,
         trustedReview: {
-          format: 1, scope: 'one-signed-game', proof: 'sha256', privilegedChanges: 'owner-only',
+          format: 2, scope: 'per-game', proof: 'sha256', privilegedChanges: 'trusted-ci-or-owner',
+          repositoryReview: 'trusted-ci', platformDeployment: 'owner-only',
           capabilityGrants: { scope: 'per-author', requires: 'trusted-ci', capabilities: capabilityNames },
         },
         scheduled: {channel: 'nan-automatic', noticeSeconds: 600, window: 'Asia/Hong_Kong 00,06,12,18', scope: 'approved-game-only', platform: 'owner-only'},

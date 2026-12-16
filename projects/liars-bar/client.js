@@ -3,7 +3,7 @@
 import { connect } from './sdk/client.js'
 import host from '/config.js'
 import { createRenderer } from './gl.js'
-import { createSceneState, buildFrame, pickHandCard } from './scene.js'
+import { createSceneState, buildFrame, pickHandCard, mapSeatSlots } from './scene.js'
 import { createSound } from './sound.js'
 import {
   $,
@@ -16,6 +16,7 @@ import {
   renderHelpModal,
   renderVictoryModal,
   hideModal,
+  positionSeatPlates,
 } from './ui.js'
 
 const canvas = $('#canvas')
@@ -45,6 +46,8 @@ let camYaw = 0, camPitch = 0, camTilt = 0
 let targetYaw = 0, targetPitch = 0, targetTilt = 0
 let dragging = false, dragMoved = false, downX = 0, downY = 0, dragX = 0, dragY = 0
 let lastLookSentAt = 0, lastSentYaw = 0, lastSentPitch = 0, lastSentTilt = 0
+let lastManualAt = 0, touchHintDone = false, touchHintTimer = null
+const buzz = (p) => { try { navigator.vibrate?.(p) } catch {} }
 
 // Event sound tracking
 let prevRound = 0, prevPlaySeq = 0, prevRevealSeq = 0, prevRouletteSeq = 0, lastHeartT = 0
@@ -176,6 +179,7 @@ function toggleCard(idx) {
     }
   }
   sound.cardSelect()
+  buzz(12)
   syncUi()
 }
 
@@ -219,14 +223,41 @@ function triggerEventSounds(v) {
   if (v.roulette && v.roulette.seq !== prevRouletteSeq) {
     prevRouletteSeq = v.roulette.seq
     if (v.roulette.outcome === 'aiming' && !v.roulette.needsTarget) sound.spinCylinder()
-    else if (v.roulette.outcome === 'click') sound.dryClick()
-    else if (v.roulette.outcome === 'bang') sound.gunshot()
+    else if (v.roulette.outcome === 'click') { sound.dryClick(); buzz(35) }
+    else if (v.roulette.outcome === 'bang') { sound.gunshot(); buzz([55, 30, 100]) }
   }
+}
+
+function glanceAtSeat(seat) {
+  if (!view || isSpectator()) return
+  const slot = mapSeatSlots(view.players, session?.me?.seat).get(seat)
+  targetYaw = slot === 1 ? -0.76 : slot === 3 ? 0.76 : 0
+  targetPitch = 0
+  lastManualAt = performance.now()
+}
+
+function dismissTouchHint() {
+  const h = $('#touch-hint')
+  if (!h || h.hidden) return
+  clearTimeout(touchHintTimer)
+  h.classList.add('fade')
+  touchHintTimer = setTimeout(() => { h.hidden = true }, 450)
+}
+
+function maybeShowTouchHint() {
+  if (touchHintDone || window.innerWidth > 720 || !view || view.phase !== 'turn') return
+  touchHintDone = true
+  const h = $('#touch-hint')
+  if (!h) return
+  h.classList.remove('fade')
+  h.hidden = false
+  clearTimeout(touchHintTimer)
+  touchHintTimer = setTimeout(dismissTouchHint, 4500)
 }
 
 function syncUi() {
   if (!view || !session) return
-  renderRoster(session, view)
+  renderRoster(session, view, glanceAtSeat)
   renderHeader(session, view)
   renderActionBar({
     session,
@@ -234,11 +265,11 @@ function syncUi() {
     canAct: canAct(),
     busy: busyAction,
     selected,
-    onToggleCard: toggleCard,
     onPlay: submitPlay,
     onCall: submitCall,
     onPull: submitPull,
   })
+  maybeShowTouchHint()
   renderVoiceButton(voiceState)
   renderChat(session, view, (quickIdx) => {
     sound.unlock()
@@ -352,17 +383,28 @@ $('#btn-mute').onclick = () => {
 }
 
 $('#btn-help').onclick = () => {
+  closePopovers()
   showHelp = !showHelp
   if (!showHelp) hideModal()
   syncUi()
 }
 
-$('#btn-back').onclick = () => sdk.back().catch(() => {})
+$('#btn-back').onclick = () => { closePopovers(); sdk.back().catch(() => {}) }
 
 const closePopovers = () => {
   $('#chat-drawer').hidden = true
   $('#tilt-pad').classList.remove('open')
   $('#btn-emote-toggle').setAttribute('aria-expanded', 'false')
+  $('#hud-tools').classList.remove('open')
+  $('#btn-menu').setAttribute('aria-expanded', 'false')
+}
+
+$('#btn-menu').onclick = () => {
+  const m = $('#hud-tools')
+  const open = !m.classList.contains('open')
+  closePopovers()
+  m.classList.toggle('open', open)
+  $('#btn-menu').setAttribute('aria-expanded', String(open))
 }
 
 $('#btn-chat-toggle').onclick = () => {
@@ -401,9 +443,9 @@ const holdTilt = (btn, val) => {
 }
 holdTilt($('#btn-tilt-l'), -0.40)
 holdTilt($('#btn-tilt-r'), 0.40)
-$('#btn-emote-lean').onclick = () => sendAction({ type: 'emote', kind: 'lean' }, true)
-$('#btn-emote-knock').onclick = () => { sound.knock(); sendAction({ type: 'emote', kind: 'knock' }, true) }
-$('#btn-emote-shake').onclick = () => sendAction({ type: 'emote', kind: 'shake' }, true)
+$('#btn-emote-lean').onclick = () => { closePopovers(); sendAction({ type: 'emote', kind: 'lean' }, true) }
+$('#btn-emote-knock').onclick = () => { closePopovers(); sound.knock(); sendAction({ type: 'emote', kind: 'knock' }, true) }
+$('#btn-emote-shake').onclick = () => { closePopovers(); sendAction({ type: 'emote', kind: 'shake' }, true) }
 
 // Pointer look-around (8px deadzone prevents camera wobble when clicking 3D hand cards!)
 function canvasNdc(e) {
@@ -414,6 +456,7 @@ function canvasNdc(e) {
 canvas.addEventListener('pointerdown', (e) => {
   sound.unlock()
   closePopovers()
+  dismissTouchHint()
   dragging = true
   dragMoved = false
   downX = dragX = e.clientX
@@ -436,6 +479,7 @@ canvas.addEventListener('pointermove', (e) => {
       dragY = e.clientY
       targetYaw = Math.max(-1.25, Math.min(1.25, targetYaw + dx * 0.0055))
       targetPitch = Math.max(-0.48, Math.min(0.38, targetPitch - dy * 0.0045))
+      lastManualAt = performance.now()
     }
   } else {
     const [nx, ny] = canvasNdc(e)
@@ -526,12 +570,14 @@ createRenderer(canvas).then((r) => {
       camYaw,
       camPitch,
       camTilt,
+      userIdle: !dragging && now - lastManualAt > 4000,
       selectedCards: selected,
       hoverCard,
       grainLevel: GRAIN_VALS[grainMode],
       isSpectator: isSpectator(),
     })
     renderer.renderFrame(frame)
+    positionSeatPlates(sceneState.seatAnchors, canvas.clientWidth, canvas.clientHeight)
     requestAnimationFrame(loop)
   }
   requestAnimationFrame(loop)

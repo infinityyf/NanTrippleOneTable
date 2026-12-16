@@ -152,6 +152,18 @@ void main(){
   vec3 color=pigment.rgb;
   if(shadowPass){pixel=vec4(1.);return;}
   vec3 daylight=mix(vec3(.55,.63,.81),vec3(1.,.994,.978),sunlight());
+  if(m==-2.){
+    vec2 p=P.xz;
+    float swell=sin(p.y*4.+time*1.4+sin(p.x*2.))+sin(p.x*2.3+p.y*5.-time);
+    float ripple=smoothstep(1.74,1.95,swell);
+    pixel=vec4((color+vec3(.05,.052,.03)*swell+vec3(.52,.46,.24)*ripple)*daylight,1.);return;
+  }
+  if(m==-3.){
+    vec2 st=fract(P.xz);
+    float line=step(.974,max(st.x,st.y));
+    float pulse=smoothstep(.8,1.,sin((P.z+P.x)*.8+time*1.7));
+    pixel=vec4((color+vec3(.05,.36,.52)*line*(.4+pulse))*daylight,1.);return;
+  }
   if(m==-1.){
     vec2 st=gl_FragCoord.xy/resolution;
     vec2 grid=abs(fract(P.xz*1.72)-.5);
@@ -318,5 +330,14 @@ export function renderer(canvas,atlas){
     gl.depthMask(true)
     gl.disable(gl.BLEND)
   }
-  return {draw}
+  function replaceAtlas(canvas,retired){
+    for(const batch of retired)for(const part of Object.values(batch.data))
+      if(part.vbo)gl.deleteBuffer(part.vbo)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D,texture)
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,canvas)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    cached=null
+  }
+  return {draw,replaceAtlas}
 }

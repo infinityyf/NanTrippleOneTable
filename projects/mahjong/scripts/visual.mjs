@@ -7,6 +7,8 @@ import assert from 'node:assert/strict'
 import { resourceView } from '../sdk/resource-pack.mjs'
 import { names, range } from '../tiles.js'
 import { setup, project } from '../rules.js'
+import { reduce } from '../actions.js'
+import { nineWan, riverSequence } from './win-case.mjs'
 const fallback = process.argv.includes('--canvas')
 const out = 'output/motion/' + (fallback ? 'fallback/' : '')
 mkdirSync(out, { recursive: true })
@@ -244,6 +246,43 @@ try {
     data.actions = data.hand.map((tile) => ({ type: 'discard', tile }))
     await snap('seventeen', 1024, 720)
     await snap('narrow', 360, 760)
+    const state = nineWan()
+    v.matchId = 'nine-wan'
+    v.data = project(structuredClone(state), 1)
+    await snap('nine-offer', 1360, 720)
+    assert.equal(await frame.locator('.win-seal').count(), 0)
+    await frame.getByRole('button', { name: '胡 九万', exact: true }).click({ timeout: 3000 })
+    await page.waitForFunction(() => window.lastAction?.type === 'hu', null, { timeout: 1800 })
+    const action = await page.evaluate(() => window.lastAction)
+    assert.deepEqual(action, { type: 'hu', tile: 8 })
+    reduce(state, { seat: 1, action })
+    v.window++
+    v.data = project(state, 1)
+    await snap('nine-claimed', 1360, 720)
+    await frame.locator('#board[data-motion="idle"]').waitFor()
+    assert.equal(await frame.locator('.win-seal').getAttribute('aria-label'), '已胡 九万')
+    assert.equal(await frame.locator('.hit').count(), 4)
+    await snap('nine-portrait', 390, 844)
+    v.me = { seat: null, id: 'observer' }
+    v.canAct = false
+    v.data = project(state, null)
+    await snap('nine-spectator', 1024, 768)
+    assert.equal(await frame.locator('.hit,.win-seal').count(), 0)
+    const { third, done } = riverSequence()
+    v.matchId = 'river-wins'
+    v.me = me
+    v.canAct = true
+    v.data = project(third, 1)
+    await snap('river-wins', 844, 390)
+    v.window++
+    v.canAct = false
+    v.data = project(done, 1)
+    v.status = 'finished'
+    await snap('river-summary', 390, 844)
+    assert.deepEqual(
+      await frame.locator('.result-wins canvas').evaluateAll((a) => a.map((x) => x.ariaLabel)),
+      ['九万', '九万', '六万'],
+    )
     await page.setViewportSize({ width: 1458, height: 934 })
     await frame.evaluate(() => {
       const canvas = document.querySelector('#board')
@@ -265,7 +304,7 @@ try {
               events: [],
               hand,
               drawn: null,
-              players: [{ seat: 1, melds: [], count: hand.length, river: [] }],
+              players: [{ seat: 1, melds: [], wins: [], count: hand.length, river: [] }],
               seats: [1],
               left: 0,
               actions: [],

@@ -5,10 +5,16 @@ on:
   workflow_dispatch:
     inputs:
       game:
-        description: 'Build one game candidate from main'
+        description: 'Build selected games from main (comma-separated IDs)'
         type: string
-        required: true
+        required: false
+        default: ''
+      platform:
+        description: 'Build and test the platform without deploying it'
+        type: boolean
+        default: false
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
 jobs:
@@ -35,6 +41,7 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
           REQUEST_GAME: ${{ inputs.game }}
+          REQUEST_PLATFORM: ${{ inputs.platform }}
         run: node .github/changed-projects.mjs
       - name: Escalate nonstandard dependencies and privileges
         if: github.event_name == 'pull_request'
@@ -59,6 +66,13 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: '3.12'
+      - run: >-
+          python -m pip install --no-cache-dir --only-binary=:all: --require-hashes --no-deps -r .github/imgbot-requirements.txt
+      - name: Test the isolated ImgBot verifier
+        run: python -B .github/test_imgbot.py
       - name: Assemble and check runtime allowlist
         run: |
           npm run production -- ci
@@ -200,7 +214,7 @@ jobs:
       github.repository == 'infinityyf/NanTrippleOneTable' &&
       github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
       needs.gate.result == 'success' && needs.game.result == 'success' &&
-      needs.changes.outputs.web == '[]'
+      needs.changes.outputs.games != needs.changes.outputs.web
     permissions:
       actions: write
     runs-on: ubuntu-latest

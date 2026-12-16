@@ -17,10 +17,26 @@ function h(tag, attrs = {}, ...children) {
   return node
 }
 
+function isBotSeat(view, seat) {
+  return Boolean(view.players.find((row) => row.seat === seat)?.bot)
+}
+
 function seatName(view, seat) {
   const p = view.players.find((row) => row.seat === seat)
-  if (!p) return `${seat} 号位`
-  return p.bot ? `${p.name} (AI)` : p.name
+  return p ? p.name : `${seat} 号位`
+}
+
+function renderBotBadge(view, seat) {
+  return isBotSeat(view, seat) ? h('span', { class: 'bot-badge', title: '平台 AI 机器人' }, '🤖 AI') : null
+}
+
+function renderAiThinking(label) {
+  return h(
+    'div',
+    { class: 'ai-thinking' },
+    h('span', {}, label),
+    h('span', { class: 'thinking-dots', 'aria-hidden': 'true' }, h('i', {}), h('i', {}), h('i', {})),
+  )
 }
 
 function hasKey(city, key) {
@@ -57,17 +73,41 @@ function summarizeCityColors(city) {
   return { counts, uniques }
 }
 
-function renderColorPips(city) {
+const ROLE_ICON = { 1: '🗡️', 2: '💰', 3: '✨', 4: '👑', 5: '⛪', 6: '⚖️', 7: '📐', 8: '⚔️' }
+
+function renderUiImg(file, alt, cls = '') {
+  const path = `play/ui/${file}`
+  if (hasAsset(path)) return h('img', { src: asset(path), alt, class: cls || undefined })
+  return null
+}
+
+function renderSeatAvatar(seat) {
+  const idx = ((Math.max(1, Number(seat) || 1) - 1) % 4) + 1
+  return renderUiImg(`avatar-${idx}.webp`, `${seat}号位头像`, 'seat-avatar-img')
+}
+
+function renderColorPips(city, variant = 'gem') {
   const { counts } = summarizeCityColors(city)
   return h(
     'div',
-    { class: 'color-pips', title: COLORS.map((c) => `${COLOR_META[c].name} ${counts[c]}`).join(' · ') },
+    {
+      class: `color-pips is-${variant}`,
+      title: COLORS.map((c) => `${COLOR_META[c].name} ${counts[c]}`).join(' · '),
+    },
     COLORS.map((c) => {
       const n = counts[c]
+      if (variant === 'vault') {
+        return h(
+          'div',
+          { class: `vault-gem-row ${n === 0 ? 'zero' : ''}`, title: `${COLOR_META[c].name}：${n} 座` },
+          h('span', { class: `gem-diamond gem-${c}` }),
+          h('span', { class: 'vault-gem-num' }, n),
+        )
+      }
       return h(
         'span',
-        { class: `pip pip-${c} ${n === 0 ? 'zero' : ''}`, title: `${COLOR_META[c].name}：${n} 座` },
-        n > 0 ? n : '',
+        { class: `pip gem-pip pip-${c} ${n === 0 ? 'zero' : ''}`, title: `${COLOR_META[c].name}：${n} 座` },
+        variant === 'mini' ? '' : n > 0 ? n : '',
       )
     }),
   )
@@ -89,6 +129,25 @@ function renderDistrictImg(color, alt, lazy = false) {
   return null
 }
 
+function logToneOf(text) {
+  if (!text) return 'muted'
+  if (text.includes('刺杀') || text.includes('摧毁')) return 'danger'
+  if (text.includes('皇冠') || text.includes('盗贼') || text.includes('征收') || text.includes('终局') || text.includes('获胜') || text.includes('金币')) {
+    return 'gold'
+  }
+  if (text.includes('建造了')) return 'build'
+  if (text.includes('无人应答') || text.includes('选角')) return 'muted'
+  return 'normal'
+}
+
+function logCrestIcon(tone, text) {
+  if (tone === 'danger') return text.includes('摧毁') ? '⚔️' : '🗡️'
+  if (tone === 'gold') return text.includes('皇冠') ? '👑' : '🪙'
+  if (tone === 'build') return '🏛'
+  if (tone === 'muted') return '📜'
+  return '📯'
+}
+
 function fanClassFor(index, total) {
   if (total <= 1) return ''
   if (total <= 6) return `fan-c${total} fan-i${index}`
@@ -101,6 +160,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
   const ui = {
     lastKey: '',
     error: '',
+    errorTimer: null,
     online: true,
     pending: false,
     isMobile: mobileMq ? mobileMq.matches : false,
@@ -111,10 +171,12 @@ export function createBoardRenderer({ root, onAct, onBack }) {
     mobileTab: 'hand', // 'hand' | 'city'
     focusedHandCardId: null,
     lastSeenLogId: 0,
-    panelMode: null, // 'quick_build' | 'magician' | 'warlord' | 'lab' | 'thieves_den' | null
+    panelMode: null, // 'magician' | 'warlord' | 'lab' | 'thieves_den' | null
     redrawSelection: new Set(),
     thievesDenCardId: null,
     thievesDenDiscards: new Set(),
+    confirmSkipAbility: false,
+    confirmSelfTarget: null, // { kind: 'assassin' | 'thief', rank }
   }
 
   const fx = {
@@ -170,6 +232,8 @@ export function createBoardRenderer({ root, onAct, onBack }) {
     ui.thievesDenCardId = null
     ui.thievesDenDiscards.clear()
     ui.focusedHandCardId = null
+    ui.confirmSkipAbility = false
+    ui.confirmSelfTarget = null
   }
 
   function computeDiffFx(view) {
@@ -206,6 +270,18 @@ export function createBoardRenderer({ root, onAct, onBack }) {
       }
     }
 
+    const killedSkippedNow =
+      data.round === prev.round &&
+      data.assassinated !== null &&
+      data.calledCharacters.includes(data.assassinated) &&
+      !prev.calledCharacters.includes(data.assassinated)
+
+    const killedSkippedAtRoundEnd =
+      data.round !== prev.round &&
+      prev.assassinated !== null &&
+      !prev.calledCharacters.includes(prev.assassinated) &&
+      data.log.some((l) => l.round === prev.round && l.text.startsWith(`${prev.assassinated} 号`) && l.text.includes('已被刺杀'))
+
     let banner = null
     if (data.phase === 'finished' && prev.phase !== 'finished') {
       banner = { text: '👑 城邦竣工 · 进入终局计分！', danger: false }
@@ -213,6 +289,16 @@ export function createBoardRenderer({ root, onAct, onBack }) {
       banner = { text: '⚔️ 军阀攻城！一座地区化为废墟！', danger: true }
     } else if (data.assassinated && data.assassinated !== prev.assassinated) {
       banner = { text: `🗡️ 刺客宣告刺杀 ${data.assassinated} 号 · ${CHARACTER_MAP[data.assassinated].name}！`, danger: true }
+    } else if (killedSkippedNow) {
+      banner = {
+        text: `💀 刺杀生效！${data.assassinated} 号 · ${CHARACTER_MAP[data.assassinated].name} 跳过本轮回合！`,
+        danger: true,
+      }
+    } else if (killedSkippedAtRoundEnd) {
+      banner = {
+        text: `💀 ${prev.assassinated} 号 · ${CHARACTER_MAP[prev.assassinated].name} 被刺杀跳过 · 第 ${data.round} 轮开始！`,
+        danger: true,
+      }
     } else if (data.robbed && data.robbed !== prev.robbed) {
       banner = { text: `💰 盗贼盯上了 ${data.robbed} 号 · ${CHARACTER_MAP[data.robbed].name}！`, danger: false }
     } else if (data.firstCompleter && !prev.firstCompleter) {
@@ -245,11 +331,32 @@ export function createBoardRenderer({ root, onAct, onBack }) {
     }
   }
 
-  function setStatus({ online, pending, error }) {
+  function clearErrorToast() {
+    if (ui.errorTimer) {
+      clearTimeout(ui.errorTimer)
+      ui.errorTimer = null
+    }
+    ui.error = ''
+  }
+
+  function setStatus({ online, pending, error }, silent = false) {
     if (online !== undefined) ui.online = online
     if (pending !== undefined) ui.pending = pending
-    if (error !== undefined) ui.error = error
-    if (currentView) render(currentView, false)
+    if (error !== undefined) {
+      if (ui.errorTimer) {
+        clearTimeout(ui.errorTimer)
+        ui.errorTimer = null
+      }
+      ui.error = error
+      if (error) {
+        ui.errorTimer = setTimeout(() => {
+          ui.errorTimer = null
+          ui.error = ''
+          if (currentView) render(currentView, false)
+        }, 4800)
+      }
+    }
+    if (!silent && currentView) render(currentView, false)
   }
 
   function submit(action) {
@@ -257,14 +364,13 @@ export function createBoardRenderer({ root, onAct, onBack }) {
     onAct(action)
   }
 
-  function resolveOpponentCompact(data, oppCount) {
+  function resolveOpponentCompact() {
     if (ui.isMobile) return true
-    if (ui.oppDensity === 'compact') return true
     if (ui.oppDensity === 'expanded') return false
-    return oppCount >= 4
+    return true
   }
 
-  /* ==================== 1. Top Rail (Desktop Medallion Rail + Mobile Mini Bar) ==================== */
+  /* ==================== 1. Top Rail (Desktop Carved Medallion Rail + Mobile Mini Bar) ==================== */
   function renderTopRail(view, data, oppCount, isCompact) {
     const latestLogId = data.log.at(-1)?.id ?? 0
     const hasUnreadLog = latestLogId > ui.lastSeenLogId
@@ -285,7 +391,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
         h(
           'span',
           { class: 'm-role-text' },
-          curRank ? `${curRank}·${CHARACTER_MAP[curRank].name}` : data.phase === 'finished' ? '终局' : '选角中',
+          curRank ? `#${curRank} ${CHARACTER_MAP[curRank].name}` : data.phase === 'finished' ? '终局' : '选角中',
         ),
       )
 
@@ -294,29 +400,25 @@ export function createBoardRenderer({ root, onAct, onBack }) {
         { class: 'mobile-top-bar' },
         h(
           'div',
-          { class: 'm-top-left' },
-          h('span', { class: 'meta-pill gold' }, `R${data.round}`),
-          h('span', { class: 'meta-pill' }, `${data.targetDistricts}座`),
-          h('span', { class: 'meta-pill' }, `牌${data.deckCount}`),
-          data.finalRound ? h('span', { class: 'meta-pill warn' }, '终局') : null,
-          !ui.online ? h('span', { class: 'meta-pill warn' }, '离线') : null,
-          roleTrigger,
+          { class: 'm-top-meta' },
+          h('strong', {}, `第${data.round}轮`),
+          h('span', {}, `${data.targetDistricts}座·牌${data.deckCount}${data.finalRound ? '·终' : ''}`),
         ),
+        roleTrigger,
         h(
           'div',
           { class: 'm-top-right' },
-          h('button', { type: 'button', class: 'btn-rail', onclick: () => openModal('overview') }, '🗺 总览'),
+          h('button', { type: 'button', class: 'btn-rail m-icon-btn', onclick: () => openModal('overview') }, '👁总览'),
           h(
             'button',
             {
               type: 'button',
-              class: `btn-rail ${hasUnreadLog ? 'has-dot' : ''}`,
+              class: `btn-rail m-icon-btn ${hasUnreadLog ? 'has-dot' : ''}`,
               onclick: () => openModal('log'),
             },
-            '📜',
+            '📜战报',
           ),
-          h('button', { type: 'button', class: 'btn-rail', onclick: () => openModal('guide') }, '📖'),
-          h('button', { type: 'button', class: 'btn-rail', onclick: () => onBack() }, '退出'),
+          h('button', { type: 'button', class: 'btn-rail m-icon-btn', onclick: () => onBack() }, '退出'),
         ),
       )
     }
@@ -325,94 +427,115 @@ export function createBoardRenderer({ root, onAct, onBack }) {
     const revealedByRank = new Map(data.revealedCharacters.map((r) => [r.character, r]))
     const faceupSet = new Set(data.faceupDiscards)
     const calledSet = new Set(data.calledCharacters)
+    const mePlayer = data.me ? data.players.find((p) => p.seat === data.me.seat) : null
 
-    const leftPills = [
-      h('span', { class: 'meta-pill gold' }, `第 ${data.round} 轮`),
-      h('span', { class: 'meta-pill' }, `目标 ${data.targetDistricts} 座`),
-      h('span', { class: 'meta-pill' }, `牌库 ${data.deckCount}`),
-    ]
-    if (data.finalRound) leftPills.push(h('span', { class: 'meta-pill warn' }, '终局轮'))
-    if (!ui.online) leftPills.push(h('span', { class: 'meta-pill warn' }, '离线'))
-    if (view.me.seat === null) leftPills.push(h('span', { class: 'meta-pill' }, '旁观席'))
+    const leftBrand = h(
+      'div',
+      { class: 'rail-left' },
+      h(
+        'div',
+        { class: 'brand-crest' },
+        h('span', { class: 'brand-title' }, '富饶之城'),
+        h(
+          'span',
+          { class: 'brand-sub' },
+          `第 ${data.round} 轮 · 目标 ${data.targetDistricts} 座 · 牌库 ${data.deckCount}${data.finalRound ? ' · 终局' : ''}${!ui.online ? ' · 离线' : ''}`,
+        ),
+      ),
+    )
 
     const medallions = h(
       'div',
-      { class: 'medallion-track' },
-      CHARACTERS.map((ch) => {
-        const rev = revealedByRank.get(ch.rank)
-        const isCurrent = data.currentCharacter === ch.rank
-        const isDead = data.assassinated === ch.rank
-        const isRobbed = data.robbed === ch.rank
-        const isFaceup = faceupSet.has(ch.rank)
-        const isDone = !isCurrent && calledSet.has(ch.rank)
-        const isMine = myChars.has(ch.rank)
+      { class: 'medallion-arch' },
+      h(
+        'div',
+        { class: 'medallion-track' },
+        CHARACTERS.map((ch) => {
+          const rev = revealedByRank.get(ch.rank)
+          const isCurrent = data.currentCharacter === ch.rank
+          const isDead = data.assassinated === ch.rank
+          const isRobbed = data.robbed === ch.rank
+          const isFaceup = faceupSet.has(ch.rank)
+          const isDone = !isCurrent && calledSet.has(ch.rank)
+          const isMine = myChars.has(ch.rank)
 
-        let tagNode = null
-        if (isFaceup) tagNode = h('span', { class: 'medallion-tag' }, '弃')
-        else if (isDead) tagNode = h('span', { class: 'medallion-tag dead-mark' }, '亡')
-        else if (isRobbed) tagNode = h('span', { class: 'medallion-tag rob' }, '盗')
-        else if (rev) tagNode = h('span', { class: 'medallion-tag' }, `${rev.seat}号`)
-        else if (isMine) tagNode = h('span', { class: 'medallion-tag' }, '我')
+          let subPill = null
+          if (isCurrent) subPill = h('span', { class: 'med-sub active' }, '● 行动中')
+          else if (isDead) subPill = h('span', { class: 'med-sub dead' }, '✕ 已刺杀')
+          else if (isFaceup) subPill = h('span', { class: 'med-sub faceup' }, '🔒 已明弃')
+          else if (isRobbed) subPill = h('span', { class: 'med-sub rob' }, '💰 被盯上')
+          else if (rev) subPill = h('span', { class: 'med-sub rev' }, `${rev.seat}号`)
+          else if (isMine) subPill = h('span', { class: 'med-sub mine' }, '★ 我方')
 
-        const cls = [
-          'medallion',
-          isCurrent ? 'active' : '',
-          isDone ? 'done' : '',
-          isFaceup ? 'faceup' : '',
-          isDead ? 'dead' : '',
-          isMine ? 'mine' : '',
-        ]
-          .filter(Boolean)
-          .join(' ')
+          const cls = [
+            'medallion',
+            isCurrent ? 'active' : '',
+            isDone ? 'done' : '',
+            isFaceup ? 'faceup' : '',
+            isDead ? 'dead' : '',
+            isMine ? 'mine' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')
 
-        return h(
-          'div',
-          { class: cls, title: `${ch.rank}号 ${ch.name}：${ch.summary}` },
-          h('span', { class: 'medallion-num' }, ch.rank),
-          tagNode,
-          h(
+          return h(
             'div',
-            { class: 'medallion-ring' },
-            renderCharImg(ch.rank),
-            isDead ? h('span', { class: 'medallion-dead-x' }, '✕') : null,
-          ),
-          h('span', { class: 'medallion-name' }, ch.name),
-        )
-      }),
+            { class: cls, title: `${ch.rank}号 ${ch.name}：${ch.summary}` },
+            h('span', { class: 'medallion-num' }, ch.rank),
+            h(
+              'div',
+              { class: 'medallion-ring' },
+              isDead
+                ? renderUiImg('wax-seal.webp', '已刺杀', 'med-wax-seal') || h('span', { class: 'medallion-dead-x' }, '✕')
+                : renderCharImg(ch.rank),
+            ),
+            h('span', { class: 'medallion-name' }, `${ch.rank}·${ch.name}`),
+            subPill,
+          )
+        }),
+      ),
     )
 
     const rightTools = h(
       'div',
       { class: 'rail-right' },
-      h('button', { type: 'button', class: 'btn-rail', onclick: () => openModal('overview') }, '🗺 战局总览'),
+      h('button', { type: 'button', class: 'btn-rail', onclick: () => openModal('overview'), title: '战局总览' }, '🗺 总览'),
       oppCount >= 2
         ? h(
             'button',
             {
               type: 'button',
               class: 'btn-rail',
-              title: isCompact ? '切换为完整建筑槽视图' : '切换为单排紧凑战术卡',
+              title: isCompact ? '展开对手建筑缩略图' : '切换为紧凑贵族肖像卡',
               onclick: () => {
                 ui.oppDensity = isCompact ? 'expanded' : 'compact'
                 render(view, false)
               },
             },
-            isCompact ? '展开对手' : '紧凑对手',
+            isCompact ? '展开建筑' : '紧凑卡',
           )
         : null,
-      h('button', { type: 'button', class: 'btn-rail', onclick: () => openModal('guide') }, '📜 图鉴'),
-      h('button', { type: 'button', class: 'btn-rail', onclick: () => onBack() }, '返回'),
+      h('button', { type: 'button', class: 'btn-rail', onclick: () => openModal('guide'), title: '规则与图鉴' }, '📖 图鉴'),
+      mePlayer
+        ? h(
+            'div',
+            { class: 'rail-me-pill', title: seatName(view, mePlayer.seat) },
+            h('span', { class: 'rail-me-gold' }, `🪙 ${mePlayer.gold}`),
+            h('span', { class: 'rail-me-avatar' }, renderSeatAvatar(mePlayer.seat)),
+          )
+        : null,
+      h('button', { type: 'button', class: 'btn-rail', onclick: () => onBack() }, '退出'),
     )
 
-    return h('header', { class: 'top-rail' }, h('div', { class: 'rail-left' }, ...leftPills), medallions, rightTools)
+    return h('header', { class: 'top-rail' }, leftBrand, medallions, rightTools)
   }
 
-  /* ==================== 2. Upper Row: Adaptive Opponent Boards ==================== */
+  /* ==================== 2. Upper Row: Concept Portrait Cards (PC & Mobile) ==================== */
   function renderOpponentRoles(p, data) {
     const roles = []
     for (const r of p.revealedCharacters) {
       const dead = data.assassinated === r
-      roles.push(h('span', { class: 'mini-role-pill' }, `${r}·${CHARACTER_MAP[r].name}${dead ? '(亡)' : ''}`))
+      roles.push(h('span', { class: `mini-role-pill ${dead ? 'is-dead' : ''}` }, `${r}·${CHARACTER_MAP[r].name}${dead ? '(亡)' : ''}`))
     }
     const hiddenCount = Math.max(0, p.characterCount - p.revealedCharacters.length)
     for (let i = 0; i < hiddenCount; i++) {
@@ -422,13 +545,61 @@ export function createBoardRenderer({ root, onAct, onBack }) {
   }
 
   function renderOpponentsRow(view, data, list, isCompact) {
-    if (isCompact) {
+    if (ui.isMobile) {
       return h(
         'section',
-        { class: `opponents-row is-compact ${ui.isMobile ? 'is-mobile-strip' : ''}` },
+        { class: 'opponents-row is-compact is-mobile-strip' },
         list.map((p) => {
           const isActive = data.activeSeat === p.seat && data.phase !== 'finished'
           const isCrown = data.crownSeat === p.seat
+          const isBot = isBotSeat(view, p.seat)
+          const deltaG = fx.goldDelta.get(p.seat) ?? 0
+          const hasFreshCity = p.city.some((b) => fx.newBuiltIds.has(b.cardId))
+
+          return h(
+            'button',
+            {
+              type: 'button',
+              class: `m-opp-tile ${isActive ? 'is-active' : ''} ${isBot ? 'is-bot' : ''} ${hasFreshCity ? 'fx-built-glow' : ''}`,
+              title: `${seatName(view, p.seat)} · 点击查看详情`,
+              onclick: () => openModal('opponent', { seat: p.seat }),
+            },
+            h(
+              'div',
+              { class: 'mot-top' },
+              h(
+                'div',
+                { class: 'mot-avatar' },
+                renderSeatAvatar(p.seat),
+                isBot ? h('span', { class: 'mot-ai-tag' }, 'AI') : null,
+                isCrown ? h('span', { class: 'mot-crown' }, '♛') : null,
+              ),
+              h(
+                'div',
+                { class: 'mot-stats' },
+                h(
+                  'span',
+                  { class: `mot-gold ${deltaG !== 0 ? 'fx-pop' : ''}` },
+                  `🪙${p.gold}`,
+                ),
+                h('span', { class: 'mot-cards' }, `🃏${p.handCount}`),
+                h('span', { class: 'mot-city' }, `🏛${p.city.length}`),
+              ),
+            ),
+            renderColorPips(p.city, 'mini'),
+          )
+        }),
+      )
+    }
+
+    if (isCompact) {
+      return h(
+        'section',
+        { class: 'opponents-row is-compact' },
+        list.map((p) => {
+          const isActive = data.activeSeat === p.seat && data.phase !== 'finished'
+          const isCrown = data.crownSeat === p.seat
+          const isBot = isBotSeat(view, p.seat)
           const deltaG = fx.goldDelta.get(p.seat) ?? 0
           const roles = renderOpponentRoles(p, data)
           const hasFreshCity = p.city.some((b) => fx.newBuiltIds.has(b.cardId))
@@ -437,37 +608,45 @@ export function createBoardRenderer({ root, onAct, onBack }) {
             'button',
             {
               type: 'button',
-              class: `opp-compact-card ${isActive ? 'is-active' : ''} ${hasFreshCity ? 'fx-built-glow' : ''}`,
+              class: `opp-portrait-card ${isActive ? 'is-active' : ''} ${isBot ? 'is-bot' : ''} ${hasFreshCity ? 'fx-built-glow' : ''}`,
               title: '点击查看该玩家完整城邦详情',
               onclick: () => openModal('opponent', { seat: p.seat }),
             },
             h(
               'div',
-              { class: 'oc-top' },
-              h(
-                'div',
-                { class: 'oc-id' },
-                h('span', { class: 'seat-crest sm' }, p.seat),
-                h('span', { class: 'oc-name' }, seatName(view, p.seat)),
-                isCrown ? h('span', { class: 'oc-crown', title: '皇冠持有者' }, '♛') : null,
-              ),
-              h('span', { class: 'oc-hand', title: `手牌 ${p.handCount} 张` }, `🃏${p.handCount}`),
+              { class: 'opc-avatar' },
+              renderSeatAvatar(p.seat),
+              isCrown ? h('span', { class: 'opc-crown', title: '皇冠持有者' }, '♛') : null,
             ),
             h(
               'div',
-              { class: 'oc-mid' },
+              { class: 'opc-main' },
               h(
-                'span',
-                { class: `oc-gold ${deltaG !== 0 ? 'fx-pop' : ''}` },
-                deltaG !== 0
-                  ? h('span', { class: `fx-delta ${deltaG > 0 ? 'plus' : 'minus'}` }, `${deltaG > 0 ? '+' : ''}${deltaG}g`)
-                  : null,
-                `🪙 ${p.gold}g`,
+                'div',
+                { class: 'opc-top' },
+                h(
+                  'div',
+                  { class: 'oc-id' },
+                  renderBotBadge(view, p.seat),
+                  h('span', { class: 'oc-name' }, seatName(view, p.seat)),
+                  ...roles,
+                ),
+                h(
+                  'span',
+                  { class: `oc-gold ${deltaG !== 0 ? 'fx-pop' : ''}` },
+                  deltaG !== 0
+                    ? h('span', { class: `fx-delta ${deltaG > 0 ? 'plus' : 'minus'}` }, `${deltaG > 0 ? '+' : ''}${deltaG}g`)
+                    : null,
+                  `🪙 ${p.gold}`,
+                ),
               ),
-              h('span', { class: 'oc-city-cnt' }, `🏛 ${p.city.length}/${data.targetDistricts}`),
-              roles.length ? h('div', { class: 'oc-roles' }, ...roles) : null,
+              h(
+                'div',
+                { class: 'opc-bot' },
+                renderColorPips(p.city, 'gem'),
+                h('span', { class: 'opc-counts' }, `🃏${p.handCount} · 🏛${p.city.length}/${data.targetDistricts}`),
+              ),
             ),
-            h('div', { class: 'oc-bot' }, renderColorPips(p.city), h('span', { class: 'oc-more' }, '详情 ›')),
           )
         }),
       )
@@ -480,6 +659,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
       list.map((p) => {
         const isActive = data.activeSeat === p.seat && data.phase !== 'finished'
         const isCrown = data.crownSeat === p.seat
+        const isBot = isBotSeat(view, p.seat)
         const deltaG = fx.goldDelta.get(p.seat) ?? 0
         const roles = renderOpponentRoles(p, data)
 
@@ -511,7 +691,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
 
         return h(
           'article',
-          { class: `opp-board ${isActive ? 'is-active' : ''}` },
+          { class: `opp-board ${isActive ? 'is-active' : ''} ${isBot ? 'is-bot' : ''}` },
           isCrown ? h('div', { class: 'crown-float', title: '皇冠持有者' }, '♛') : null,
           h(
             'div',
@@ -523,7 +703,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
               h(
                 'div',
                 { class: 'opp-name-wrap' },
-                h('span', { class: 'opp-name' }, seatName(view, p.seat)),
+                h('div', { class: 'oc-id' }, h('span', { class: 'opp-name' }, seatName(view, p.seat)), renderBotBadge(view, p.seat)),
                 roles.length ? h('div', { class: 'opp-role-row' }, ...roles) : null,
               ),
             ),
@@ -553,16 +733,32 @@ export function createBoardRenderer({ root, onAct, onBack }) {
     )
   }
 
-  /* ==================== Mobile 1-line Latest Log Ticker ==================== */
-  function renderMobileTicker(data) {
+  function renderStageCorners() {
+    return [
+      h('span', { class: 'stage-filigree tl', 'aria-hidden': 'true' }),
+      h('span', { class: 'stage-filigree tr', 'aria-hidden': 'true' }),
+      h('span', { class: 'stage-filigree bl', 'aria-hidden': 'true' }),
+      h('span', { class: 'stage-filigree br', 'aria-hidden': 'true' }),
+    ]
+  }
+
+  /* ==================== Mobile 1-line Contextual Tip Ribbon ==================== */
+  function renderMobileTicker(view, data) {
     if (!ui.isMobile) return null
-    const latest = data.log.at(-1)
+    const isMyTurn = data.turn && view.me.seat === data.turn.seat
+    let tipText = data.log.at(-1)?.text || '议会刚刚开幕…'
+    if (isMyTurn && data.turn?.character === 1 && !data.turn.abilityUsed) {
+      tipText = `第 ${data.round} 轮 · 刺客可在拿金币前或后随时发动刺杀`
+    } else if (isMyTurn && data.turn?.character === 2 && !data.turn.abilityUsed) {
+      tipText = `第 ${data.round} 轮 · 盗贼可在拿资源前或后随时指定偷窃目标`
+    } else if (isMyTurn && data.turn?.character === 8 && !data.turn.abilityUsed) {
+      tipText = `第 ${data.round} 轮 · 军阀可巡视城邦并支付造价 -1 金摧毁地区`
+    }
     return h(
       'button',
       { type: 'button', class: 'mobile-ticker', onclick: () => openModal('log') },
-      h('span', { class: 'ticker-badge' }, '战报'),
-      h('span', { class: 'ticker-text' }, latest ? latest.text : '议会刚刚开幕…'),
-      h('span', { class: 'ticker-more' }, '全部 ›'),
+      h('span', { class: 'ticker-text' }, tipText),
+      h('span', { class: 'ticker-more' }, '战报 ›'),
     )
   }
 
@@ -573,13 +769,24 @@ export function createBoardRenderer({ root, onAct, onBack }) {
     return h(
       'aside',
       { class: 'parchment-scroll' },
-      h('div', { class: 'scroll-head' }, `第 ${data.round} 轮 · 议会战报`),
+      h('div', { class: 'scroll-head' }, '议会战报'),
       h(
         'div',
         { class: 'scroll-body' },
-        entries.map((item, idx) =>
-          h('div', { class: `scroll-item ${idx === 0 ? 'is-newest' : ''}` }, item.text),
-        ),
+        entries.map((item, idx) => {
+          const tone = logToneOf(item.text)
+          return h(
+            'div',
+            { class: `scroll-item tone-${tone} ${idx === 0 ? 'is-newest' : ''}` },
+            h('span', { class: `log-crest crest-${tone}`, 'aria-hidden': 'true' }, logCrestIcon(tone, item.text)),
+            h(
+              'div',
+              { class: 'log-text-wrap' },
+              h('span', { class: 'log-round' }, `R${item.round}`),
+              h('span', { class: 'log-msg' }, item.text),
+            ),
+          )
+        }),
       ),
     )
   }
@@ -601,21 +808,43 @@ export function createBoardRenderer({ root, onAct, onBack }) {
     const step = data.draftStep
     const heading = isDiscard ? '双人局秘密暗弃' : '秘密挑选角色'
     const sub = `进度 ${step.index + 1}/${step.total} · 明弃 ${data.faceupDiscards.length} · 暗弃 ${data.facedownCount}`
+    const mePlayer = data.me ? data.players.find((p) => p.seat === data.me.seat) : null
+    const selfRefBar = mePlayer
+      ? h(
+          'div',
+          { class: 'draft-self-bar' },
+          h('span', { class: 'dsb-label' }, '我的城邦'),
+          renderColorPips(mePlayer.city),
+          h('span', { class: 'dsb-stat' }, `🪙${mePlayer.gold}g · 🃏${mePlayer.handCount} · 🏛${mePlayer.city.length}/${data.targetDistricts}`),
+          data.me.characters.length
+            ? h(
+                'span',
+                { class: 'dsb-picked' },
+                '已选：',
+                ...data.me.characters.map((r) => h('span', { class: 'mini-role-pill' }, `${r}·${CHARACTER_MAP[r].name}`)),
+              )
+            : null,
+        )
+      : null
 
     let leftBody
     if (!isMyTurn) {
+      const waitingBot = isBotSeat(view, data.activeSeat)
       leftBody = h(
         'div',
         { class: 'stage-actions-col' },
         h('div', { class: 'stage-title-bar' }, h('h2', {}, heading), h('span', {}, sub)),
+        selfRefBar,
         h(
           'div',
           { class: 'sub-panel' },
-          h(
-            'div',
-            { class: 'sub-panel-title' },
-            `等待 ${seatName(view, data.activeSeat)} ${isDiscard ? '秘密弃置 1 张角色' : '秘密选择角色'}…`,
-          ),
+          waitingBot
+            ? renderAiThinking(`🤖 ${seatName(view, data.activeSeat)} 正在权衡${isDiscard ? '暗弃角色' : '本轮身份'}`)
+            : h(
+                'div',
+                { class: 'sub-panel-title' },
+                `等待 ${seatName(view, data.activeSeat)} ${isDiscard ? '秘密弃置 1 张角色' : '秘密选择角色'}…`,
+              ),
           data.faceupDiscards.length
             ? h(
                 'div',
@@ -631,6 +860,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
         'div',
         { class: 'stage-actions-col' },
         h('div', { class: 'stage-title-bar' }, h('h2', {}, heading), h('span', {}, sub)),
+        selfRefBar,
         h(
           'div',
           { class: 'sub-hint' },
@@ -670,8 +900,401 @@ export function createBoardRenderer({ root, onAct, onBack }) {
       h(
         'div',
         { class: 'center-stage' },
+        ...renderStageCorners(),
         h('div', { class: ui.isMobile ? 'stage-mobile-col' : 'stage-draft-layout' }, leftBody, renderScrollLog(data)),
       ),
+    )
+  }
+
+  function renderRoundStatusSeals(data) {
+    const seals = []
+    if (data.assassinated !== null) {
+      const deadCh = CHARACTER_MAP[data.assassinated]
+      seals.push(
+        h(
+          'div',
+          { class: 'wax-ribbon seal-dead', title: `本轮 ${deadCh.rank} 号 ${deadCh.name} 已被刺杀，叫号时将自动跳过` },
+          h('span', { class: 'wax-medallion' }, renderUiImg('wax-seal.webp', '刺杀火漆') || '🗡️'),
+          h(
+            'div',
+            { class: 'wax-ribbon-text' },
+            h('small', {}, '本轮已刺杀'),
+            h('strong', {}, `#${deadCh.rank} ${deadCh.name}`),
+          ),
+        ),
+      )
+    }
+    if (data.robbed !== null) {
+      const robCh = CHARACTER_MAP[data.robbed]
+      seals.push(
+        h(
+          'div',
+          { class: 'wax-ribbon seal-rob', title: `本轮 ${robCh.rank} 号 ${robCh.name} 已被盗贼盯上` },
+          h('span', { class: 'wax-medallion gold' }, '💰'),
+          h(
+            'div',
+            { class: 'wax-ribbon-text' },
+            h('small', {}, '已锁定偷窃'),
+            h('strong', {}, `#${robCh.rank} ${robCh.name}`),
+          ),
+        ),
+      )
+    }
+    if (!seals.length) return null
+    return h('div', { class: 'wax-seal-row' }, ...seals)
+  }
+
+  function renderStepTracker(data, turn, ch) {
+    const step1Done = data.phase === 'turn_actions'
+    const step1Active = data.phase === 'turn_resource' || data.phase === 'turn_pick_card'
+    const hasSkillReady =
+      ([1, 2, 3, 8].includes(ch.rank) && !turn.abilityUsed) || (Boolean(ch.color) && !turn.taxCollected)
+    const step2Done = step1Done && !hasSkillReady && turn.buildsLeft === 0
+
+    if (ui.isMobile) {
+      return h(
+        'div',
+        { class: 'm-step-slider' },
+        h(
+          'div',
+          { class: 'm-step-labels' },
+          h('span', { class: step1Done ? 'is-done' : step1Active ? 'is-active' : '' }, step1Done ? '✓ 1. 资源' : '1. 资源'),
+          h('span', { class: step2Done ? 'is-done' : step1Done || hasSkillReady ? 'is-active' : '' }, '2. 技能/建造'),
+          h('span', { class: step2Done ? 'is-active' : '' }, '3. 结束'),
+        ),
+        h(
+          'div',
+          { class: 'm-step-rail' },
+          h('span', { class: `m-dot ${step1Done ? 'done' : 'active'}` }),
+          h('span', { class: `m-line ${step1Done ? 'done' : ''}` }),
+          h('span', { class: `m-dot ${step2Done ? 'done' : step1Done ? 'active' : hasSkillReady ? 'hint' : ''}` }),
+          h('span', { class: `m-line ${step2Done ? 'done' : ''}` }),
+          h('span', { class: `m-dot ${step2Done ? 'active' : ''}` }),
+        ),
+      )
+    }
+
+    return h(
+      'div',
+      { class: 'chevron-track' },
+      h(
+        'div',
+        { class: `chev-step s1 ${step1Done ? 'is-done' : step1Active ? 'is-active' : ''}` },
+        step1Done ? '① 基础资源 ✓' : data.phase === 'turn_pick_card' ? '① 选留摸牌' : '① 基础资源',
+      ),
+      h(
+        'div',
+        { class: `chev-step s2 ${step2Done ? 'is-done' : step1Done ? 'is-active' : hasSkillReady ? 'is-hint' : ''}` },
+        step2Done ? '② 技能与建造 ✓' : step1Active && hasSkillReady ? '② 技能可先放' : '② 技能与建造',
+      ),
+      h(
+        'div',
+        { class: `chev-step s3 ${step2Done ? 'is-active' : step1Done ? 'is-ready' : ''}` },
+        '③ 结束回合',
+      ),
+    )
+  }
+
+  function renderPortraitTargetPanel(view, data, ch, canSubmit, lockedRank = null) {
+    const isAssassin = ch.rank === 1
+    const ranks = isAssassin ? [2, 3, 4, 5, 6, 7, 8] : [3, 4, 5, 6, 7, 8]
+    const faceup = new Set(data.faceupDiscards)
+    const myChars = new Set(data.me?.characters ?? [])
+    const kind = isAssassin ? 'assassin' : 'thief'
+    const pendingSelf = ui.confirmSelfTarget?.kind === kind ? ui.confirmSelfTarget.rank : null
+
+    const confirmBar = pendingSelf
+      ? h(
+          'div',
+          { class: 'confirm-guard' },
+          h(
+            'span',
+            {},
+            `🛡️ #${pendingSelf} ${CHARACTER_MAP[pendingSelf].name} 是你本轮的另一张身份，确认${isAssassin ? '刺杀自己' : '偷窃自己'}？`,
+          ),
+          h(
+            'div',
+            { class: 'action-inline' },
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'gilded-btn danger compact',
+                disabled: !canSubmit,
+                onclick: () => {
+                  const r = pendingSelf
+                  ui.confirmSelfTarget = null
+                  submit(
+                    isAssassin
+                      ? { type: 'assassin_kill', targetCharacter: r }
+                      : { type: 'thief_steal', targetCharacter: r },
+                  )
+                },
+              },
+              '仍要指定',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'gilded-btn secondary compact',
+                onclick: () => {
+                  ui.confirmSelfTarget = null
+                  render(view, false)
+                },
+              },
+              '取消',
+            ),
+          ),
+        )
+      : null
+
+    // Mobile: 3-column Portrait Card Grid matching Left Phone concept!
+    if (ui.isMobile) {
+      return h(
+        'div',
+        { class: `target-frame is-mobile ${isAssassin ? 'is-assassin' : 'is-thief'}` },
+        h(
+          'div',
+          { class: 'tf-header' },
+          h('span', { class: 'tf-line' }),
+          h('span', { class: 'tf-title' }, isAssassin ? '刺客目标选择' : '盗贼目标选择'),
+          h('span', { class: 'tf-line' }),
+        ),
+        h(
+          'div',
+          { class: 'm-target-grid' },
+          ranks.map((r) => {
+            const isLocked = lockedRank === r
+            const isDead = !isAssassin && data.assassinated === r
+            const isFaceup = faceup.has(r)
+            const isMine = myChars.has(r)
+            const blocked = lockedRank !== null || isDead || isFaceup
+            const cls = [
+              'm-target-card',
+              isLocked ? 'is-locked' : '',
+              isDead ? 'is-dead' : '',
+              isFaceup ? 'is-faceup' : '',
+              isMine && !isLocked ? 'is-mine' : '',
+              pendingSelf === r ? 'is-selected' : '',
+              lockedRank !== null && !isLocked ? 'is-dimmed' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')
+
+            return h(
+              'button',
+              {
+                type: 'button',
+                class: cls,
+                disabled: !canSubmit || blocked,
+                onclick: () => {
+                  if (isMine) {
+                    ui.confirmSelfTarget = { kind, rank: r }
+                    render(view, false)
+                    return
+                  }
+                  ui.confirmSelfTarget = null
+                  submit(
+                    isAssassin
+                      ? { type: 'assassin_kill', targetCharacter: r }
+                      : { type: 'thief_steal', targetCharacter: r },
+                  )
+                },
+              },
+              h(
+                'div',
+                { class: 'mtc-art' },
+                isFaceup
+                  ? h('span', { class: 'mtc-ban' }, '⊘')
+                  : renderCharImg(r),
+                isDead ? h('span', { class: 'tt-dead-x' }, '✕') : null,
+                isMine && !isLocked ? h('span', { class: 'mtc-shield', title: '己方角色' }, '🛡️') : null,
+              ),
+              isLocked
+                ? h('div', { class: `mtc-lock-pill ${isAssassin ? 'dead' : 'rob'}` }, `${isAssassin ? '已杀' : '已盗'} #${r}${CHARACTER_MAP[r].name}`)
+                : h('div', { class: 'mtc-name' }, `#${r} ${CHARACTER_MAP[r].name}${isFaceup ? ' (弃)' : ''}`),
+            )
+          }),
+        ),
+        confirmBar,
+      )
+    }
+
+    // PC Desktop: 3-column Embossed Metallic Crimson/Gold Plaques matching PC Concept Art!
+    return h(
+      'div',
+      { class: `target-frame ${isAssassin ? 'is-assassin' : 'is-thief'}` },
+      h(
+        'div',
+        { class: 'tf-header' },
+        h('span', { class: 'tf-line' }),
+        h('span', { class: 'tf-title' }, isAssassin ? '刺客目标选择' : '盗贼目标选择'),
+        h('span', { class: 'tf-line' }),
+      ),
+      h(
+        'div',
+        { class: 'plaque-grid' },
+        ranks.map((r) => {
+          const isDead = !isAssassin && data.assassinated === r
+          const isFaceup = faceup.has(r)
+          const isMine = myChars.has(r)
+          const blocked = isDead || isFaceup
+          const cls = [
+            'target-plaque',
+            isAssassin ? 'tone-assassin' : 'tone-thief',
+            blocked ? 'is-locked-out' : '',
+            isMine ? 'is-mine' : '',
+            pendingSelf === r ? 'is-selected' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')
+
+          return h(
+            'button',
+            {
+              type: 'button',
+              class: cls,
+              disabled: !canSubmit || blocked,
+              title: isDead
+                ? '已被刺杀，无法偷窃'
+                : isFaceup
+                  ? '本轮已明弃，场上无人持有'
+                  : isMine
+                    ? '你自己的另一张身份（点击需二次确认）'
+                    : `${isAssassin ? '刺杀' : '偷窃'} #${r} ${CHARACTER_MAP[r].name}`,
+              onclick: () => {
+                if (isMine) {
+                  ui.confirmSelfTarget = { kind, rank: r }
+                  render(view, false)
+                  return
+                }
+                ui.confirmSelfTarget = null
+                submit(
+                  isAssassin
+                    ? { type: 'assassin_kill', targetCharacter: r }
+                    : { type: 'thief_steal', targetCharacter: r },
+                )
+              },
+            },
+            h('span', { class: 'tp-icon' }, ROLE_ICON[r]),
+            h('span', { class: 'tp-label' }, `#${r} ${CHARACTER_MAP[r].name}`),
+            isFaceup ? h('span', { class: 'tp-lock', title: '本轮明弃' }, '🔒') : null,
+            isDead ? h('span', { class: 'tp-dead' }, '✕') : null,
+            isMine ? h('span', { class: 'tp-shield', title: '己方另一角色' }, '🛡️') : null,
+          )
+        }),
+      ),
+      confirmBar,
+    )
+  }
+
+  function renderWarlordPanel(view, data, activePlayer, canSubmit) {
+    const bishopSeat = data.revealedCharacters.find((r) => r.character === 5 && !r.dead)?.seat ?? null
+    const targets = [...data.players].sort((a, b) => Number(a.seat === activePlayer.seat) - Number(b.seat === activePlayer.seat))
+
+    const cards = targets.map((p) => {
+      const isMe = p.seat === activePlayer.seat
+      const isBishop = p.seat === bishopSeat
+      const isFull = p.city.length >= data.targetDistricts
+      const isEmpty = p.city.length === 0
+      const latestBuilt = p.city.at(-1)
+      const latestInfo = latestBuilt ? cardInfo(latestBuilt.cardId) : null
+      const revRole = p.revealedCharacters[0]
+
+      let badges = []
+      let destroyBtns = []
+
+      if (isBishop) {
+        badges.push(h('span', { class: 'wl-badge protected' }, '🛡️ 主教庇护'))
+      } else if (isFull) {
+        badges.push(h('span', { class: 'wl-badge full' }, `🔒 已建满 ${p.city.length}/${data.targetDistricts}`))
+      } else if (isEmpty) {
+        badges.push(h('span', { class: 'wl-badge muted' }, '尚无建筑'))
+      } else {
+        for (const b of p.city) {
+          const info = cardInfo(b.cardId)
+          const cost = Math.max(0, info.cost - 1)
+          if (info.key === 'keep') {
+            badges.push(h('span', { class: 'wl-badge immune' }, '🧱 堡垒免疫'))
+            continue
+          }
+          const canAfford = activePlayer.gold >= cost
+          destroyBtns.push(
+            h(
+              'button',
+              {
+                type: 'button',
+                class: `wl-destroy-btn ${canAfford ? '' : 'is-poor'}`,
+                disabled: !canSubmit || !canAfford,
+                title: canAfford ? `支付 ${cost} 金摧毁【${info.name}】` : `需要 ${cost} 金（当前 ${activePlayer.gold} 金）`,
+                onclick: () => submit({ type: 'warlord_destroy', targetSeat: p.seat, cardId: b.cardId }),
+              },
+              h('span', { class: `wl-dot dot-${info.color}` }),
+              h('span', {}, info.name),
+              h('strong', {}, canAfford ? `摧毁 ${cost}g` : `缺${cost - activePlayer.gold}g`),
+            ),
+          )
+        }
+      }
+
+      return h(
+        'div',
+        { class: `wl-player-row ${isBishop || isFull ? 'is-immune' : ''}` },
+        h(
+          'div',
+          { class: 'wl-avatar' },
+          revRole ? renderCharImg(revRole) : renderSeatAvatar(p.seat),
+        ),
+        h(
+          'div',
+          { class: 'wl-main' },
+          h(
+            'div',
+            { class: 'wl-row-head' },
+            h(
+              'strong',
+              {},
+              `${isBotSeat(view, p.seat) ? 'AI · ' : ''}${seatName(view, p.seat)}${isMe ? '（自己）' : ''}`,
+            ),
+            h('span', { class: 'wl-city-prog' }, `🏛${p.city.length}/${data.targetDistricts}`),
+          ),
+          badges.length || destroyBtns.length
+            ? h('div', { class: 'wl-districts' }, ...badges, ...destroyBtns)
+            : null,
+        ),
+        latestInfo
+          ? h(
+              'div',
+              { class: `wl-preview band-${latestInfo.color}`, title: `${latestInfo.name} (${latestInfo.cost}g)` },
+              renderDistrictImg(latestInfo.color, latestInfo.name),
+              h('span', {}, latestInfo.name),
+            )
+          : null,
+      )
+    })
+
+    return h(
+      'div',
+      { class: 'target-frame warlord-panel' },
+      h(
+        'div',
+        { class: 'wl-head-bar' },
+        h('div', { class: 'tf-title' }, `⚔️ 军阀摧毁目标 · 持有 🪙${activePlayer.gold}g`),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'gilded-btn secondary compact',
+            onclick: () => {
+              ui.panelMode = null
+              render(view, false)
+            },
+          },
+          '收起',
+        ),
+      ),
+      h('div', { class: 'warlord-list' }, ...cards),
     )
   }
 
@@ -680,29 +1303,42 @@ export function createBoardRenderer({ root, onAct, onBack }) {
     const ch = CHARACTER_MAP[turn.character]
     const isMyTurn = view.me.seat !== null && turn.seat === view.me.seat
     const activePlayer = data.players.find((p) => p.seat === turn.seat)
+    const roundSeals = renderRoundStatusSeals(data)
 
     const tarotCol = ui.isMobile
       ? h(
           'div',
-          { class: 'mobile-role-strip' },
-          h('div', { class: 'mrs-art' }, renderCharImg(ch.rank)),
+          { class: 'mobile-role-box' },
           h(
             'div',
-            { class: 'mrs-info' },
-            h('strong', {}, `${ch.rank} · ${ch.name}（${seatName(view, turn.seat)}${isMyTurn ? ' · 你' : ''}）`),
-            h('span', {}, ch.summary),
+            { class: 'mobile-role-strip' },
+            h('div', { class: 'mrs-art' }, renderCharImg(ch.rank)),
+            h(
+              'div',
+              { class: 'mrs-info' },
+              h('strong', {}, `${ch.rank} · ${ch.name}（${seatName(view, turn.seat)}${isMyTurn ? ' · 你' : ''}）`),
+              h('span', {}, ch.summary),
+            ),
           ),
+          roundSeals,
         )
       : h(
           'div',
-          { class: 'tarot-card' },
-          h('div', { class: 'tarot-art' }, renderCharImg(ch.rank)),
-          h('div', { class: 'tarot-caption' }, h('strong', {}, `${ch.rank} · ${ch.name}`), h('small', {}, ch.en)),
+          { class: 'tarot-col' },
+          h(
+            'div',
+            { class: 'tarot-card' },
+            h('div', { class: 'tarot-art' }, renderCharImg(ch.rank)),
+            h('div', { class: 'tarot-caption' }, h('strong', {}, `${ch.rank} · ${ch.name}`), h('small', {}, ch.en)),
+          ),
+          roundSeals,
         )
 
     const midNodes = []
+    let pcEndTurnPlaque = null
 
     if (!isMyTurn) {
+      const waitingBot = isBotSeat(view, turn.seat)
       const stateMsg =
         data.phase === 'turn_resource'
           ? '正在选择基础资源（领金币或摸牌）'
@@ -711,37 +1347,14 @@ export function createBoardRenderer({ root, onAct, onBack }) {
             : `正在执行城邦行动（剩余建造次数：${turn.buildsLeft}）`
       midNodes.push(
         h('div', { class: 'stage-title-bar' }, h('h2', {}, `${seatName(view, turn.seat)} 的回合`), h('span', {}, stateMsg)),
+        waitingBot ? renderAiThinking(`🤖 ${seatName(view, turn.seat)} 正在权衡局势`) : null,
         !ui.isMobile
           ? h('div', { class: 'sub-panel' }, h('div', { class: 'sub-panel-title' }, `${ch.rank}号 ${ch.name} 能力`), h('div', { class: 'sub-hint' }, ch.summary))
           : null,
       )
-    } else if (data.phase === 'turn_resource') {
-      const hasLib = hasKey(activePlayer.city, 'library')
-      midNodes.push(
-        h('div', { class: 'stage-title-bar' }, h('h2', {}, '选择基础资源'), h('span', {}, '回合第一步')),
-        h(
-          'div',
-          { class: 'gilded-stack' },
-          h(
-            'button',
-            { type: 'button', class: 'gilded-btn', disabled: !canSubmit, onclick: () => submit({ type: 'take_gold' }) },
-            '🪙 领取 2 枚金币',
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
-              class: 'gilded-btn',
-              disabled: !canSubmit || data.deckCount === 0,
-              onclick: () => submit({ type: 'draw_cards' }),
-            },
-            hasLib ? '🃏 摸 2 张地区牌（图书馆全留）' : '🃏 摸 2 张牌并保留 1 张',
-          ),
-        ),
-        !ui.isMobile ? h('div', { class: 'sub-hint' }, ch.summary) : null,
-      )
     } else if (data.phase === 'turn_pick_card') {
       midNodes.push(
+        renderStepTracker(data, turn, ch),
         h('div', { class: 'stage-title-bar' }, h('h2', {}, '挑选保留 1 张地区牌'), h('span', {}, '另 1 张放回牌库底')),
         h(
           'div',
@@ -767,66 +1380,144 @@ export function createBoardRenderer({ root, onAct, onBack }) {
           }),
         ),
       )
-    } else if (data.phase === 'turn_actions') {
-      midNodes.push(
-        h(
-          'div',
-          { class: 'stage-title-bar' },
-          h('h2', {}, `自由行动 · 可建 ${turn.buildsLeft} 座`),
-          h('span', {}, ui.isMobile ? '点击底部手牌建造' : '悬停右下手牌或点下方建造'),
-        ),
-      )
+    } else {
+      // Both turn_resource and turn_actions: FFG 2016 allows character/purple abilities before OR after resource step!
+      const isResourcePhase = data.phase === 'turn_resource'
+      const hasLib = hasKey(activePlayer.city, 'library')
 
-      const stackBtns = []
+      midNodes.push(renderStepTracker(data, turn, ch))
 
-      // Quick Build button
-      if (turn.buildsLeft > 0 && (data.me?.hand.length ?? 0) > 0) {
-        const hasQuarry = hasKey(activePlayer.city, 'quarry')
-        const builtKeys = new Set(activePlayer.city.map((b) => cardInfo(b.cardId).key))
-        const buildableHand = data.me.hand.filter((id) => {
-          const info = cardInfo(id)
-          if (builtKeys.has(info.key) && !hasQuarry) return false
-          const eff = effectiveBuildCost(activePlayer.city, id)
-          if (info.key === 'thieves_den') return activePlayer.gold + (data.me.hand.length - 1) >= eff
-          return activePlayer.gold >= eff
-        })
-        if (buildableHand.length > 0) {
-          stackBtns.push(
+      if (isResourcePhase) {
+        midNodes.push(
+          h(
+            'div',
+            { class: 'resource-row' },
+            h(
+              'button',
+              { type: 'button', class: 'gilded-btn', disabled: !canSubmit, onclick: () => submit({ type: 'take_gold' }) },
+              '🪙 领 2 金币',
+            ),
             h(
               'button',
               {
                 type: 'button',
                 class: 'gilded-btn',
-                disabled: !canSubmit,
-                onclick: () => {
-                  ui.panelMode = ui.panelMode === 'quick_build' ? null : 'quick_build'
-                  render(view, false)
-                },
+                disabled: !canSubmit || data.deckCount === 0,
+                onclick: () => submit({ type: 'draw_cards' }),
               },
-              `🏛 建造地区（可建 ${buildableHand.length} 项）`,
+              hasLib ? '🃏 摸 2 全留（图书馆）' : '🃏 摸 2 留 1',
             ),
-          )
-        }
-      }
-
-      if (ch.color && !turn.taxCollected) {
-        const taxAmt = calcTax(activePlayer.city, ch.rank)
-        stackBtns.push(
-          h(
-            'button',
-            { type: 'button', class: 'gilded-btn', disabled: !canSubmit, onclick: () => submit({ type: 'collect_tax' }) },
-            `💰 征收${COLOR_META[ch.color].name}税 (+${taxAmt} 金)`,
           ),
         )
       }
 
+      // Assassin / Thief target panel (PC: 3-col metallic plaques; Mobile: 3-col portrait grid, persisting locked state!)
+      if ((ch.rank === 1 || ch.rank === 2) && !turn.abilityUsed) {
+        midNodes.push(renderPortraitTargetPanel(view, data, ch, canSubmit, null))
+      } else if (ui.isMobile && ch.rank === 1 && turn.abilityUsed && data.assassinated !== null) {
+        midNodes.push(renderPortraitTargetPanel(view, data, ch, canSubmit, data.assassinated))
+      } else if (ui.isMobile && ch.rank === 2 && turn.abilityUsed && data.robbed !== null) {
+        midNodes.push(renderPortraitTargetPanel(view, data, ch, canSubmit, data.robbed))
+      } else if (ch.rank === 1 && turn.abilityUsed && data.assassinated !== null) {
+        midNodes.push(
+          h(
+            'div',
+            { class: 'ability-done-bar is-assassin' },
+            `🗡️ 刺杀已锁定：#${data.assassinated} ${CHARACTER_MAP[data.assassinated].name}（叫号时将自动跳过）`,
+          ),
+        )
+      } else if (ch.rank === 2 && turn.abilityUsed && data.robbed !== null) {
+        midNodes.push(
+          h(
+            'div',
+            { class: 'ability-done-bar is-thief' },
+            `💰 偷窃已锁定：#${data.robbed} ${CHARACTER_MAP[data.robbed].name}（其翻开时自动夺取全部金币）`,
+          ),
+        )
+      }
+
+      // Compact single-line Build Quick-Bar (during turn_actions — never pushes bottom hand offscreen!)
+      if (!isResourcePhase && data.me) {
+        const hasQuarry = hasKey(activePlayer.city, 'quarry')
+        const builtKeys = new Set(activePlayer.city.map((b) => cardInfo(b.cardId).key))
+        const buildableHand =
+          turn.buildsLeft > 0
+            ? data.me.hand.filter((id) => {
+                const info = cardInfo(id)
+                if (builtKeys.has(info.key) && !hasQuarry) return false
+                const eff = effectiveBuildCost(activePlayer.city, id)
+                if (info.key === 'thieves_den') return activePlayer.gold + (data.me.hand.length - 1) >= eff
+                return activePlayer.gold >= eff
+              })
+            : []
+
+        midNodes.push(
+          h(
+            'div',
+            { class: 'build-hint-bar' },
+            h(
+              'span',
+              { class: 'bhb-status' },
+              turn.buildsLeft > 0
+                ? buildableHand.length > 0
+                  ? `🏛 还可建 ${turn.buildsLeft} 座 · 可建 ${buildableHand.length} 项`
+                  : `🏛 还可建 ${turn.buildsLeft} 座 · 当前无可建手牌`
+                : '✓ 本回合建造次数已用完',
+            ),
+            buildableHand.length > 0 && !ui.isMobile
+              ? h(
+                  'div',
+                  { class: 'bhb-chips' },
+                  buildableHand.slice(0, 4).map((id) => {
+                    const info = cardInfo(id)
+                    const eff = effectiveBuildCost(activePlayer.city, id)
+                    const isDen = info.key === 'thieves_den'
+                    return h(
+                      'button',
+                      {
+                        type: 'button',
+                        class: 'bhb-chip',
+                        disabled: !canSubmit,
+                        onclick: () => {
+                          if (isDen) {
+                            ui.panelMode = 'thieves_den'
+                            ui.thievesDenCardId = id
+                            ui.thievesDenDiscards.clear()
+                            render(view, false)
+                          } else {
+                            submit({ type: 'build', cardId: id })
+                          }
+                        },
+                      },
+                      h('span', { class: `wl-dot dot-${info.color}` }),
+                      `${info.name} ${isDen ? `${eff}·抵` : `${eff}g`}`,
+                    )
+                  }),
+                )
+              : null,
+          ),
+        )
+      }
+
+      // Utility & Character Ability action row (Tax, Magician, Warlord, Laboratory, Smithy)
+      const utilBtns = []
+      if (ch.color && !turn.taxCollected) {
+        const taxAmt = calcTax(activePlayer.city, ch.rank)
+        utilBtns.push(
+          h(
+            'button',
+            { type: 'button', class: 'gilded-btn compact', disabled: !canSubmit, onclick: () => submit({ type: 'collect_tax' }) },
+            `💰 征${COLOR_META[ch.color].name}税 (+${taxAmt}g)`,
+          ),
+        )
+      }
       if (ch.rank === 3 && !turn.abilityUsed) {
-        stackBtns.push(
+        utilBtns.push(
           h(
             'button',
             {
               type: 'button',
-              class: 'gilded-btn secondary',
+              class: `gilded-btn compact ${ui.panelMode === 'magician' ? '' : 'secondary'}`,
               disabled: !canSubmit,
               onclick: () => {
                 ui.panelMode = ui.panelMode === 'magician' ? null : 'magician'
@@ -834,36 +1525,34 @@ export function createBoardRenderer({ root, onAct, onBack }) {
                 render(view, false)
               },
             },
-            '✨ 发动魔术师技能（换牌 / 重抽）',
+            '✨ 魔术师技能',
           ),
         )
       }
-
       if (ch.rank === 8 && !turn.abilityUsed) {
-        stackBtns.push(
+        utilBtns.push(
           h(
             'button',
             {
               type: 'button',
-              class: 'gilded-btn danger',
+              class: 'gilded-btn danger compact',
               disabled: !canSubmit,
               onclick: () => {
                 ui.panelMode = ui.panelMode === 'warlord' ? null : 'warlord'
                 render(view, false)
               },
             },
-            '⚔️ 军阀摧毁建筑',
+            ui.panelMode === 'warlord' ? '收起摧毁面板' : '⚔️ 军阀摧毁建筑',
           ),
         )
       }
-
       if (hasKey(activePlayer.city, 'laboratory') && !turn.labUsed && (data.me?.hand.length ?? 0) > 0) {
-        stackBtns.push(
+        utilBtns.push(
           h(
             'button',
             {
               type: 'button',
-              class: 'gilded-btn secondary',
+              class: `gilded-btn compact ${ui.panelMode === 'lab' ? '' : 'secondary'}`,
               disabled: !canSubmit,
               onclick: () => {
                 ui.panelMode = ui.panelMode === 'lab' ? null : 'lab'
@@ -871,97 +1560,27 @@ export function createBoardRenderer({ root, onAct, onBack }) {
                 render(view, false)
               },
             },
-            '⚗️ 实验室（弃 1 手牌得 2 金）',
+            '⚗️ 实验室 (+2g)',
           ),
         )
       }
-
       if (hasKey(activePlayer.city, 'smithy') && !turn.smithyUsed) {
-        stackBtns.push(
+        utilBtns.push(
           h(
             'button',
             {
               type: 'button',
-              class: 'gilded-btn secondary',
+              class: 'gilded-btn secondary compact',
               disabled: !canSubmit || activePlayer.gold < 2 || data.deckCount === 0,
               onclick: () => submit({ type: 'use_smithy' }),
             },
-            '🔨 铁匠铺（花 2 金摸 3 牌）',
+            '🔨 铁匠铺 (2g→3牌)',
           ),
         )
       }
 
-      const warnAbility = [1, 2].includes(ch.rank) && !turn.abilityUsed
-      stackBtns.push(
-        h(
-          'button',
-          {
-            type: 'button',
-            class: warnAbility ? 'gilded-btn secondary' : 'gilded-btn',
-            disabled: !canSubmit,
-            onclick: () => submit({ type: 'end_turn' }),
-          },
-          warnAbility ? '跳过技能 · 结束回合' : '✓ 结束回合',
-        ),
-      )
-
-      if (ch.rank === 1 && !turn.abilityUsed) {
-        const faceup = new Set(data.faceupDiscards)
-        const myChars = new Set(data.me?.characters ?? [])
-        midNodes.push(
-          h(
-            'div',
-            { class: 'sub-panel' },
-            h('div', { class: 'sub-panel-title' }, '🗡️ 刺客技能：选择刺杀目标（2–8 号）'),
-            h(
-              'div',
-              { class: 'action-inline' },
-              [2, 3, 4, 5, 6, 7, 8].map((r) => {
-                const hint = faceup.has(r) ? '(弃)' : myChars.has(r) ? '(我)' : ''
-                return h(
-                  'button',
-                  {
-                    type: 'button',
-                    class: 'gilded-btn danger compact',
-                    disabled: !canSubmit,
-                    onclick: () => submit({ type: 'assassin_kill', targetCharacter: r }),
-                  },
-                  `${r}·${CHARACTER_MAP[r].name}${hint}`,
-                )
-              }),
-            ),
-          ),
-        )
-      }
-
-      if (ch.rank === 2 && !turn.abilityUsed) {
-        const faceup = new Set(data.faceupDiscards)
-        const myChars = new Set(data.me?.characters ?? [])
-        midNodes.push(
-          h(
-            'div',
-            { class: 'sub-panel' },
-            h('div', { class: 'sub-panel-title' }, '💰 盗贼技能：选择偷窃目标（禁选刺客与死者）'),
-            h(
-              'div',
-              { class: 'action-inline' },
-              [3, 4, 5, 6, 7, 8].map((r) => {
-                const dead = data.assassinated === r
-                const hint = dead ? '(亡)' : faceup.has(r) ? '(弃)' : myChars.has(r) ? '(我)' : ''
-                return h(
-                  'button',
-                  {
-                    type: 'button',
-                    class: 'gilded-btn compact',
-                    disabled: !canSubmit || dead,
-                    onclick: () => submit({ type: 'thief_steal', targetCharacter: r }),
-                  },
-                  `${r}·${CHARACTER_MAP[r].name}${hint}`,
-                )
-              }),
-            ),
-          ),
-        )
+      if (utilBtns.length) {
+        midNodes.push(h('div', { class: 'action-inline util-action-row' }, ...utilBtns))
       }
 
       if (ui.panelMode === 'magician' && ch.rank === 3 && !turn.abilityUsed) {
@@ -1019,84 +1638,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
       }
 
       if (ui.panelMode === 'warlord' && ch.rank === 8 && !turn.abilityUsed) {
-        const bishopSeat = data.revealedCharacters.find((r) => r.character === 5 && !r.dead)?.seat ?? null
-        const rows = []
-        for (const p of data.players) {
-          if (p.city.length === 0 || p.city.length >= data.targetDistricts || p.seat === bishopSeat) continue
-          const btns = p.city
-            .filter((b) => cardInfo(b.cardId).key !== 'keep')
-            .map((b) => {
-              const info = cardInfo(b.cardId)
-              const cost = Math.max(0, info.cost - 1)
-              return h(
-                'button',
-                {
-                  type: 'button',
-                  class: 'gilded-btn danger compact',
-                  disabled: !canSubmit || activePlayer.gold < cost,
-                  onclick: () => submit({ type: 'warlord_destroy', targetSeat: p.seat, cardId: b.cardId }),
-                },
-                `${info.name}(${cost}金)`,
-              )
-            })
-          if (btns.length) rows.push(h('div', { class: 'action-inline' }, h('strong', {}, `${seatName(view, p.seat)}：`), ...btns))
-        }
-        midNodes.push(
-          h(
-            'div',
-            { class: 'sub-panel' },
-            h('div', { class: 'sub-panel-title' }, '⚔️ 选择要摧毁的建筑（已排除满城、存活主教与堡垒）'),
-            ...(rows.length ? rows : [h('div', { class: 'sub-hint' }, '当前无可摧毁目标。')]),
-          ),
-        )
-      }
-
-      if (ui.panelMode === 'quick_build' && turn.buildsLeft > 0 && data.me) {
-        const hasQuarry = hasKey(activePlayer.city, 'quarry')
-        const builtKeys = new Set(activePlayer.city.map((b) => cardInfo(b.cardId).key))
-        const buildableHand = data.me.hand.filter((id) => {
-          const info = cardInfo(id)
-          if (builtKeys.has(info.key) && !hasQuarry) return false
-          const eff = effectiveBuildCost(activePlayer.city, id)
-          if (info.key === 'thieves_den') return activePlayer.gold + (data.me.hand.length - 1) >= eff
-          return activePlayer.gold >= eff
-        })
-        midNodes.push(
-          h(
-            'div',
-            { class: 'sub-panel' },
-            h('div', { class: 'sub-panel-title' }, '🏛 选择要建造的地区'),
-            h(
-              'div',
-              { class: 'action-inline' },
-              buildableHand.map((id) => {
-                const info = cardInfo(id)
-                const eff = effectiveBuildCost(activePlayer.city, id)
-                const isDen = info.key === 'thieves_den'
-                return h(
-                  'button',
-                  {
-                    type: 'button',
-                    class: 'gilded-btn secondary compact',
-                    disabled: !canSubmit,
-                    onclick: () => {
-                      if (isDen) {
-                        ui.panelMode = 'thieves_den'
-                        ui.thievesDenCardId = id
-                        ui.thievesDenDiscards.clear()
-                        ui.mobileTab = 'hand'
-                        render(view, false)
-                      } else {
-                        submit({ type: 'build', cardId: id })
-                      }
-                    },
-                  },
-                  `${info.name}（${isDen ? `${eff}·抵` : `${eff}金`}）`,
-                )
-              }),
-            ),
-          ),
-        )
+        midNodes.push(renderWarlordPanel(view, data, activePlayer, canSubmit))
       }
 
       if (ui.panelMode === 'lab') {
@@ -1121,7 +1663,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
         )
       }
 
-      if (ui.panelMode === 'thieves_den' && ui.thievesDenCardId) {
+      if (!isResourcePhase && ui.panelMode === 'thieves_den' && ui.thievesDenCardId) {
         const effCost = effectiveBuildCost(activePlayer.city, ui.thievesDenCardId)
         const dCount = ui.thievesDenDiscards.size
         const goldNeed = Math.max(0, effCost - dCount)
@@ -1163,7 +1705,72 @@ export function createBoardRenderer({ root, onAct, onBack }) {
         )
       }
 
-      midNodes.push(h('div', { class: 'gilded-stack' }, ...stackBtns))
+      // End Turn with confirmation guard if Assassin/Thief hasn't used their ability!
+      if (!isResourcePhase) {
+        const warnAbility = [1, 2].includes(ch.rank) && !turn.abilityUsed
+        if (warnAbility && ui.confirmSkipAbility) {
+          midNodes.push(
+            h(
+              'div',
+              { class: 'confirm-guard' },
+              h('span', {}, `⚠️ 尚未发动${ch.name}技能，确认直接跳过并结束回合？`),
+              h(
+                'div',
+                { class: 'action-inline' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    class: 'gilded-btn danger compact',
+                    disabled: !canSubmit,
+                    onclick: () => {
+                      ui.confirmSkipAbility = false
+                      submit({ type: 'end_turn' })
+                    },
+                  },
+                  '确认放弃技能并结束',
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    class: 'gilded-btn secondary compact',
+                    onclick: () => {
+                      ui.confirmSkipAbility = false
+                      render(view, false)
+                    },
+                  },
+                  '返回释放技能',
+                ),
+              ),
+            ),
+          )
+        } else {
+          const endBtn = h(
+            'button',
+            {
+              type: 'button',
+              class: ui.isMobile
+                ? warnAbility
+                  ? 'gilded-btn secondary'
+                  : 'gilded-btn'
+                : `end-turn-plaque ${warnAbility ? 'warn' : ''}`,
+              disabled: !canSubmit,
+              onclick: () => {
+                if (warnAbility) {
+                  ui.confirmSkipAbility = true
+                  render(view, false)
+                  return
+                }
+                submit({ type: 'end_turn' })
+              },
+            },
+            warnAbility ? '跳过技能 · 结束回合' : '✓ 结束回合',
+          )
+          if (ui.isMobile) midNodes.push(endBtn)
+          else pcEndTurnPlaque = endBtn
+        }
+      }
     }
 
     return h(
@@ -1171,7 +1778,8 @@ export function createBoardRenderer({ root, onAct, onBack }) {
       { class: 'center-wrap' },
       h(
         'div',
-        { class: 'center-stage' },
+        { class: `center-stage ${pcEndTurnPlaque ? 'has-end-plaque' : ''}` },
+        ...renderStageCorners(),
         h(
           'div',
           { class: ui.isMobile ? 'stage-mobile-col' : 'stage-three-col' },
@@ -1179,6 +1787,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
           h('div', { class: 'stage-actions-col' }, ...midNodes),
           renderScrollLog(data),
         ),
+        pcEndTurnPlaque,
       ),
     )
   }
@@ -1192,6 +1801,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
       h(
         'div',
         { class: 'center-stage' },
+        ...renderStageCorners(),
         h(
           'div',
           { class: 'stage-title-bar' },
@@ -1328,33 +1938,51 @@ export function createBoardRenderer({ root, onAct, onBack }) {
     const vaultBox = h(
       'div',
       { class: 'my-vault' },
-      h('div', { class: 'vault-title' }, `金币: ${mePlayer.gold}`),
+      renderColorPips(mePlayer.city, 'vault'),
       h(
         'div',
-        { class: `gold-stack ${deltaG !== 0 ? 'fx-pop' : ''}` },
-        deltaG !== 0
-          ? h('span', { class: `fx-delta ${deltaG > 0 ? 'plus' : 'minus'}` }, `${deltaG > 0 ? '+' : ''}${deltaG}g`)
-          : null,
-        h('div', { class: 'coin-emblem' }, '¤'),
-      ),
-      data.crownSeat === mePlayer.seat ? h('div', { class: 'vault-crown', title: '你持有皇冠' }, '♛') : null,
-      h(
-        'div',
-        { class: 'vault-roles' },
-        ...data.me.characters.map((r) => h('span', { class: 'mini-role-pill' }, `${r}·${CHARACTER_MAP[r].name}`)),
+        { class: 'vault-coins-col' },
+        h(
+          'div',
+          { class: `gold-stack ${deltaG !== 0 ? 'fx-pop' : ''}` },
+          deltaG !== 0
+            ? h('span', { class: `fx-delta ${deltaG > 0 ? 'plus' : 'minus'}` }, `${deltaG > 0 ? '+' : ''}${deltaG}g`)
+            : null,
+          renderUiImg('coins.webp', '金币', 'vault-coins-img') || h('div', { class: 'coin-emblem' }, '¤'),
+        ),
+        h('div', { class: 'vault-title' }, `${mePlayer.gold} 金币`),
+        data.crownSeat === mePlayer.seat ? h('div', { class: 'vault-crown', title: '你持有皇冠' }, '♛') : null,
+        h(
+          'div',
+          { class: 'vault-roles' },
+          ...data.me.characters.map((r) => {
+            const dead = data.assassinated === r
+            return h(
+              'span',
+              { class: `mini-role-pill ${dead ? 'is-dead' : ''}` },
+              `${r}·${CHARACTER_MAP[r].name}${dead ? '(亡)' : ''}`,
+            )
+          }),
+        ),
       ),
     )
 
-    return h('div', { class: 'my-city-tray' }, h('div', { class: 'my-city-slots' }, ...cityNodes), vaultBox)
+    return h(
+      'div',
+      { class: 'my-city-tray' },
+      h('div', { class: 'dock-ribbon' }, `我的城邦 (${mePlayer.city.length}/${data.targetDistricts})`),
+      h('div', { class: 'my-city-slots' }, ...cityNodes),
+      vaultBox,
+    )
   }
 
-  function renderMobileFocusedBar(view, data, mePlayer, isMyActionStep, canSubmit) {
+  function renderMobileFocusedBar(view, data, mePlayer, isMyBuildStep, isMyAbilityStep, canSubmit) {
     if (!ui.isMobile || !ui.focusedHandCardId || !data.me.hand.includes(ui.focusedHandCardId)) return null
     const cardId = ui.focusedHandCardId
-    const { info, effCost, isThievesDen, canBuild, reason } = evaluateCardAction(cardId, mePlayer, data, isMyActionStep)
+    const { info, effCost, isThievesDen, canBuild, reason } = evaluateCardAction(cardId, mePlayer, data, isMyBuildStep)
 
     let primaryBtn = null
-    if (ui.panelMode === 'magician' && isMyActionStep) {
+    if (ui.panelMode === 'magician' && isMyAbilityStep) {
       const sel = ui.redrawSelection.has(cardId)
       primaryBtn = h(
         'button',
@@ -1370,7 +1998,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
         },
         sel ? '取消重抽' : '加入重抽列表',
       )
-    } else if (ui.panelMode === 'lab' && isMyActionStep) {
+    } else if (ui.panelMode === 'lab' && isMyAbilityStep) {
       primaryBtn = h(
         'button',
         {
@@ -1381,7 +2009,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
         },
         '⚗️ 弃置此牌得 2 金',
       )
-    } else if (ui.panelMode === 'thieves_den' && isMyActionStep) {
+    } else if (ui.panelMode === 'thieves_den' && isMyBuildStep) {
       if (cardId !== ui.thievesDenCardId) {
         const sel = ui.thievesDenDiscards.has(cardId)
         const maxD = effectiveBuildCost(mePlayer.city, ui.thievesDenCardId)
@@ -1400,7 +2028,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
           sel ? '取消抵费' : '选作抵费 (-1 金)',
         )
       }
-    } else if (isMyActionStep) {
+    } else if (isMyBuildStep) {
       primaryBtn = canBuild
         ? h(
             'button',
@@ -1419,7 +2047,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
                 }
               },
             },
-            isThievesDen ? `🏴 建造（${effCost}费·可抵）` : `🏛 建造（${effCost} 金）`,
+            isThievesDen ? `🏴 建造（${effCost}·抵）` : `🏛 建造 ${effCost}g`,
           )
         : h('span', { class: 'm-focus-reason' }, reason)
     }
@@ -1430,13 +2058,22 @@ export function createBoardRenderer({ root, onAct, onBack }) {
       h(
         'div',
         { class: 'm-focus-info' },
-        h('strong', {}, `${info.name}（${COLOR_META[info.color].name} · ${effCost}金）`),
-        h('span', {}, info.text || '基础地区建筑'),
+        h('strong', {}, `${info.name} · ${effCost}g`),
+        h('span', {}, `${COLOR_META[info.color].name} · ${info.text || '基础建筑'}`),
       ),
       h(
         'div',
         { class: 'm-focus-actions' },
         primaryBtn,
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'gilded-btn secondary compact',
+            onclick: () => openModal('card', { cardId }),
+          },
+          '详情',
+        ),
         h(
           'button',
           {
@@ -1456,7 +2093,9 @@ export function createBoardRenderer({ root, onAct, onBack }) {
   function renderBottomDock(view, data, canSubmit) {
     if (!data.me) return null
     const mePlayer = data.players.find((p) => p.seat === data.me.seat)
-    const isMyActionStep = data.phase === 'turn_actions' && data.turn?.seat === data.me.seat
+    const isMyBuildStep = data.phase === 'turn_actions' && data.turn?.seat === data.me.seat
+    const isMyAbilityStep =
+      (data.phase === 'turn_resource' || data.phase === 'turn_actions') && data.turn?.seat === data.me.seat
     const deltaG = fx.goldDelta.get(mePlayer.seat) ?? 0
     const handList = data.me.hand
     const total = handList.length
@@ -1469,7 +2108,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
               cardId,
               mePlayer,
               data,
-              isMyActionStep,
+              isMyBuildStep,
             )
             const isNew = fx.newHandIds.has(cardId)
             const isFocused = ui.isMobile && ui.focusedHandCardId === cardId
@@ -1477,7 +2116,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
             let actionNode = null
             let selected = false
 
-            if (ui.panelMode === 'magician' && isMyActionStep) {
+            if (ui.panelMode === 'magician' && isMyAbilityStep) {
               selected = ui.redrawSelection.has(cardId)
               actionNode = h(
                 'button',
@@ -1494,7 +2133,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
                 },
                 selected ? '✓ 重抽' : '选重抽',
               )
-            } else if (ui.panelMode === 'lab' && isMyActionStep) {
+            } else if (ui.panelMode === 'lab' && isMyAbilityStep) {
               actionNode = h(
                 'button',
                 {
@@ -1508,7 +2147,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
                 },
                 '弃换 2 金',
               )
-            } else if (ui.panelMode === 'thieves_den' && isMyActionStep) {
+            } else if (ui.panelMode === 'thieves_den' && isMyBuildStep) {
               if (cardId === ui.thievesDenCardId) {
                 selected = true
                 actionNode = h('div', { class: 'hc-reason' }, '建造中')
@@ -1531,7 +2170,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
                   selected ? '✓ 抵 1 金' : '选作抵费',
                 )
               }
-            } else if (isMyActionStep) {
+            } else if (isMyBuildStep) {
               actionNode = canBuild
                 ? h(
                     'button',
@@ -1643,12 +2282,19 @@ export function createBoardRenderer({ root, onAct, onBack }) {
               `🪙${mePlayer.gold}g`,
             ),
             data.crownSeat === mePlayer.seat ? h('span', { class: 'oc-crown' }, '♛') : null,
-            ...data.me.characters.map((r) => h('span', { class: 'mini-role-pill' }, `${r}·${CHARACTER_MAP[r].name}`)),
+            ...data.me.characters.map((r) => {
+              const dead = data.assassinated === r
+              return h(
+                'span',
+                { class: `mini-role-pill ${dead ? 'is-dead' : ''}` },
+                `${r}·${CHARACTER_MAP[r].name}${dead ? '(亡)' : ''}`,
+              )
+            }),
           ),
         ),
         ui.mobileTab === 'hand'
           ? [
-              renderMobileFocusedBar(view, data, mePlayer, isMyActionStep, canSubmit),
+              renderMobileFocusedBar(view, data, mePlayer, isMyBuildStep, isMyAbilityStep, canSubmit),
               h('div', { class: 'mobile-hand-strip' }, ...renderHandCards()),
             ]
           : renderMyCityTray(view, data, mePlayer, deltaG),
@@ -1658,12 +2304,8 @@ export function createBoardRenderer({ root, onAct, onBack }) {
     const handZone = h(
       'div',
       { class: 'hand-zone' },
+      h('div', { class: 'dock-ribbon' }, `我的手牌 (${total} 张)`),
       h('div', { class: 'fanned-hand' }, ...renderHandCards()),
-      h(
-        'div',
-        { class: 'hand-caption' },
-        `我的手牌（${total} 张） · 城邦进度 ${mePlayer.city.length}/${data.targetDistricts}`,
-      ),
     )
 
     return h('section', { class: 'bottom-dock' }, renderMyCityTray(view, data, mePlayer, deltaG), handZone)
@@ -1799,7 +2441,14 @@ export function createBoardRenderer({ root, onAct, onBack }) {
               const isCrown = data.crownSeat === p.seat
               const { uniques } = summarizeCityColors(p.city)
               const roleNodes = isMe && data.me
-                ? data.me.characters.map((r) => h('span', { class: 'mini-role-pill' }, `${r}·${CHARACTER_MAP[r].name}`))
+                ? data.me.characters.map((r) => {
+                    const dead = data.assassinated === r
+                    return h(
+                      'span',
+                      { class: `mini-role-pill ${dead ? 'is-dead' : ''}` },
+                      `${r}·${CHARACTER_MAP[r].name}${dead ? '(亡)' : ''}`,
+                    )
+                  })
                 : renderOpponentRoles(p, data)
 
               return h(
@@ -1812,7 +2461,12 @@ export function createBoardRenderer({ root, onAct, onBack }) {
                 h(
                   'div',
                   { class: 'ovm-top' },
-                  h('strong', {}, `${isCrown ? '♛ ' : ''}${seatName(view, p.seat)}${isMe ? '（你）' : ''}`),
+                  h(
+                    'div',
+                    { class: 'oc-id' },
+                    h('strong', {}, `${isCrown ? '♛ ' : ''}${seatName(view, p.seat)}${isMe ? '（你）' : ''}`),
+                    renderBotBadge(view, p.seat),
+                  ),
                   h('span', { class: 'ovm-stats' }, `🪙${p.gold}g · 🃏${p.handCount} · 🏛${p.city.length}/${data.targetDistricts}`),
                 ),
                 h(
@@ -1853,7 +2507,14 @@ export function createBoardRenderer({ root, onAct, onBack }) {
                   const isCrown = data.crownSeat === p.seat
                   const { uniques } = summarizeCityColors(p.city)
                   const roleNodes = isMe && data.me
-                    ? data.me.characters.map((r) => h('span', { class: 'mini-role-pill' }, `${r}·${CHARACTER_MAP[r].name}`))
+                    ? data.me.characters.map((r) => {
+                        const dead = data.assassinated === r
+                        return h(
+                          'span',
+                          { class: `mini-role-pill ${dead ? 'is-dead' : ''}` },
+                          `${r}·${CHARACTER_MAP[r].name}${dead ? '(亡)' : ''}`,
+                        )
+                      })
                     : renderOpponentRoles(p, data)
 
                   return h(
@@ -1862,7 +2523,16 @@ export function createBoardRenderer({ root, onAct, onBack }) {
                       class: `ov-row ${data.activeSeat === p.seat ? 'is-active' : ''}`,
                       onclick: () => openModal('opponent', { seat: p.seat }),
                     },
-                    h('td', {}, `${isCrown ? '♛ ' : ''}${seatName(view, p.seat)}${isMe ? '（你）' : ''}`),
+                    h(
+                      'td',
+                      {},
+                      h(
+                        'div',
+                        { class: 'oc-id' },
+                        h('span', {}, `${isCrown ? '♛ ' : ''}${seatName(view, p.seat)}${isMe ? '（你）' : ''}`),
+                        renderBotBadge(view, p.seat),
+                      ),
+                    ),
                     h('td', {}, roleNodes.length ? h('div', { class: 'action-inline' }, ...roleNodes) : '—'),
                     h('td', {}, `${p.gold}g`),
                     h('td', {}, `${p.handCount}`),
@@ -1951,9 +2621,9 @@ export function createBoardRenderer({ root, onAct, onBack }) {
           entries.map((item, idx) =>
             h(
               'div',
-              { class: `scroll-item ${idx === 0 ? 'is-newest' : ''}` },
-              h('strong', {}, `[R${item.round}] `),
-              item.text,
+              { class: `scroll-item tone-${logToneOf(item.text)} ${idx === 0 ? 'is-newest' : ''}` },
+              h('span', { class: 'log-round' }, `R${item.round}`),
+              h('span', { class: 'log-msg' }, item.text),
             ),
           ),
         ),
@@ -2010,12 +2680,32 @@ export function createBoardRenderer({ root, onAct, onBack }) {
       h('span', { class: 'corner-ornament bl' }),
       h('span', { class: 'corner-ornament br' }),
       renderTopRail(view, data, oppList.length, isCompact),
-      ui.error ? h('div', { class: 'error-bar' }, ui.error) : null,
       renderOpponentsRow(view, data, oppList, isCompact),
-      renderMobileTicker(data),
+      renderMobileTicker(view, data),
       renderCenterStage(view, data, canSubmit),
       renderBottomDock(view, data, canSubmit),
     )
+
+    const toastNode = ui.error
+      ? h(
+          'div',
+          { class: 'toast-error', role: 'alert' },
+          h('span', {}, `⚠️ ${ui.error}`),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'toast-close',
+              'aria-label': '关闭提示',
+              onclick: () => {
+                clearErrorToast()
+                render(view, false)
+              },
+            },
+            '✕',
+          ),
+        )
+      : null
 
     const bannerNode = fx.banner
       ? h(
@@ -2025,7 +2715,7 @@ export function createBoardRenderer({ root, onAct, onBack }) {
         )
       : null
 
-    root.replaceChildren(...[frame, bannerNode, renderModals(view)].filter(Boolean))
+    root.replaceChildren(...[frame, toastNode, bannerNode, renderModals(view)].filter(Boolean))
   }
 
   return { render, setStatus }

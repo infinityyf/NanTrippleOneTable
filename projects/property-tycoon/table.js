@@ -1,3 +1,5 @@
+import {premium,floorValue} from './maps.js'
+import {catalog,walk} from './atlas.js'
 // Original coastal-city board. All prices, printing, event copy and names are
 // project data. The display and the authoritative worker share this module.
 export const pad=n=>String(n).padStart(2,'0')
@@ -36,14 +38,15 @@ export const JAIL=board.findIndex(x=>x.kind==='jail')
 export const settings={initial:1500,salary:200,houses:32,hotels:12,openBid:10,bail:50}
 export const groups=districts.map((_,g)=>board.flatMap((b,i)=>b.g===g?[i]:[]))
 export const railRents=[30,75,165]
-for(const b of board){
-  if(!b.price)continue
+function price(b){
   b.loan=b.price/2
   b.interest=Math.ceil(b.loan/10)
   b.redeem=b.loan+b.interest
   b.build=districts[b.g][3]
   if(b.kind==='lot')b.rents=[.10,.32,.78,1.65,2.55,3.65].map(x=>Math.round(b.price*x))
+  return b
 }
+for(const b of board)if(b.price)price(b)
 const destination=name=>board.findIndex(b=>b.name===name)
 export const decks={news:'城市快报',fund:'社区基金'}
 const trip=(title,name)=>({deck:'news',title,text:'前往'+name+'，途经市政厅领薪',to:destination(name)})
@@ -95,7 +98,12 @@ for(let i=7;i>1;i--)grid.push([1,i])
 // city.js projects row 8 to the top of the landscape overview. Corners belong to the horizontal edges.
 export const roadOf=grid.map(([x,y])=>y===8?0:y===1?2:x===11?1:3)
 export const roadLots=roads.map((_,side)=>board.flatMap((b,i)=>b.price&&roadOf[i]===side?[i]:[]))
+export const maps=catalog({board,districts,groups,START,JAIL,cards,roadOf,roadLots,initial:settings.initial,salary:settings.salary,
+  positions:grid.map(([x,z])=>[x-6,4.5-z])},(...args)=>price(lot(...args)))
+export const mapOf=s=>maps[s.map??'city']
+export const maxTiles=Math.max(...Object.values(maps).map(m=>m.board.length))
 export function roadEvent(s,i){
+  const {roadOf}=mapOf(s)
   const event=s.streets[roadOf[i]]
   return event&&event.until>=s.turns?event:null
 }
@@ -115,11 +123,13 @@ export const canOffer=(s,seat)=>managementWindow(s,seat)&&canOperate(s,seat)&&
 export const passName=i=>'出狱卡 '+(cards.findIndex(c=>c.pass)===i?'Ⅰ':'Ⅱ')
 export const titles=(s,seat)=>s.lands.flatMap((l,i)=>l.owner===seat?[i]:[])
 export function utilityRate(s,i){
+  const {board,groups}=mapOf(s)
   const owner=s.lands[i].owner
   if(s.specialRent===i)return 10
   return owner&&groups[board[i].g].every(j=>s.lands[j].owner===owner)?10:4
 }
 export function rent(s,i,points=0){
+  const {board,groups}=mapOf(s)
   const l=s.lands[i],b=board[i]
   if(l.mortgaged||!canOperate(s,l.owner))return 0
   const group=groups[b.g]
@@ -129,7 +139,7 @@ export function rent(s,i,points=0){
   const base=b.kind==='rail'?railRents[n-1]*(s.specialRent===i?2:1)
     :b.kind==='utility'?utilityRate(s,i)*points
     :l.level?b.rents[l.level]:b.rents[0]*(n===group.length?2:1)
-  return base*(event?.kind==='boom'?2:1)
+  return Math.round(base*(b.kind==='lot'?premium(s,mapOf(s).roadOf[i]):1)*(event?.kind==='boom'?2:1))
 }
 export function stock(s){
   let {houses,hotels}=settings
@@ -138,6 +148,7 @@ export function stock(s){
 }
 // A normal build spends a single landing. Only the named event effects may bypass that requirement.
 export function buildingBlock(s,i,inventory=stock(s)){
+  const {board}=mapOf(s)
   const l=s.lands[i]
   if(board[i].kind!=='lot'||!l.owner)return '仅可在自有普通地块建房'
   if(!canOperate(s,l.owner))return '业主在押，暂停建设'
@@ -147,6 +158,7 @@ export function buildingBlock(s,i,inventory=stock(s)){
   return ''
 }
 export function buildReason(s,seat,i,inventory){
+  const {board}=mapOf(s)
   const p=player(s,seat)
   if(!p||s.lands[i].owner!==seat)return '仅限业主建设'
   const blocked=buildingBlock(s,i,inventory)
@@ -155,6 +167,7 @@ export function buildReason(s,seat,i,inventory){
   return p.cash<board[i].build?'建设还差 '+money(board[i].build-p.cash):''
 }
 export function controls(s,seat,i){
+  const {board}=mapOf(s)
   const b=board[i],l=s.lands[i],p=player(s,seat)
   if(!p||p.out||l.owner!==seat||!managementWindow(s,seat))return {}
   const inventory=stock(s)
@@ -173,21 +186,23 @@ export const canBid=(s,seat)=>{
 }
 export const transferable=(s,i)=>canOperate(s,s.lands[i].owner)&&!s.inherit?.lots.includes(i)&&!s.lands[i].level
 export function assets(s,seat){
+  const {board}=mapOf(s)
   const p=player(s,seat)
   if(p.out)return 0
-  return p.cash+titles(s,seat).reduce((sum,i)=>{
+  return p.cash+(p.floors??0)*floorValue+titles(s,seat).reduce((sum,i)=>{
     const b=board[i],l=s.lands[i]
     return sum+(l.mortgaged?b.loan:b.price)+l.level*b.build
   },0)
 }
 export const ranking=s=>living(s).map(p=>({seat:p.seat,total:assets(s,p.seat)})).sort((a,b)=>b.total-a.total)
 export function liquid(s,seat){
+  const {board}=mapOf(s)
   return player(s,seat).cash+titles(s,seat).reduce((n,i)=>{
     const l=s.lands[i],b=board[i]
     return n+(l.mortgaged?0:b.loan)+l.level*b.build/2
   },0)
 }
-export const path=(at,steps)=>Array.from({length:Math.abs(steps)},(_,i)=>(at+(i+1)*Math.sign(steps)+board.length)%board.length)
+export const path=(at,steps,s={})=>walk(mapOf(s),at,steps)
 export function describeCard(c){
   return c.text+(c.cash?' '+(c.cash>0?'+':'−')+money(Math.abs(c.cash)):'')
 }

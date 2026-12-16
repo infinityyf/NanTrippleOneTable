@@ -385,24 +385,25 @@ test('可信发布拒绝冒名、缺失构建证明及未授权的能力提升�
     assert.equal(plan(db, 'alpha').current, '1.0.0')
   }
   for (const k of ['voice', 'realtime', 'bot']) {
-    assert.equal(await change({ ...trusted, trustedAuthor: 23354228 }, { [k]: 1 }), 1)
-    assert.equal(db.one("SELECT detail FROM delivery_jobs WHERE game='alpha'").detail, 'BOT_SCOPE')
+    assert.equal(await change({ ...trusted, trustedAuthor: 99 }, { [k]: 1 }), 1)
+    assert.equal(db.one("SELECT detail FROM delivery_jobs WHERE game='alpha'").detail, 'UNTRUSTED')
   }
   assert.equal(await change(trusted, { voice: 1, realtime: 1, bot: 1 }), 0)
   assert.equal(plan(db, 'alpha').current, '3.0.0')
   assert.deepEqual(plan(db, 'beta'), beta)
 })
-test('单独获授权的作者可首发带 AI 的游戏，仍需有效签名和构建证明', async (t) => {
-  const db = database(t)
-  db.run("DELETE FROM publisher_keys WHERE game='alpha'")
-  const item = candidate('alpha', 1, null, 0, { bot: 1 })
-  const h = harness(item)
-  const meta = { reviewer: 41898282, trustedAuthor: 38678895, proofRun: 41 }
-  const io = { ...h, automatic: approved(item, 41001, automated, meta), downloadAutomatic: h.download }
-  assert.equal((await synchronize(db, snapshot([], 1), io)).failures, 0)
-  assert.equal(plan(db, 'alpha').current, '1.0.0')
-  assert.equal(JSON.parse(db.one("SELECT contract FROM engines WHERE game='alpha'").contract).bot, 1)
-})
+for (const trustedAuthor of [23354228, 38678895])
+  test('可信作者 ' + trustedAuthor + ' 可凭签名和构建证明首发带三项能力的游戏', async (t) => {
+    const db = database(t)
+    db.run("DELETE FROM publisher_keys WHERE game='alpha'")
+    const item = candidate('alpha', 1, null, 0, { bot: 1, voice: 1, realtime: 1 })
+    const h = harness(item)
+    const meta = { reviewer: 41898282, trustedAuthor, proofRun: 41 }
+    const io = { ...h, automatic: approved(item, 41001, automated, meta), downloadAutomatic: h.download }
+    assert.equal((await synchronize(db, snapshot([], 1), io)).failures, 0)
+    assert.equal(plan(db, 'alpha').current, '1.0.0')
+    assert.equal(JSON.parse(db.one("SELECT contract FROM engines WHERE game='alpha'").contract).bot, 1)
+  })
 
 test('可信身份的首发仍须校验独立游戏签名并绑定新身份', async (t) => {
   const db = database(t)

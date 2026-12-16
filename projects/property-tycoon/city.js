@@ -1,20 +1,20 @@
-import {grid,board,districts} from './table.js'
+import {districts,mapOf} from './table.js'
 import {paints} from './characters.js'
 import {batch} from './render.js'
 
-export const positions=grid.map(([x,z])=>[x-6,4.5-z])
+
 const {sin,cos,PI}=Math
 const gold='#ffbf2a',white='#fff9ed'
 const badges={rail:'#4859af',news:'#fa506c',fund:'#23cf96',start:'#ffa921',parking:'#3696fa',arrest:'#ed555e',jail:'#ff8452',tax:'#d557a8',utility:'#1cc6cf'}
 const groups=['#fa714c','#28bded','#ffa515','#aa65ef','#18cc94','#f84276','#5077ed']
-// Draw all 34 inlays once. Each UV cell carries an independent glossy enamel
+// Draw the map inlays once. Each UV cell carries an independent glossy enamel
 // medallion. Street prices remain selectable, upright labels at any zoom.
-export function inlays(){
+export function inlays({board,positions,color:tint}){
   const canvas=document.createElement('canvas')
   canvas.width=canvas.height=1536
   const g=canvas.getContext('2d')
   board.forEach((b,i)=>{
-    const color=groups[b.g]??badges[b.kind]
+    const color=groups[b.g]??badges[b.kind]??tint
     g.save()
     g.translate((i%8+.5)*192,(Math.floor(i/8)+.5)*192)
     function paint(c){
@@ -54,6 +54,12 @@ export function inlays(){
     g.fillStyle=white;g.strokeStyle=white;g.lineWidth=10
     g.shadowColor='#60133d55';g.shadowOffsetY=4
     switch(b.icon??b.kind){
+      case 'bell':{
+        const mark={田埂:'岔',雪列站:'快',充电舱:'充',麦场:'麦',光门:'跃',冰面:'冰',温泉:'泉',渡口:'渡',礁滩:'石',索道:'索',灯市:'灯',沙旋:'风',绿洲:'泉',巡游:'拍',糖果铺:'糖',票亭:'票',拍卖会:'拍'}
+        g.textAlign='center';g.textBaseline='middle';g.font='900 80px "Microsoft YaHei UI",sans-serif'
+        g.fillText(mark[b.name],0,4)
+        break
+      }
       case 'lot':
         path([[-43,0],[0,-38],[43,0]])
         path([[-33,3],[0,-26],[33,3],[33,33],[10,33],[10,9],[-9,9],[-9,33],[-33,33]],white)
@@ -101,7 +107,7 @@ export function inlays(){
   })
   return canvas
 }
-export function tiles(){
+export function tiles({positions}){
   const mesh=batch(),add=mesh.group()
   positions.forEach(([x,z],i)=>{
     add('shade','#021b57',x,-.312,z,.91,1,.86,0,0,0,-5.72)
@@ -115,6 +121,7 @@ export function tiles(){
   return mesh
 }
 export function houses(mesh,v){
+  const {positions,board}=mapOf(v.data)
   mesh.reset()
   v.data.lands.forEach(({level,owner,mortgaged},i)=>{
     if(!owner)return
@@ -155,7 +162,7 @@ function road(a,x,z,length,vertical,crossings){
     }
   }
 }
-function tree(a,x,z,size,k=0){
+export function tree(a,x,z,size,k=0){
   a('shade','#264066',x,-.199,z,.41*size,1,.31*size,0,0,0,-5.37)
   a('tube','#88543c',x,-.22+.195*size,z,.047*size,.21*size,.047*size)
   const color=['#43bd72','#8ace44','#06ac88','#64c642','#ff9971'][k%5]
@@ -203,7 +210,7 @@ function shop(mesh,x,z,k,yaw=0){
   }
   for(let j=-1;j<=1;j++)a('block',glass,-.536,h-.22,j*.186,.009,.11,.062,0,0,0,2)
 }
-function tower(mesh,x,z,floors,k,scale=1){
+export function tower(mesh,x,z,floors,k,scale=1){
   const a=mesh.group(x,-.205,z,scale)
   const c=roofs[k%6],h=floors*.315+.15,wall=k%2?'#fff0ce':'#dcedfc'
   const panes=['#2595cd','#548dd7','#53bdce','#677acf'][k%4]

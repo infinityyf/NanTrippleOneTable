@@ -38,6 +38,7 @@ const bundle = async (file, platform) => {
     metafile: true,
     write: false,
     minify: true,
+    legalComments: 'none',
     target: 'es2022',
     external: ['/config.js'],
     plugins: platform === 'browser' ? [glslMinPlugin] : [],

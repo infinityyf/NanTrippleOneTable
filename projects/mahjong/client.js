@@ -374,10 +374,24 @@ function overlay(q) {
     for (const p of [...q.players].sort((a, b) => b.score - a.score)) {
       const u = person(p.seat),
         gain = p.score - p.start
+      const won = el('span', '', 'result-wins')
+      if (p.wins.length) {
+        won.title = '胡 ' + p.wins.map((t) => names[t]).join('、')
+        won.append('胡')
+        for (const t of p.wins) {
+          const tile = el('canvas')
+          tile.width = 72
+          tile.height = 104
+          tile.setAttribute('role', 'img')
+          tile.ariaLabel = names[t]
+          porcelain(tile.getContext('2d'), 36, 52, 66, t, 0, 0.228, 1)
+          won.append(tile)
+        }
+      }
       const row = section(
         avatar(u),
         el('b', p.seat + ' · ' + u.name),
-        el('span', p.wins.map((t) => names[t]).join(' ')),
+        won,
         el('strong', (gain > 0 ? '+' : '') + gain),
         el('small', '总分 ' + p.score),
       )

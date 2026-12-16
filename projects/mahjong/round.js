@@ -260,7 +260,12 @@ export function finishWins(s, from, winners, flip = false) {
     p = s.players,
     firstGroup = s.first === null
   const rob = s.offer?.kind === 'rob'
-  if (rob) {
+  if (s.offer?.kind === 'discard') {
+    // Settle the physical discard once. Each winner records a reference in wins.
+    const river = p[from].river
+    if (river.at(-1) !== s.offer.tiles[0]) throw Error('点炮牌与末张弃牌不符')
+    s.aside.push(river.pop())
+  } else if (rob) {
     const t = s.offer.tiles[0]
     remove(p[from].hand, t)
     s.aside.push(t)

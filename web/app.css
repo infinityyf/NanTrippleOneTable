@@ -394,6 +394,23 @@ em {
 .info {
   padding: 17px 20px 20px;
 }
+.game-title {
+  display: flex;
+  align-items: center;
+  gap: 2px 8px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.game-version {
+  color: #c2ded2;
+  background: #99e3d115;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .info .line svg {
   color: var(--lime);
 }
@@ -606,8 +623,20 @@ dialog::backdrop {
   padding: 10px 20px;
   gap: 14px;
 }
-.play header b {
+.match-title {
   flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, max-content) max-content;
+  align-items: center;
+  gap: 8px;
+}
+.match-title b {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.play header .maintenance {
+  flex-basis: 100%;
 }
 iframe {
   border: 0;
@@ -776,7 +805,6 @@ iframe {
  .play header:has(.voice) {gap:5px}
  .play header:has(.voice) > span {display:none}
  .play header:has(.voice) button {font-size:12px;padding:7px}
- .play header:has(.voice .ptt) > b {display:none}
  .voice {margin-left:auto}
 }
 
@@ -809,7 +837,6 @@ iframe {
  .play header{gap:6px;padding:6px 8px}
  .play header button {font-size:12px;padding:7px}
  .play header>span {display:none}
- .play header>b {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:32px}
  .play .table-people svg {display:none}
  .play article {padding:18px}
  .play .person{gap:8px}

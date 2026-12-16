@@ -1,9 +1,12 @@
+import {journey} from './atlas.js'
+import {night,premium} from './maps.js'
+import {landscape,animateMap} from './scenery.js'
 import {advanceHop} from './playback.js'
-import {roads,roadEvent,roadOf,board,player,living,money,settings,activeSeat} from './table.js'
+import {roads,roadEvent,mapOf,player,living,money,activeSeat} from './table.js'
 import {selectedRole,paints} from './characters.js'
 import {doll} from './dolls.js'
 import {renderer,batch} from './render.js'
-import {positions,inlays,tiles,houses,traffic,city} from './city.js'
+import {inlays,tiles,houses} from './city.js'
 import {effects} from './effects.js'
 import {reduce,cue} from './motion.js'
 import {make,button,$} from './ui.js'
@@ -12,8 +15,9 @@ const clamp=(v,a,b)=>Math.min(b,Math.max(a,v))
 const atPoint=([x,z])=>[x,0,z]
 export function scene(panel,portraits){
   const canvas=$('#world'),fx=$('#sparkle'),stage=$('#board'),markers=$('#markers')
-  const particle=effects(fx),atlas=inlays()
-  let gl=renderer(canvas,atlas),environment=city(),path=tiles(),lots=batch(),moving=batch()
+  const particle=effects(fx)
+  let map=mapOf({}),{board,positions}=map,atlas=inlays(map),season=0,dark=false
+  let gl=renderer(canvas,atlas),environment=landscape(map,{}),path=tiles(map),lots=batch(),moving=batch()
   let v,overview=false,pan=null,drag,ignore=false,trip=null,frame=0,last=0,lastHero=0
   let mood='',emotionEnd=0,hello=0,heroPerson,heroCanvas,lastMap=''
   const greetings=new Map()
@@ -36,35 +40,62 @@ export function scene(panel,portraits){
   canvas.onwebglcontextlost=e=>{e.preventDefault();gl=null;degraded()}
   canvas.onwebglcontextrestored=()=>{
     gl=renderer(canvas,atlas)
-    environment=city();path=tiles();lots=batch();moving=batch()
+    environment=landscape(map,v?.data??{});path=tiles(map);lots=batch();moving=batch()
     degraded()
   }
-  for(const [i,b]of board.entries()){
-    const el=button('',()=>{if(!ignore&&v)panel.deed(i)},'space')
-    el.dataset.index=i
-    const value=b.price??b.amount
-    el.setAttribute('aria-label',b.name+(value?' '+money(value):'')+' 第'+(i+1)+'格')
-    el.append(make('b','',b.name),make('small','',value?money(value):b.kind==='start'?'+'+money(settings.salary):''))
-    stage.append(el)
-    spaces.push(el)
+  function labels(){
+    for(const el of spaces)el.remove()
+    spaces.length=0
+    for(const [i,b]of board.entries()){
+      const el=button('',()=>{if(!ignore&&v)panel.deed(i)},'space')
+      el.dataset.index=i
+      const value=b.price??b.amount
+      el.setAttribute('aria-label',b.name+(value?' '+money(value):'')+' 第'+(i+1)+'格')
+      el.append(make('b','',b.name),make('small','',value?money(value):b.kind==='start'?'+'+money(map.salary):''))
+      stage.append(el)
+      spaces.push(el)
+    }
   }
+  labels()
   degraded()
   function sync(next){
     const s=next.data
+    const changed=map!==mapOf(s)
+    const colorCycle=s.map==='farm'?(s.round-1)%4:0
+    if(changed||dark!==night(s)||season!==colorCycle){
+      season=colorCycle
+      map=mapOf(s);board=map.board;positions=map.positions;dark=night(s)
+      if(changed){atlas=inlays(map);labels()}
+      gl?.replaceAtlas(atlas,[...environment,path])
+      environment=landscape(map,s);path=tiles(map)
+      c.scale=0;pan=null;lastMap=''
+      stage.setAttribute('aria-label',map.name+'棋盘')
+    }
+    if(s.phase==='mode'&&changed){overview=true;focus()}
+    if(s.phase!=='mode'&&v?.data.phase==='mode'&&overview)focus(true)
+    const {roadOf}=map
     if(v?.matchId!==next.matchId){
       c.scale=0;trip=null;pan=null;emotionEnd=hello=0;greetings.clear();lastMap=''
     }
     if(v?.data.turn!==next.data.turn||v?.data.auction?.at!==next.data.auction?.at)focus()
     v=next
     houses(lots,v)
+    const at=player(s,s.turn).at
+    const direct=s.phase==='route'&&journey(map,s,at,s.steps).to
+    const link=s.phase==='route'&&journey(map,s,at,s.steps,true).to
     spaces.forEach((el,i)=>{
       const l=s.lands[i]
       const event=board[i].price&&roadEvent(s,i)
+      const boost=board[i].kind==='lot'?premium(s,roadOf[i]):1
+      el.classList.toggle('direct',direct===i)
+      el.classList.toggle('linked',link===i)
+      el.classList.toggle('bonus',boost>1&&!event)
+      el.classList.toggle('feature',board[i].kind==='feature')
       el.classList.toggle('seal',event?.kind==='seal')
       el.classList.toggle('boom',event?.kind==='boom')
       const title=event?roads[roadOf[i]]+'区 · '+(event.kind==='seal'?'停租':'双租')+'至第 '+event.until+' 回合':''
-      el.title=title
-      if(board[i].price)el.querySelector('small').textContent=event?(event.kind==='seal'?'停租':'双租'):money(board[i].price)
+      el.title=title||(boost>1?'地租 ×'+boost:'')
+      if(board[i].price)el.querySelector('small').textContent=event?(event.kind==='seal'?'停租':'双租'):money(board[i].price)+(boost>1?' ×'+boost:'')
       el.classList.toggle('owned',!!l.owner)
       el.classList.toggle('mortgage',l.mortgaged)
       el.querySelector('i')?.remove()
@@ -131,7 +162,7 @@ export function scene(panel,portraits){
     stage.setPointerCapture(e.pointerId)
     ignore=true
     const h=dy/sin(c.tilt)
-    pan=[clamp(drag.a-(dx*c.cos+h*c.sin)/c.scale,-5.6,5.6),clamp(drag.b-(-dx*c.sin+h*c.cos)/c.scale,-4,4)]
+    pan=[clamp(drag.a-(dx*c.cos+h*c.sin)/c.scale,-7.6,7.6),clamp(drag.b-(-dx*c.sin+h*c.cos)/c.scale,-4.6,4.6)]
     $('#recenter').hidden=false
   }
   stage.onpointercancel=stage.onpointerup=()=>{drag=null;setTimeout(()=>ignore=false,100)}
@@ -200,26 +231,31 @@ export function scene(panel,portraits){
       squash:quiet?0:f<.1?sin(f*10*PI):f>.88?sin((1-f)*PI/.12):0,
       aim:quiet?from:[from[0]+dx*f,from[1]+dz*f]}
   }
+  const promptBox=$('.prompt')
+  let barHeight=0
+  new ResizeObserver(([entry])=>barHeight=entry.target.offsetHeight).observe(promptBox)
   function camera(m,dt){
     const w=innerWidth,h=innerHeight,portrait=w<=680&&h>=w,short=h<=540||w<=850&&w>h
     const right=portrait?0:short?130:clamp(w*.18,175,255)
     const top=portrait?143:short?41:62,bottom=portrait?214:short?76:122
-    const width=w-right,height=h-bottom-top
+    const width=w-right,height=Math.max(80,h-Math.max(bottom,barHeight+18)-top)
     const yaw=overview?(portrait?PI/2:0):-.53
     const tilt=overview?.95:.692
-    const u=Math.max(15,overview?(portrait?Math.min((width-20)/8.25,(height-20)/9.8):Math.min((width-24)/11.28,(height-26)/7.43)):
+    const spanX=Math.max(...positions.map(([x])=>Math.abs(x)))*2+1.32
+    const spanZ=Math.max(...positions.map(([,z])=>Math.abs(z)))*2+1.32
+    const u=Math.max(12,overview?(portrait?Math.min((width-20)/spanZ,(height-20)/(spanX*.873)):Math.min((width-24)/spanX,(height-37)/(spanZ*.894))):
       Math.min(width/(portrait?3.82:7.85),height/(portrait?3.66:3.67)))
     const aim=m?.aim??positions[v.data.auction?.at??base()]
     const [x,z]=overview?[0,0]:pan??[aim[0]*(portrait?.93:.853),aim[1]*(aim[1]<0?.976:portrait?.868:.735)]
     const f=reduce()||!c.scale||pan||trip?.skip?1:1-Math.exp(-dt/(m?61:158))
-    Object.assign(c,{w,h,cx:width*.51,cy:top+height*.535,yaw,tilt,cos:cos(yaw),sin:sin(yaw),
+    Object.assign(c,{w,h,cx:width*.51,cy:top+height*(overview&&!portrait?.51:.535),yaw,tilt,cos:cos(yaw),sin:sin(yaw),
       x:(c.x??x)*(1-f)+x*f,z:(c.z??z)*(1-f)+z*f,scale:c.scale*(1-f)+u*f})
     const dpr=Math.min(devicePixelRatio,portrait?1.8:1.35,Math.sqrt(2300000/(w*h)))
     const cw=Math.round(w*dpr),ch=Math.round(h*dpr)
     if(canvas.width!==cw||canvas.height!==ch){
       fx.width=canvas.width=cw;fx.height=canvas.height=ch
     }
-    const token=[w,h,c.x.toFixed(4),c.z.toFixed(4),c.scale.toFixed(3),overview,m?.index??v.data.auction?.at??base()].join()
+    const token=[w,h,height,c.x.toFixed(4),c.z.toFixed(4),c.scale.toFixed(3),overview,m?.index??v.data.auction?.at??base()].join()
     if(token===lastMap)return
     lastMap=token
     stage.classList.toggle('wide',overview)
@@ -281,7 +317,7 @@ export function scene(panel,portraits){
     if(gl){
       camera(m,dt)
       moving.reset()
-      traffic(moving,t,c)
+      animateMap(moving,t,c,map,v.data)
       actors(m,t,now)
       gl.draw(c,t,[...environment,path,lots,moving])
       particle.render(c,project,t,now)

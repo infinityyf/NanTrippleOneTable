@@ -1,4 +1,49 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>五子棋</title><link rel="stylesheet" href="./game.css"></head>
-<body><output role="status"></output><main>正在连接房间…</main><script type="module" src="./client.js"></script></body></html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>五子棋</title>
+  <link rel="stylesheet" href="./game.css">
+</head>
+<body>
+  <main>
+    <section class="table" aria-label="对弈">
+      <article class="player" id="black"></article>
+      <article class="player" id="white"></article>
+      <header>
+        <span id="count">第 1 手</span>
+        <strong id="turn" role="status">正在连接棋局…</strong>
+        <span id="last">黑先白后</span>
+      </header>
+      <div class="board">
+        <canvas id="wood" aria-hidden="true" width="1280" height="1280"></canvas>
+        <div id="grid" role="group" aria-label="十五路棋盘"></div>
+        <svg id="stroke" viewBox="0 0 16 16" aria-hidden="true"></svg>
+      </div>
+      <aside id="prompt" hidden></aside>
+      <nav aria-label="对局操作"></nav>
+      <div id="replay" hidden>
+        <button id="first" aria-label="回到开局">开局</button>
+        <button id="prev" aria-label="上一手">上一手</button>
+        <input type="range" aria-label="棋谱进度" min="0" value="0">
+        <button id="next" aria-label="下一手">下一手</button>
+        <button id="live" class="primary">返回</button>
+      </div>
+    </section>
+  </main>
+  <dialog id="panel" aria-labelledby="title">
+    <div class="top"><h2 id="title"></h2><button aria-label="关闭" class="close">×</button></div>
+    <section id="content"></section>
+  </dialog>
+  <dialog id="talk" aria-labelledby="topic">
+    <div class="top"><h2 id="topic">棋桌聊天</h2><button aria-label="关闭" class="close">×</button></div>
+    <p>本局公开，旁观者可见最近 30 条。</p>
+    <div id="messages" role="log"></div>
+    <div class="send"><input placeholder="说点什么…" aria-label="聊天内容" maxlength="120" autocomplete="off" required><button class="primary">发送</button></div>
+    <output id="chat-note"></output>
+  </dialog>
+  <output id="toast" hidden></output>
+  <script type="module" src="./client.js"></script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-// Static clients and external manifests share the same single-project PR boundary.
+// Static clients and external manifests produce independent artifacts per project.
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

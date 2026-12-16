@@ -1,0 +1,78 @@
+async page=>{
+  // Drive the visible hot-seat UI on a fresh isolated preview until it scores.
+  if(new URL(page.url()).hostname!=='127.0.0.1')throw Error('仅限独立本地试玩桌')
+  const errors=[],events={}
+  page.on('pageerror',e=>errors.push(e.message))
+  const game=page.frameLocator('iframe'),at=s=>game.locator(s)
+  const by=label=>game.getByRole('button',{name:label,exact:true})
+  const shot=name=>page.screenshot({path:'output/playwright/maps-'+name+'.png'})
+  await page.setViewportSize({width:1280,height:820})
+  await page.locator('#restart').click()
+  await page.locator('#size').selectOption('2')
+  await page.locator('[value="restart"]').click()
+  await at('body[data-phase="mode"] #players:has(.player:nth-child(2)):not(:has(.player:nth-child(3)))').waitFor()
+  await by('选地图').click()
+  await by('珊瑚群岛').click()
+  await at('#decision').getByText(/珊瑚群岛/).waitFor()
+  await at('.forecast').click()
+  await at('#sheet').getByText('本图专属卡').waitFor()
+  await at('#close').click()
+  await by('限期模式').click()
+  await by('20 轮 · 开始游戏').click()
+  await at('body[data-phase="roll"]').waitFor()
+  await at('#camera').click()
+  const guest=await page.context().newPage()
+  try{
+    await guest.goto(page.url())
+    await guest.locator('#seat').selectOption('0')
+    const watch=guest.frameLocator('iframe')
+    await watch.getByText('旁观中',{exact:true}).waitFor()
+    await watch.locator('.forecast').getByText(/珊瑚群岛/).waitFor()
+    if(await watch.locator('#actions button').count())throw Error('旁观操作')
+    await page.bringToFront()
+    for(let turn=0;turn<220;turn++){
+      await at('#actions button:enabled, #skipMove:visible').first().waitFor({timeout:6000})
+      if(await at('#skipMove').isVisible()){
+        await at('#skipMove').click({timeout:1200}).catch(()=>{})
+        await page.waitForTimeout(90)
+        continue
+      }
+      const phase=await at('body').getAttribute('data-phase')
+      const buttons=at('#actions button:enabled')
+      const names=await buttons.allTextContents()
+      if(phase==='finished'){
+        await at('#decision').getByText(/获胜/).waitFor()
+        await shot('finish')
+        await by('资产排行').click()
+        await at('#sheet').getByText(/胜出/).first().waitFor()
+        if(errors.length)throw Error(errors.join(' / '))
+        return {events,errors}
+      }
+      if(!names.length){await page.waitForTimeout(100);continue}
+      events[phase]=(events[phase]??0)+1
+      if(phase==='route'&&events.route===1){
+        await page.waitForTimeout(650)
+        await shot('route')
+        await by('看路线').click()
+        await at('#sheet button.primary').click()
+      }else if(phase==='card'&&names.includes('选择目标')){
+        await by('选择目标').click()
+        await at('#sheet button.primary').first().click()
+      }else{
+        const priority=/申报破产|建灯塔|换线|购买|收取租金|结束回合|再掷一次|掷骰出狱|保留抵押|退出/
+        const pos=names.findIndex(text=>priority.test(text)&&!text.includes('不收取'))
+        await buttons.nth(Math.max(0,pos)).click({timeout:2500})
+        if(phase==='debt'){
+          const action=at('#sheet button').filter({hasText:/确认退出本局|卖出建筑|抵押|整座售回/}).first()
+          if(await action.count())await action.click()
+          else{
+            await at('#sheet .assetRow:not(:has-text("已抵押"))').first().click()
+            await at('#sheet button.primary').filter({hasText:/卖出建筑|抵押|整座售回/}).first().click()
+          }
+        }
+      }
+      await page.waitForTimeout(190)
+    }
+    throw Error('未结算 '+JSON.stringify({events,errors}))
+  }finally{await guest.close()}
+}

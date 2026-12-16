@@ -173,6 +173,38 @@ function respond(mode) {
   s.players[4].hand = parse('12m 123456p 12355s')
   return s
 }
+test('十种桌规 · 接炮、截胡、多响、自摸限定与过牌分别处理弃牌', () => {
+  for (const mode of [...modes(4), 'duo']) {
+    const s = setup(mode)
+    const t = mode === 'duo' ? 20 : 2
+    const p = s.players
+    const next = s.seats[1]
+    p[next].hand = parse(
+      mode === 'tw' ? '12m 123456p 123789s 55z' : mode === 'duo' ? '1245678911177s' : '12m 123456789s 55m',
+    )
+    if (mode !== 'duo') p[4].hand = parse(mode === 'tw' ? '12m 123789p 123456s 33z' : '12m 123456789p 55p')
+    p[1].hand = [t]
+    s.drawn = t
+    act(s, 1, { type: 'discard', tile: t })
+    const selfOnly = ['hz', 'gd', 'red'].includes(mode)
+    assert.equal(s.phase === 'reply' && !!has(s, next, 'hu'), !selfOnly, mode)
+    const passed = structuredClone(s)
+    while (passed.phase === 'reply') {
+      const i = passed.seats.find((j) => has(passed, j, 'pass'))
+      assert.ok(i, mode)
+      act(passed, i, 'pass')
+    }
+    assert.deepEqual(passed.players[1].river, [t], mode)
+    assert.deepEqual(passed.aside, [], mode)
+    if (selfOnly) continue
+    if (mode !== 'duo') act(s, 4, has(s, 4, 'hu'))
+    act(s, next, has(s, next, 'hu'))
+    assert.deepEqual(p[1].river, [], mode)
+    assert.deepEqual(s.aside, [t], mode)
+    const multi = ['battle', 'river', 'cs', 'sx'].includes(mode)
+    assert.deepEqual(s.seats.filter((i) => p[i].wins.length), multi ? [next, 4] : [next], mode)
+  }
+})
 test('三家抢同一张，六种到达顺序均胡优先且中途完全保密', () => {
   for (const order of [
     [2, 3, 4],
@@ -194,7 +226,12 @@ test('三家抢同一张，六种到达顺序均胡优先且中途完全保密',
         assert.equal(out.private, true)
         assert.equal(other(), before)
         assert.throws(() => act(s, i, a))
-      } else assert.deepEqual(out.scores, [-1, 0, 0, 1])
+      } else {
+        assert.deepEqual(out.scores, [-1, 0, 0, 1])
+        assert.deepEqual(s.players[1].river, [])
+        assert.deepEqual(s.aside, [2])
+        assert.deepEqual(s.players[4].wins, [2])
+      }
     }
   }
 })
@@ -215,7 +252,12 @@ test('血战一炮双响、离场与血流继续支付', () => {
     s.players[2].hand = parse('12m 123456789s 55m')
     s.players[4].hand = parse('12m 123456789p 55m')
     act(s, 4, has(s, 4, 'hu'))
+    assert.deepEqual(s.players[1].river, [2])
+    assert.deepEqual(s.players[4].wins, [])
     act(s, 2, has(s, 2, 'hu'))
+    assert.deepEqual(s.players[1].river, [])
+    assert.deepEqual(s.aside, [2])
+    for (const i of [2, 4]) assert.deepEqual(s.players[i].wins, [2])
     assert.equal(s.first, 1)
     assert.equal(s.players[1].score, -2)
     assert.equal(s.turn, 1)
@@ -251,6 +293,10 @@ test('补杠先抢后记账，广东与红中不接普通炮，杭州不能抢',
     assert.equal(s.bills.length, 0)
     s.reserve = [0, 1, 2, 3]
     act(s, 4, has(s, 4, 'hu'))
+    assert.deepEqual(s.players[1].river, [2])
+    assert.deepEqual(s.players[1].melds[0].tiles, [2, 2, 2])
+    assert.deepEqual(s.players[4].wins, [2])
+    assert.deepEqual(s.aside, [2])
     assert.deepEqual(
       s.seats.map((i) => s.players[i].score),
       [-(mode === 'gd' ? 24 : 18), 0, 0, mode === 'gd' ? 24 : 18],
@@ -352,10 +398,14 @@ test('长沙开杠、杭州三摊、四川流局查叫', () => {
   const a = legal(s, 1).find((a) => a.type === 'hidden' && a.flip)
   assert.ok(a)
   s.wall.push(13, 2)
+  p.river = [13]
   act(s, 1, a)
   assert.equal(s.phase, 'flip')
   act(s, 1, has(s, 1, 'hu'))
   assert.equal(s.phase, 'done')
+  assert.deepEqual(p.river, [13])
+  assert.deepEqual(p.wins, [13])
+  assert.deepEqual(s.aside, [13, 2])
   const h = setup('hz'),
     q = h.players[1]
   q.melds = [0, 1, 2].map((t) => ({ type: 'pong', tiles: [t, t, t], from: 2 }))

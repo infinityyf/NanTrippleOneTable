@@ -23,10 +23,12 @@
     "policy": "when-idle",
     "automatic": false,
     "trustedReview": {
-      "format": 1,
-      "scope": "one-signed-game",
+      "format": 2,
+      "scope": "per-game",
       "proof": "sha256",
-      "privilegedChanges": "owner-only",
+      "privilegedChanges": "trusted-ci-or-owner",
+      "repositoryReview": "trusted-ci",
+      "platformDeployment": "owner-only",
       "capabilityGrants": {
         "scope": "per-author",
         "requires": "trusted-ci",

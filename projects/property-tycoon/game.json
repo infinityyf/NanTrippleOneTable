@@ -1,8 +1,8 @@
 {
   "id": "property-tycoon",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "name": "街区置业",
-  "description": "两至六人经营街区，购买地契、参与竞拍、建设房屋与协商交易，可选破产制或限期比总资产。",
+  "description": "两至六人畅游九张立体地图，买地竞拍、建设交易，在四季田庄等丰收、搭雪谷列车或合建海岛灯塔。",
   "genre": "地产经营",
   "driver": "property-tycoon-v1",
   "sdk": 1,
