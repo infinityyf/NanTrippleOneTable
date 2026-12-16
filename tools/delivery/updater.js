@@ -28,6 +28,7 @@ function accept(db, { data, digest }, auto = false) {
 function current(db, id) {
   return db.one('SELECT version,digest FROM releases WHERE game=? AND active=1', id)
 }
+let activeLogger = null
 function job(db, g, state, detail = '', delay = null) {
   const now = Date.now()
   db.run(
@@ -40,7 +41,23 @@ function job(db, g, state, detail = '', delay = null) {
     delay === null ? null : now + delay,
     detail,
   )
-  console.log('delivery', g.id, g.version, state, detail)
+  if (activeLogger) {
+    const level = ['manual', 'rolled-back'].includes(state)
+      ? 'error'
+      : ['retry', 'waiting', 'certificate'].includes(state)
+        ? 'warn'
+        : 'info'
+    activeLogger.write(level, 'delivery', 'delivery_' + state.replaceAll('-', '_'), {
+      scope: 'game',
+      gameId: g.id,
+      version: g.version,
+      code: detail || undefined,
+      msg: `发布状态变更: ${state}`,
+      meta: { state, generation: g.generation, detail: detail || undefined },
+    })
+  } else {
+    console.log('delivery', g.id, g.version, state, detail)
+  }
 }
 export function due(db, now = Date.now()) {
   const ids = new Set(
@@ -245,6 +262,15 @@ async function one(db, g, io) {
   return finish(db, g, io, result)
 }
 export async function synchronize(db, snapshot, io, only = null) {
+  const prevLogger = activeLogger
+  activeLogger = io.logger ?? null
+  try {
+    return await runSynchronize(db, snapshot, io, only)
+  } finally {
+    activeLogger = prevLogger
+  }
+}
+async function runSynchronize(db, snapshot, io, only = null) {
   accept(db, snapshot)
   const site = db.one('SELECT * FROM site_maintenance')
   if (site && !site.deadline && io.poll && site.expires > Date.now())
@@ -290,7 +316,15 @@ export async function synchronize(db, snapshot, io, only = null) {
           code,
           ['PRE_CHECK', 'NETWORK'].includes(code) ? 15 * minute : null,
         )
-      console.error('delivery failed', g.id, code)
+      if (activeLogger) {
+        activeLogger.error('delivery', 'delivery_failed', {
+          scope: 'game',
+          gameId: g.id,
+          version: g.version,
+          code,
+          msg: e.message || '发布同步失败',
+        })
+      } else console.error('delivery failed', g.id, code)
     }
     if (
       ['manual', 'retry', 'rolled-back'].includes(

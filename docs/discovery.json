@@ -104,6 +104,18 @@
     "endpoint": "/api/v1/rooms/bot",
     "operation": "bot"
   },
+  "logs": {
+    "format": 1,
+    "enabled": false,
+    "gamePull": false,
+    "query": "/api/v1/logs/query",
+    "client": "/api/v1/logs/client",
+    "signature": "nan-log-v1",
+    "sdk": "/sdk/log.js",
+    "types": "/sdk/log.d.ts",
+    "sdkMethod": "log",
+    "workerProtocol": "NAN_LOG"
+  },
   "drivers": [],
   "releaseSchema": "/release.schema.json",
   "resources": {

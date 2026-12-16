@@ -4,6 +4,8 @@
 
 | 方法 | 路径 | 权限 | 说明 | 输入字段 | 成功返回 |
 |---|---|---|---|---|---|
+| POST | logs/query | signed | 按运维或游戏只读 Ed25519 签名分页查询脱敏服务日志 | role, gameId?, query?, issuedAt, nonce, signature | entries, nextCursor, hasMore, truncated, serverTime |
+| POST | logs/client | member | 已登录宿主或游戏 iframe 上报客户端诊断日志 | source, matchId?, route?, entries | ok, accepted, dropped |
 | POST | games/sync | publisher | 项目签名请求 check/status，独立审批签名 notify 仅唤醒单游戏队列 | gameId, action, issuedAt, signature | gameId, pending, state, target, updated, detail |
 | GET | games/status | optional | 已发布游戏的运行状态与维护截止时间 | 无 | games |
 | GET | state | optional | 当前用户、目录、好友、房间和历史的统一快照 | 无 | me, games, room, expiredRoomId?, resumable?, pendingRoom?, friends, invitations, history |

@@ -130,7 +130,89 @@ const statusItem = obj({
   deadline: int.nullable(),
   notice: str,
 })
+const logLevel = z.enum(['debug', 'info', 'warn', 'error'])
+const logCategory = z.enum(['system', 'http', 'ws', 'voice', 'rule', 'bot', 'room', 'delivery', 'client'])
+const logFilter = obj({
+  since: int.nonnegative().optional(),
+  until: int.nonnegative().optional(),
+  levels: z.array(logLevel).min(1).max(4).optional(),
+  categories: z.array(logCategory).min(1).max(9).optional(),
+  source: z.enum(['site', 'delivery']).optional(),
+  gameId: gameId.optional(),
+  version: version.optional(),
+  matchId: id.optional(),
+  code: str.regex(/^[A-Z0-9_.-]{1,64}$/).optional(),
+  event: str.regex(/^[a-zA-Z0-9_.-]{1,64}$/).optional(),
+  search: str.trim().min(1).max(120).optional(),
+  order: z.enum(['asc', 'desc']).optional(),
+  limit: int.min(1).max(200).optional(),
+  cursor: str.regex(/^[A-Za-z0-9_-]{1,180}$/).optional(),
+})
+const logEntry = z.object({
+  ts: int,
+  id: str,
+  level: logLevel,
+  cat: logCategory,
+  event: str,
+  source: z.enum(['site', 'delivery']),
+  scope: z.enum(['ops', 'game']).optional(),
+  gameId: str.optional(),
+  version: str.optional(),
+  matchId: str.optional(),
+  op: str.optional(),
+  code: str.optional(),
+  status: int.optional(),
+  ms: z.number().optional(),
+  reqId: str.optional(),
+  userId: str.optional(),
+  roomId: str.optional(),
+  msg: str.optional(),
+  meta: z.record(str, z.unknown()).optional(),
+})
+const clientDetailValue = z.union([str.max(120), z.number().finite(), bool, z.null()])
+const clientLogItem = obj({
+  level: z.enum(['info', 'warn', 'error']),
+  kind: z.enum(['error', 'unhandledrejection', 'sdk', 'network', 'render', 'custom']),
+  event: str.regex(/^[a-zA-Z0-9_.-]{1,48}$/).optional(),
+  code: str.regex(/^[A-Z0-9_.-]{1,48}$/).optional(),
+  message: str.trim().min(1).max(300),
+  stack: str.max(1500).optional(),
+  detail: z
+    .record(str.regex(/^[a-zA-Z0-9_.-]{1,32}$/), clientDetailValue)
+    .refine((v) => Object.keys(v).length <= 8, '最多 8 个附加字段')
+    .optional(),
+})
 export const api = {
+  'logs/query': spec(
+    '按运维或游戏只读 Ed25519 签名分页查询脱敏服务日志',
+    obj({
+      role: z.enum(['ops', 'game']),
+      gameId: gameId.optional(),
+      query: logFilter.optional(),
+      issuedAt: int.positive(),
+      nonce: id,
+      signature: str.regex(/^[A-Za-z0-9+/]{86}==$/),
+    }),
+    obj({
+      entries: z.array(logEntry),
+      nextCursor: str.nullable(),
+      hasMore: bool,
+      truncated: bool,
+      serverTime: int,
+    }),
+    'signed',
+  ),
+  'logs/client': spec(
+    '已登录宿主或游戏 iframe 上报客户端诊断日志',
+    obj({
+      source: z.enum(['host', 'game']),
+      matchId: id.optional(),
+      route: str.max(120).optional(),
+      entries: z.array(clientLogItem).min(1).max(8),
+    }),
+    obj({ ok: z.literal(true), accepted: int, dropped: int }),
+    'member',
+  ),
   'games/sync': spec(
     '项目签名请求 check/status，独立审批签名 notify 仅唤醒单游戏队列',
     obj({

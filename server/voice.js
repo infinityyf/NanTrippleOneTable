@@ -94,7 +94,7 @@ export function allowance(db, daily, monthly) {
 
 // Two small, indexed reads per incoming packet validates publisher AND receivers.
 // The site and its single SQLite writer serialize the commit and this synchronous fanout.
-export function voiceRelay(db, { kbps, talkers = 3, rooms = 4, daily = 100, monthly = 1024 }, limit) {
+export function voiceRelay(db, { kbps, talkers = 3, rooms = 4, daily = 100, monthly = 1024 }, limit, logger) {
   const spend = allowance(db, daily, monthly)
   const enabled =
     [daily, monthly].every((n) => Number.isSafeInteger(n) && n >= 1 && n <= 1048576) &&
@@ -193,8 +193,20 @@ export function voiceRelay(db, { kbps, talkers = 3, rooms = 4, daily = 100, mont
     }
     return state
   }
+  let lastBudgetLog = 0
   function charge(bytes) {
     if (spend(bytes)) return true
+    const now = Date.now()
+    if (now - lastBudgetLog > 60000) {
+      lastBudgetLog = now
+      logger?.warn('voice', 'voice_budget_exhausted', {
+        scope: 'ops',
+        code: 'VOICE_BUDGET',
+        status: 4010,
+        msg: '语音流量配额耗尽，断开语音连接',
+        meta: { activeClients: server.clients.size },
+      })
+    }
     for (const client of server.clients) remove(client, 4010)
     return false
   }
@@ -281,7 +293,17 @@ export function voiceRelay(db, { kbps, talkers = 3, rooms = 4, daily = 100, mont
           (p) => p.uid === user && p.session === key && p.controller === controller,
         )
         if (!person) return remove(ws)
-        if (!group.size && groups.size >= rooms) return remove(ws, 4008)
+        if (!group.size && groups.size >= rooms) {
+          logger?.warn('voice', 'voice_room_limit', {
+            scope: 'ops',
+            matchId: match,
+            userId: user,
+            code: 'VOICE_ROOM_LIMIT',
+            status: 4008,
+            meta: { rooms },
+          })
+          return remove(ws, 4008)
+        }
         clearTimeout(timer)
         ws.controller = controller
         ws.seat = person.seat

@@ -1,4 +1,5 @@
 import { connect } from './sdk/client.js'
+import { createGameLogger } from './sdk/log.js'
 import host from '/config.js'
 
 export function el(tag, text, cls, fn) {
@@ -24,6 +25,7 @@ export function mount(draw) {
         try {
           await sdk.act(action, view.window, id)
         } catch (e) {
+          log.warn('act_failed', e, { window: view.window })
           try {
             await sdk.receipt(id)
           } catch {
@@ -44,11 +46,14 @@ export function mount(draw) {
             : winners.map((row) => nameOf(view, row.seat)).join('、') + ' · ' + best + ' 分'
         root.append(el('strong', '对局结束　' + caption))
       } else if (view.status === 'aborted') root.append(el('strong', '房主已结束对局'))
-      draw(root, view, act)
+      draw(root, view, act, log)
       if (view.status !== 'active') root.append(el('button', '返回房间', 'primary', () => sdk.back()))
     },
   })
+  const log = createGameLogger({ sdk, captureGlobal: true })
   sdk.connected.catch((e) => {
+    log.error('sdk_connect_failed', e, { kind: 'sdk' })
     info.textContent = e.message
   })
+  return { sdk, log }
 }

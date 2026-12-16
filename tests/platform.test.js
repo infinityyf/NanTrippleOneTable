@@ -76,7 +76,7 @@ test('跨站桌游平台 · HTTP 和 SQLite 集成', {skip: !existsSync('samples
           headers: { origin: app.origin, 'Content-Type': 'application/json' },
           body: '{}',
         })
-        assert.equal(r.status, s.access === 'publisher' ? 503 : 401, op)
+        assert.equal(r.status, ['publisher', 'signed'].includes(s.access) ? 503 : 401, op)
       }
     }
     const info = await (await fetch(app.origin + '/.well-known/nan-platform.json')).json()

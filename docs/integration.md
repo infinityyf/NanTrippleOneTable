@@ -170,3 +170,11 @@ view.me.id 是游戏内稳定代号。me.seat 从 1 开始，旁观者为 null�
 - 玩家主动点击真人头像时调用 `client.openPlayer(player.seat)`，返回 `{ok}`。宿主校验席位并展示资料卡，好友操作必须由用户在宿主内完成。
 - `client.getAvatar(player.seat)` 返回 `{png: ArrayBuffer | null}`。有图片时可用 `createImageBitmap(new Blob([png], {type:'image/png'}))` 解码到画布，渲染结束后关闭 bitmap。空图、超时、机器人或旧平台继续使用数值 avatar。按需读取，禁止逐帧请求。仅在本局使用，不向第三方发送。
 - 沿用旧包的游戏可以直接使用宿主面板。自己的棋盘头像要接入新方法才会显示上传图片。宿主已负责前台计时，游戏无需维护定时器、账号或数据库。
+
+## 通用日志框架 v1
+
+当 `discovery.logs.format === 1` 时，子游戏可将本工程内的 `sdk/log.js`（及类型 `sdk/log.d.ts`）与升级后的 `sdk/client.js` 一并打包，零额外依赖覆盖浏览器与规则两端（无构建静态页面可直接从 `/sdk/log.js` 导入）：
+
+- **浏览器侧**：`const log = createGameLogger({ sdk, captureGlobal: true })`。`debug` / `info` 留在浏览器控制台与本地环形缓冲，`warn` / `error` 经 `sdk.log()` 自动去重、节流并由宿主补齐权威 `matchId` 后上报平台。运维临时开启该游戏 `info` 追踪时，宿主通过 `onLogConfig` 自动下发切换。旧宿主下 `sdk.log()` / `sdk.reportError()` 静默返回 `{ ok: false }`。
+- **规则侧**：`const log = createRuleLogger()`（Starter 模板的 `runtime.js` 已自动创建并传入 `log`）。日志经 `process.stderr` 输出单行 `NAN_LOG {...}` 结构化帧，严禁写入 `process.stdout`。生产环境接收 `info` / `warn` / `error`，单次调用上限 8 条、实时流每局每分钟上限 30 条，崩溃或超时前的日志也可被保留；`debug` 仅在单机 `preview.js` 生效。
+- **隐私要求**：严禁在日志消息、附加字段或 `console.error` 中输出完整 `state`、未公开手牌或私密投影。

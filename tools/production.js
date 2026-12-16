@@ -26,17 +26,20 @@ const files = [
   'sdk/client.js',
   'sdk/client.d.ts',
   'sdk/driver.d.ts',
+  'sdk/log.js',
+  'sdk/log.d.ts',
   'sdk/resources.js',
   'sdk/resources.d.ts',
   'sdk/resource-pack.mjs',
   'sdk/cover.mjs',
-  ...'app catalog db lobby matches operations packages people preflight realtime rooms runtime schema seating security start sync voice'
+  ...'app catalog db lobby logger logs matches operations packages people preflight realtime rooms runtime schema seating security start sync voice'
     .split(' ')
     .map((x) => 'server/' + x + '.js'),
   ...'discovery.json openapi.json game.schema.json resources.schema.json release.schema.json resources.md integration.md voice.md boundaries.md game-updates.md'
     .split(' ')
     .map((x) => 'docs/' + x),
   'tools/admin.js',
+  'tools/logs.js',
   'tools/delivery/trust.js',
   'tools/delivery/channel.js',
   'tools/delivery/updater.js',
@@ -70,7 +73,7 @@ put(
     ...pkg,
     type: 'module',
     private: true,
-    scripts: { start: 'node server/start.js', platform: 'node tools/admin.js' },
+    scripts: { start: 'node server/start.js', platform: 'node tools/admin.js', logs: 'node tools/logs.js' },
   }) + '\n',
 )
 put(

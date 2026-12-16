@@ -1,0 +1,519 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { generateKeyPairSync, randomUUID, sign } from 'node:crypto'
+import { execFile, spawnSync } from 'node:child_process'
+import { promisify } from 'node:util'
+const execFileAsync = promisify(execFile)
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { platform } from '../server/app.js'
+import { createLogger, queryLogDir } from '../server/logger.js'
+import {
+  bindLogKey,
+  clearLogOverride,
+  listLogKeys,
+  logSignMessage,
+  revokeLogKey,
+  setLogOverride,
+} from '../server/logs.js'
+import { execute, stream } from '../server/runtime.js'
+import { bind, installSigned, packet } from '../server/packages.js'
+import { transition } from '../server/operations.js'
+import { verifyRelease } from '../server/preflight.js'
+import { createGameLogger, createRuleLogger } from '../sdk/log.js'
+import { remoteQuery } from '../tools/logs.js'
+
+const pair = () => generateKeyPairSync('ed25519')
+const pubPem = (k) => k.publicKey.export({ format: 'pem', type: 'spki' })
+const privPem = (k) => k.privateKey.export({ format: 'pem', type: 'pkcs8' })
+const signBytes = (k, bytes) => sign(null, Buffer.from(bytes), k.privateKey).toString('base64')
+
+function makeTemp(t, prefix = 'nan-logs-') {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+function makeClient(origin) {
+  let cookie = ''
+  return async (op, body) => {
+    const res = await fetch(origin + '/api/v1/' + op, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: {
+        ...(body === undefined ? {} : { 'content-type': 'application/json', origin }),
+        ...(cookie ? { cookie } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const setCookie = res.headers.get('set-cookie')
+    if (setCookie) cookie = setCookie.split(';')[0]
+    const data = await res.json()
+    return { status: res.status, data }
+  }
+}
+
+test('滚动 JSONL 存储、自动清理、敏感字段脱敏与多源分页查询', (t) => {
+  const dir = makeTemp(t)
+  const siteLog = createLogger({ source: 'site', dir, maxBytes: 1200, maxFiles: 3, stdout: false })
+  const delLog = createLogger({ source: 'delivery', dir, maxBytes: 1200, maxFiles: 3, stdout: false })
+  const baseTs = Date.now() - 5000
+  for (let i = 0; i < 25; i++) {
+    siteLog.warn('http', 'test_event', {
+      ts: baseTs + i * 10,
+      gameId: i % 2 === 0 ? 'alpha' : 'beta',
+      scope: i % 2 === 0 ? 'game' : 'ops',
+      msg: `line\nwith\x07control #${i}`,
+      meta: {
+        password: 'super-secret-password',
+        sessionToken: 'abc123',
+        hand: ['ace', 'king'],
+        state: { secret: true },
+        okField: 'visible-' + i,
+      },
+    })
+  }
+  delLog.info('delivery', 'delivery_online', {
+    ts: baseTs + 125,
+    gameId: 'alpha',
+    version: '1.0.0',
+    scope: 'game',
+    msg: '上线完成',
+  })
+
+  const siteFiles = readdirSync(dir).filter((f) => f.startsWith('site-'))
+  assert.ok(siteFiles.length <= 3, '旧分片应按 maxFiles 自动清理')
+
+  const merged = queryLogDir(dir, { order: 'asc', limit: 200 })
+  assert.ok(merged.entries.some((e) => e.source === 'site'))
+  assert.ok(merged.entries.some((e) => e.source === 'delivery'))
+
+  const sample = merged.entries.find((e) => e.event === 'test_event')
+  assert.ok(sample)
+  assert.equal(sample.msg.includes('\n'), false)
+  assert.equal(sample.meta.password, '[REDACTED]')
+  assert.equal(sample.meta.sessionToken, '[REDACTED]')
+  assert.equal(sample.meta.hand, '[REDACTED]')
+  assert.equal(sample.meta.state, '[REDACTED]')
+  assert.match(sample.meta.okField, /^visible-/)
+
+  // Cursor pagination yields distinct ordered entries with no overlap.
+  const page1 = queryLogDir(dir, { order: 'desc', limit: 4 })
+  assert.equal(page1.entries.length, 4)
+  assert.ok(page1.hasMore)
+  assert.ok(page1.nextCursor)
+  const page2 = queryLogDir(dir, { order: 'desc', limit: 4, cursor: page1.nextCursor })
+  assert.equal(page2.entries.length, 4)
+  const ids1 = new Set(page1.entries.map((e) => e.id))
+  for (const e of page2.entries) assert.equal(ids1.has(e.id), false)
+})
+
+test('规则子进程 NAN_LOG 结构化通道、崩溃保留、限流与慢规则告警', async () => {
+  const logger = createLogger({ source: 'site', dir: null, stdout: false, slowRuleMs: 15, slowFrameMs: 10 })
+  const ruleLogSrc = readFileSync('sdk/log.js', 'utf8')
+    .replaceAll('export function ', 'function ')
+
+  // 1. Structured NAN_LOG + per-call rate cap (max 8) + debug ignored in production
+  const okWorker = `
+    ${ruleLogSrc}
+    const log = createRuleLogger({ maxPerRun: 20 })
+    log.debug('hidden_debug', 'should not appear')
+    for (let i = 0; i < 10; i++) {
+      log.info('turn_trace', 'step ' + i, { idx: i, hand: 'secret-hand' })
+    }
+    const t0 = Date.now(); while (Date.now() - t0 < 25) {}
+    process.stdout.write(JSON.stringify({ state: { ok: 1 }, views: [{}, {}], out: {} }))
+  `
+  const out = await execute(
+    okWorker,
+    { op: 'setup', seats: [1], hostSeat: 1 },
+    { logger, context: { gameId: 'alpha', version: '1.0.0' } },
+  )
+  assert.deepEqual(out.state, { ok: 1 })
+
+  const ruleLogs = logger.query({ categories: ['rule'], order: 'asc', limit: 50 }).entries
+  const traces = ruleLogs.filter((e) => e.event === 'turn_trace')
+  assert.equal(traces.length, 8, '单次调用上限 8 条')
+  assert.equal(traces[0].gameId, 'alpha')
+  assert.equal(traces[0].scope, 'game')
+  assert.equal(traces[0].meta.hand, '[REDACTED]')
+  assert.equal(ruleLogs.some((e) => e.event === 'hidden_debug'), false, '生产规则进程忽略 debug')
+  assert.ok(ruleLogs.some((e) => e.event === 'rule_log_dropped'), '超限应折叠产生告警')
+  assert.ok(ruleLogs.some((e) => e.event === 'slow_rule'), '超阈值应产生慢规则告警')
+
+  // 2. Crash preserves prior NAN_LOG and bounded raw stderr
+  const crashWorker = `
+    process.stderr.write('NAN_LOG ' + JSON.stringify({ level: 'warn', event: 'before_crash', msg: 'about to die' }) + '\\n')
+    process.stderr.write('fatal stack line 1\\n')
+    process.exit(2)
+  `
+  await assert.rejects(
+    execute(crashWorker, { op: 'act', seats: [1], seat: 1 }, { logger, context: { gameId: 'alpha', version: '1.0.0' } }),
+    (e) => e.code === 'RULE_UNAVAILABLE',
+  )
+  const afterCrash = logger.query({ categories: ['rule'], order: 'asc', limit: 50 }).entries
+  assert.ok(afterCrash.some((e) => e.event === 'before_crash'))
+  const failed = afterCrash.find((e) => e.event === 'worker_failed' && e.code === 'RULE_EXIT')
+  assert.ok(failed)
+  assert.match(failed.meta.stderr, /fatal stack line 1/)
+
+  // 3. Realtime stream per-match 30/min cap
+  const streamLogger = createLogger({ source: 'site', dir: null, stdout: false, slowFrameMs: 5000 })
+  const streamWorker = `
+    globalThis.nanFrame = (req) => {
+      for (let i = 0; i < 6; i++) {
+        process.stderr.write('NAN_LOG ' + JSON.stringify({ level: 'info', event: 'tick_log', msg: 'f' + i }) + '\\n')
+      }
+      return { state: req.state ?? {}, views: [{}, {}], out: {} }
+    }
+  `
+  const handle = stream(streamWorker, {
+    logger: streamLogger,
+    context: { gameId: 'alpha', version: '1.0.0', matchId: 'm-1' },
+  })
+  try {
+    for (let i = 0; i < 6; i++) {
+      await handle.run({ op: 'frame', seats: [1], state: {}, inputs: [], now: Date.now() })
+    }
+    await new Promise((r) => setTimeout(r, 40))
+  } finally {
+    handle.close()
+  }
+  const streamEntries = streamLogger.query({ categories: ['rule'], order: 'asc', limit: 100 }).entries
+  assert.equal(streamEntries.filter((e) => e.event === 'tick_log').length, 30, '实时流每局每分钟上限 30 条')
+  assert.ok(streamEntries.some((e) => e.event === 'rule_log_dropped'))
+})
+
+test('分层 Ed25519 远程拉取、跨游戏隔离、客户端上报、动态 info 开关与 CLI 端到端', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'nan-logs-'))
+  const opsKey = pair()
+  const alphaLogKey = pair()
+  const alphaPubKey = pair()
+  const betaLogKey = pair()
+  const strangerKey = pair()
+
+  // 1. Default fail-closed returns 503 LOGS_DISABLED
+  const closedApp = platform({ path: ':memory:', port: 16201, gamePort: 16202 })
+  await closedApp.start()
+  let app
+  t.after(async () => {
+    await app?.close()
+    await closedApp.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const closedDiscovery = await (await fetch(closedApp.origin + '/.well-known/nan-platform.json')).json()
+  assert.equal(closedDiscovery.logs.format, 1)
+  assert.equal(closedDiscovery.logs.enabled, false)
+  const closedRes = await fetch(closedApp.origin + '/api/v1/logs/query', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: closedApp.origin },
+    body: '{}',
+  })
+  assert.equal(closedRes.status, 503)
+  assert.equal((await closedRes.json()).error.code, 'LOGS_DISABLED')
+
+  // 2. Enabled platform with ops key + game pull
+  const dbPath = join(dir, 'table.sqlite')
+  app = platform({
+    path: dbPath,
+    port: 16211,
+    gamePort: 16212,
+    logs: { opsKey: pubPem(opsKey), gamePull: true, logger: { stdout: false } },
+  })
+  await app.start()
+
+  // Install a tiny signed game "alpha" so we can create a real match for client log verification
+  bind(app.db, 'alpha', pubPem(alphaPubKey))
+  const alphaPkg = packet.parse({
+    format: 1,
+    manifest: { id: 'alpha', version: '1.0.0', name: 'Alpha', description: 'test', genre: 'test', driver: 'alpha', sdk: 1 },
+    files: { 'index.html': '<html></html>', 'client.js': 'void 0' },
+    contract: { min: 1, max: 2, view: { type: 'object' }, action: { type: 'object' } },
+    worker: `const n = globalThis.nanInput.seats.length + 1; process.stdout.write(JSON.stringify({ state: { n }, views: Array.from({ length: n }, () => ({})), out: {} }))`,
+    compatibility: { saveSchema: 1, reads: [1] },
+  })
+  const pkgBytes = Buffer.from(JSON.stringify(alphaPkg))
+  installSigned(app.db, 'alpha', pkgBytes, signBytes(alphaPubKey, pkgBytes))
+  await verifyRelease(app.db, 'alpha', '1.0.0', { gameOrigin: app.gameOrigin })
+  transition(app.db, 'alpha', 'promote', { version: '1.0.0', revision: 0, request: 'open-alpha' })
+
+  // Bind dedicated read-only log keys for alpha and beta
+  bindLogKey(app.db, 'alpha', pubPem(alphaLogKey))
+  bindLogKey(app.db, 'beta', pubPem(betaLogKey))
+  assert.equal(listLogKeys(app.db).length, 2)
+
+  // Verify /sdk/log.js is served on both site and game host
+  const siteSdk = await fetch(app.origin + '/sdk/log.js')
+  assert.equal(siteSdk.status, 200)
+  await siteSdk.text()
+  const gameSdk = await fetch(app.gameOrigin + '/sdk/log.js')
+  assert.equal(gameSdk.status, 200)
+  await gameSdk.text()
+
+  // Register two users, Alice creates a room & starts an alpha match, Bob is an outsider
+  const alice = makeClient(app.origin)
+  const bob = makeClient(app.origin)
+  assert.equal((await alice('register', { login: 'alice1', password: 'password123', name: 'Alice' })).status, 200)
+  assert.equal((await bob('register', { login: 'bob1', password: 'password123', name: 'Bob' })).status, 200)
+  const created = await alice('rooms/create', { game: { id: 'alpha', version: '1.0.0' } })
+  assert.equal(created.status, 200)
+  const state = await alice('state')
+  const started = await alice('rooms/start', { roomId: created.data.roomId, revision: state.data.room.revision })
+  assert.equal(started.status, 200)
+  const matchId = started.data.matchId
+
+  // Anonymous client log rejected 401
+  const anonRes = await fetch(app.origin + '/api/v1/logs/client', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: app.origin },
+    body: JSON.stringify({ source: 'host', entries: [{ level: 'error', kind: 'error', message: 'nope' }] }),
+  })
+  assert.equal(anonRes.status, 401)
+  await anonRes.json()
+
+  // Outsider Bob cannot forge game logs for Alice's match
+  const spoof = await bob('logs/client', {
+    source: 'game',
+    matchId,
+    entries: [{ level: 'error', kind: 'render', message: 'forged' }],
+  })
+  assert.equal(spoof.status, 403)
+
+  // Alice sends warn + info before info override: warn accepted, info dropped
+  const c1 = await alice('logs/client', {
+    source: 'game',
+    matchId,
+    entries: [
+      { level: 'warn', kind: 'render', event: 'atlas_miss', message: '贴图缺失', detail: { sprite: 'hero' } },
+      { level: 'info', kind: 'custom', event: 'trace_step', message: '默认应被忽略' },
+    ],
+  })
+  assert.equal(c1.status, 200)
+  assert.deepEqual(c1.data, { ok: true, accepted: 1, dropped: 1 })
+
+  // Enable temporary info override for alpha -> /config.json reflects it and info is accepted
+  setLogOverride(app.db, 'alpha', 'info', 10)
+  const cfg1 = await (await fetch(app.origin + '/config.json')).json()
+  assert.deepEqual(cfg1.infoGames, ['alpha'])
+  const c2 = await alice('logs/client', {
+    source: 'game',
+    matchId,
+    entries: [{ level: 'info', kind: 'custom', event: 'trace_enabled', message: '临时 info 生效' }],
+  })
+  assert.deepEqual(c2.data, { ok: true, accepted: 1, dropped: 0 })
+
+  // Clear override -> info dropped again
+  clearLogOverride(app.db, 'alpha')
+  const cfg2 = await (await fetch(app.origin + '/config.json')).json()
+  assert.deepEqual(cfg2.infoGames, [])
+  const c3 = await alice('logs/client', {
+    source: 'game',
+    matchId,
+    entries: [{ level: 'info', kind: 'custom', event: 'trace_off', message: '关闭后丢弃' }],
+  })
+  assert.deepEqual(c3.data, { ok: true, accepted: 0, dropped: 1 })
+
+  // Inject an ops-only entry and a beta game entry to test strict isolation
+  app.logger.error('rule', 'beta_crash', { scope: 'game', gameId: 'beta', version: '1.0.0', msg: 'beta only' })
+
+  // Ops pulls all categories and sees userId on HTTP logs
+  const opsOut = await remoteQuery({
+    origin: app.origin,
+    keyPem: privPem(opsKey),
+    role: 'ops',
+    query: { limit: 100 },
+  })
+  assert.ok(opsOut.entries.some((e) => e.cat === 'http' && e.userId))
+  assert.ok(opsOut.entries.some((e) => e.gameId === 'alpha' && e.cat === 'client'))
+  assert.ok(opsOut.entries.some((e) => e.gameId === 'beta' && e.cat === 'rule'))
+
+  // Alpha pulls with dedicated read-only log key: ONLY alpha + safe categories, NO beta/http/userId
+  const alphaOut = await remoteQuery({
+    origin: app.origin,
+    keyPem: privPem(alphaLogKey),
+    role: 'game',
+    gameId: 'alpha',
+    query: { limit: 100 },
+  })
+  assert.ok(alphaOut.entries.length >= 2)
+  for (const e of alphaOut.entries) {
+    assert.equal(e.gameId, 'alpha')
+    assert.ok(['rule', 'bot', 'delivery', 'client'].includes(e.cat))
+    assert.equal(e.userId, undefined)
+    assert.equal(e.roomId, undefined)
+    assert.equal(e.reqId, undefined)
+  }
+  assert.ok(alphaOut.entries.some((e) => e.msg === '贴图缺失'))
+  assert.ok(alphaOut.entries.some((e) => e.msg === '临时 info 生效'))
+
+  // Alpha can also pull with existing publisher_keys
+  const alphaByPub = await remoteQuery({
+    origin: app.origin,
+    keyPem: privPem(alphaPubKey),
+    role: 'game',
+    gameId: 'alpha',
+    query: { limit: 10 },
+  })
+  assert.ok(alphaByPub.entries.length >= 1)
+
+  // Beta key cannot pull alpha logs
+  await assert.rejects(
+    remoteQuery({ origin: app.origin, keyPem: privPem(betaLogKey), role: 'game', gameId: 'alpha' }),
+    (e) => e.status === 403 && e.code === 'BAD_SIGNATURE',
+  )
+
+  // Replay protection (same nonce rejected 409) and expired timestamp rejected 403
+  const nonce = randomUUID()
+  const now = Date.now()
+  const payload = { role: 'ops', query: { limit: 5 }, issuedAt: now, nonce }
+  const sig = signBytes(opsKey, logSignMessage(app.origin, payload))
+  const first = await fetch(app.origin + '/api/v1/logs/query', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: app.origin },
+    body: JSON.stringify({ ...payload, signature: sig }),
+  })
+  assert.equal(first.status, 200)
+  await first.json()
+  const replay = await fetch(app.origin + '/api/v1/logs/query', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: app.origin },
+    body: JSON.stringify({ ...payload, signature: sig }),
+  })
+  assert.equal(replay.status, 409)
+  await replay.json()
+
+  const stalePayload = { role: 'ops', query: {}, issuedAt: now - 300000, nonce: randomUUID() }
+  const staleRes = await fetch(app.origin + '/api/v1/logs/query', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: app.origin },
+    body: JSON.stringify({ ...stalePayload, signature: signBytes(opsKey, logSignMessage(app.origin, stalePayload)) }),
+  })
+  assert.equal(staleRes.status, 403)
+  await staleRes.json()
+
+  // Revoke alpha dedicated log key -> dedicated key stops working immediately
+  revokeLogKey(app.db, 'alpha')
+  await assert.rejects(
+    remoteQuery({ origin: app.origin, keyPem: privPem(alphaLogKey), role: 'game', gameId: 'alpha' }),
+    (e) => e.status === 403,
+  )
+
+  // Stranger key rejected 403
+  await assert.rejects(
+    remoteQuery({ origin: app.origin, keyPem: privPem(strangerKey), role: 'ops' }),
+    (e) => e.status === 403,
+  )
+
+  // CLI end-to-end: keygen + pull + local
+  const keyDir = join(dir, 'cli-keys')
+  const gen = spawnSync(process.execPath, ['tools/logs.js', 'keygen', keyDir], { encoding: 'utf8' })
+  assert.equal(gen.status, 0, gen.stderr)
+  bindLogKey(app.db, 'beta', readFileSync(join(keyDir, 'public.pem'), 'utf8'))
+
+  const cliPull = await execFileAsync(
+    process.execPath,
+    [
+      'tools/logs.js',
+      'pull',
+      '--origin',
+      app.origin,
+      '--key',
+      join(keyDir, 'private.pem'),
+      '--role',
+      'game',
+      '--game',
+      'beta',
+      '--format',
+      'jsonl',
+    ],
+    { encoding: 'utf8' },
+  )
+  const pulledLines = cliPull.stdout.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  assert.equal(pulledLines.length, 1)
+  assert.equal(pulledLines[0].event, 'beta_crash')
+
+  const cliLocal = spawnSync(
+    process.execPath,
+    ['tools/logs.js', 'local', '--dir', app.logger.dir, '--game', 'beta', '--format', 'jsonl'],
+    { encoding: 'utf8' },
+  )
+  assert.equal(cliLocal.status, 0, cliLocal.stderr)
+  assert.match(cliLocal.stdout, /beta_crash/)
+})
+
+test('子游戏通用 SDK（sdk/log.js）行为、去重限流、动态级别及 Starter 同步一致性', async (t) => {
+  // 1. Starter SDK files must be byte-for-byte identical to root sdk/
+  const kit = '.agents/skills/nan-tabletop-integration/'
+  for (const name of ['client.js', 'client.d.ts', 'driver.d.ts', 'log.js', 'log.d.ts']) {
+    assert.deepEqual(
+      readFileSync(join(kit, 'assets/starter/sdk', name)),
+      readFileSync(join('sdk', name)),
+      `Starter sdk/${name} 与根 sdk/${name} 必须逐字节一致`,
+    )
+  }
+
+  // 2. Browser logger: local ring buffer, dedupe, throttle, redaction, dynamic remoteLevel
+  const sent = []
+  let configListener = null
+  const fakeSdk = {
+    log: async (entry) => {
+      sent.push(entry)
+      return { ok: true }
+    },
+    onLogConfig: (fn) => {
+      configListener = fn
+      return () => (configListener = null)
+    },
+  }
+  const log = createGameLogger({
+    sdk: fakeSdk,
+    level: 'info',
+    remoteLevel: 'warn',
+    console: false,
+    bufferSize: 5,
+    maxRemotePerMin: 3,
+  })
+  log.info('boot', 'started', { token: 'secret-tok', ok: 1 })
+  assert.equal(sent.length, 0, '默认 info 不上传服务端')
+  assert.equal(log.history()[0].detail.token, '[REDACTED]')
+
+  log.warn('miss', 'missing sprite')
+  log.warn('miss', 'missing sprite') // deduped within 60s
+  assert.equal(sent.length, 1, '同内容 60 秒内去重')
+
+  // Host dynamically promotes remoteLevel to 'info'
+  configListener({ remoteLevel: 'info' })
+  log.info('trace_a', 'now uploaded')
+  log.info('trace_b', 'also uploaded')
+  log.info('trace_c', 'throttled by maxRemotePerMin=3')
+  assert.equal(sent.length, 3, '受每分钟远端限流约束')
+
+  // Ring buffer bounded to 5
+  assert.equal(log.history().length, 5)
+  assert.equal(log.exportJsonl().split('\n').length, 5)
+  log.dispose()
+
+  // 3. Rule logger sink + redaction + per-run cap
+  const frames = []
+  const rlog = createRuleLogger({ level: 'info', maxPerRun: 2, sink: (f) => frames.push(f) })
+  rlog.debug('skip', 'nope')
+  rlog.info('ev1', 'first', { cards: [1, 2], turn: 1 })
+  rlog.warn('ev2', 'second')
+  rlog.error('ev3', 'over cap')
+  assert.equal(frames.length, 2)
+  assert.equal(frames[0].meta.cards, '[REDACTED]')
+  assert.equal(frames[0].meta.turn, 1)
+
+  // 4. new-game.mjs starter template passes static checker
+  const dir = makeTemp(t, 'nan-starter-log-')
+  const gameDir = join(dir, 'demo-log-game')
+  const created = spawnSync(process.execPath, [join(kit, 'scripts/new-game.mjs'), gameDir, 'demo-log-game'], {
+    encoding: 'utf8',
+  })
+  assert.equal(created.status, 0, created.stderr)
+  // Static check in starter directory (check.mjs checks imports including sdk/log.js)
+  const check = spawnSync(process.execPath, [join(kit, 'scripts/check.mjs'), gameDir, 'demo-log-game', 'static'], {
+    encoding: 'utf8',
+  })
+  assert.equal(check.status, 0, check.stderr)
+})

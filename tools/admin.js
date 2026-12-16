@@ -5,6 +5,7 @@ import { openStore } from '../server/db.js'
 import { stageWeb } from '../server/catalog.js'
 import { bind, installSigned, loadPacket } from '../server/packages.js'
 import { advance, plan, transition, record, siteMaintenance, cancelGamePlan } from '../server/operations.js'
+import { bindLogKey, revokeLogKey, listLogKeys, setLogOverride, clearLogOverride } from '../server/logs.js'
 import { verifyRelease } from '../server/preflight.js'
 const [op, id, ver, arg1, arg2, arg3] = process.argv.slice(2)
 const reviewed = process.argv.includes('--reviewed')
@@ -49,6 +50,18 @@ try {
     console.log('完成备份 ' + id)
   } else if (op === 'list') {
     console.table(db.all('SELECT game,version,active FROM releases'))
+  } else if (op === 'log-bind') {
+    if (!id || !ver) throw Error('用法: node tools/admin.js log-bind <gameId> <public.pem>')
+    emit(bindLogKey(db, id, readFileSync(ver, 'utf8')))
+  } else if (op === 'log-revoke') {
+    if (!id) throw Error('用法: node tools/admin.js log-revoke <gameId>')
+    emit(revokeLogKey(db, id))
+  } else if (op === 'log-keys') {
+    console.table(listLogKeys(db))
+  } else if (op === 'log-level') {
+    if (!id || !ver) throw Error('用法: node tools/admin.js log-level <gameId> <info|warn|clear> [minutes]')
+    if (ver === 'clear') emit(clearLogOverride(db, id))
+    else emit(setLogOverride(db, id, ver, arg1 ? Number(arg1) : 60))
   } else if (op === 'stage-web') {
     if (arg3 !== '--reviewed') throw Error('请先核对 main 上的 CI 网页候选及授权')
     const staged = stageWeb(db, id, ver, arg1, loadPacket(arg2))

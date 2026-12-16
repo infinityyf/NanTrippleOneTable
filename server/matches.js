@@ -430,7 +430,7 @@ export function matchCall({ db, op, b, user, key, now, room, notify, compute, pr
 
 // A persisted ticket is consumed once. Never hold SQLite locks during a worker call.
 // Bound both process fan-out and polling. A broken strategy backs off independently.
-export function scheduleBots(db, transact, batch) {
+export function scheduleBots(db, transact, batch, logger) {
   const busy = new Map()
   // A game has four rule slots. Keep at least two available for interactive requests.
   const perGame = new Map()
@@ -452,13 +452,26 @@ export function scheduleBots(db, transact, batch) {
         job.seat,
         job.ticket,
       )
-      if (result.changes && !job.failures) console.warn('bot paused', job.game, e.code ?? 'RULE_UNAVAILABLE')
+      if (result.changes && !job.failures) {
+        if (logger) {
+          logger.warn('bot', 'bot_paused', {
+            scope: 'game',
+            gameId: job.game,
+            version: job.version,
+            matchId: job.match,
+            op: 'bot',
+            code: e.code ?? 'RULE_UNAVAILABLE',
+            msg: '机器人执行失败，进入退避重试',
+            meta: { seat: job.seat },
+          })
+        } else console.warn('bot paused', job.game, e.code ?? 'RULE_UNAVAILABLE')
+      }
     }
   }
   const tick = () => {
     if (busy.size >= 8) return
     const due = db.all(
-      'SELECT b.match,b.seat,b.ticket,b.failures,m.game FROM match_bots b JOIN matches m ON b.match=m.id JOIN rooms r ON r.id=m.room WHERE b.due<=? AND r.last_activity>? ORDER BY b.due LIMIT 128',
+      'SELECT b.match,b.seat,b.ticket,b.failures,m.game,m.version FROM match_bots b JOIN matches m ON b.match=m.id JOIN rooms r ON r.id=m.room WHERE b.due<=? AND r.last_activity>? ORDER BY b.due LIMIT 128',
       Date.now(),
       Date.now() - IDLE_MS,
     )
@@ -469,7 +482,18 @@ export function scheduleBots(db, transact, batch) {
       busy.set(
         job.match,
         run(job)
-          .catch(() => console.warn('bot retry could not be saved', job.game))
+          .catch((err) => {
+            if (logger) {
+              logger.warn('bot', 'bot_retry_error', {
+                scope: 'game',
+                gameId: job.game,
+                version: job.version,
+                matchId: job.match,
+                code: err?.code ?? 'BOT_RETRY',
+                msg: '机器人重试状态写回失败',
+              })
+            } else console.warn('bot retry could not be saved', job.game)
+          })
           .finally(() => {
             busy.delete(job.match)
             const left = perGame.get(job.game) - 1

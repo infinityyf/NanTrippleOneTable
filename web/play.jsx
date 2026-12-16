@@ -17,6 +17,7 @@ export function Play({ matchId }) {
   const [view, setView] = useState(),
     [enabled, setEnabled] = useState(false),
     [url, setURL] = useState(),
+    [logCfg, setLogCfg] = useState({ logLevel: 'warn', infoGames: [] }),
     [status, setStatus] = useState('正在恢复对局…'),
     [notice, setNotice] = useState(''),
     [online, setOnline] = useState(false)
@@ -202,6 +203,10 @@ export function Play({ matchId }) {
         if (closed) return
         setEnabled(!!config.voice)
         setURL(config.gameOrigin)
+        setLogCfg({
+          logLevel: config.logLevel === 'info' ? 'info' : 'warn',
+          infoGames: Array.isArray(config.infoGames) ? config.infoGames : [],
+        })
       } catch {
         if (!closed) {
           setStatus('正在重新连接游戏服务…')
@@ -288,10 +293,27 @@ export function Play({ matchId }) {
   const safe = src && new URL(src).origin !== location.origin
   const latest = useRef()
   latest.current = view
+  const remoteLevel =
+    logCfg.logLevel === 'info' || (view?.gameId && logCfg.infoGames.includes(view.gameId)) ? 'info' : 'warn'
+  const remoteLevelRef = useRef(remoteLevel)
+  remoteLevelRef.current = remoteLevel
+  const logWindow = useRef([])
   useEffect(() => {
     if (!safe) return
     const origin = new URL(src).origin
-    const timer = setTimeout(() => setStatus('游戏响应超时，可刷新或返回房间'), 12000)
+    const timer = setTimeout(() => {
+      setStatus('游戏响应超时，可刷新或返回房间')
+      call(
+        'logs/client',
+        {
+          source: 'host',
+          matchId,
+          route: '/play',
+          entries: [{ level: 'warn', kind: 'sdk', code: 'IFRAME_TIMEOUT', message: '游戏页面握手超时' }],
+        },
+        { keepalive: true },
+      ).catch(() => {})
+    }, 12000)
     const hello = (e) => {
       if (
         e.source !== frame.current?.contentWindow ||
@@ -308,6 +330,7 @@ export function Play({ matchId }) {
       port.current = link
       e.source.postMessage({ type: 'nan.connect', sdk: 1 }, origin, [channel.port2])
       link.postMessage({ type: 'view', view: latest.current })
+      link.postMessage({ type: 'logConfig', config: { remoteLevel: remoteLevelRef.current } })
       link.postMessage({
         type: 'status',
         online: navigator.onLine && (subscribed.current || !latest.current.game.realtime),
@@ -316,6 +339,44 @@ export function Play({ matchId }) {
       link.onmessage = async ({ data }) => {
         if (!data || typeof data.id !== 'string' || link !== port.current) return
         const { id, method, body } = data
+        if (method === 'log') {
+          const now = Date.now()
+          const hits = logWindow.current.filter((t) => now - t < 60000)
+          if (hits.length >= 15 || !body || typeof body !== 'object') {
+            logWindow.current = hits
+            return link.postMessage({ type: 'reply', id, result: { ok: false } })
+          }
+          const level = ['info', 'warn', 'error'].includes(body.level) ? body.level : 'error'
+          if (level === 'info' && remoteLevelRef.current !== 'info')
+            return link.postMessage({ type: 'reply', id, result: { ok: false } })
+          hits.push(now)
+          logWindow.current = hits
+          const kind = ['error', 'unhandledrejection', 'sdk', 'network', 'render', 'custom'].includes(body.kind)
+            ? body.kind
+            : 'custom'
+          const message = String(body.message || 'Client log').trim().slice(0, 300)
+          const entry = {
+            level,
+            kind,
+            message: message || 'Client log',
+            ...(typeof body.event === 'string' && /^[a-zA-Z0-9_.-]{1,48}$/.test(body.event)
+              ? { event: body.event }
+              : {}),
+            ...(typeof body.code === 'string' && /^[A-Z0-9_.-]{1,48}$/.test(body.code)
+              ? { code: body.code }
+              : {}),
+            ...(typeof body.stack === 'string' && body.stack ? { stack: body.stack.slice(0, 1500) } : {}),
+            ...(body.detail && typeof body.detail === 'object' ? { detail: body.detail } : {}),
+          }
+          call('logs/client', { source: 'game', matchId, route: '/play', entries: [entry] }, { keepalive: true })
+            .then(() => {
+              if (link === port.current) link.postMessage({ type: 'reply', id, result: { ok: true } })
+            })
+            .catch(() => {
+              if (link === port.current) link.postMessage({ type: 'reply', id, result: { ok: false } })
+            })
+          return
+        }
         if(method==='openPlayer'||method==='getAvatar'){
           const seat=body?.seat
           const player=latest.current?.players.find(p=>p.seat===seat&&!p.bot)
@@ -377,6 +438,9 @@ export function Play({ matchId }) {
   useEffect(() => {
     port.current?.postMessage({ type: 'status', online })
   }, [online])
+  useEffect(() => {
+    port.current?.postMessage({ type: 'logConfig', config: { remoteLevel } })
+  }, [remoteLevel])
   return (
     <main class="play">
       <header>

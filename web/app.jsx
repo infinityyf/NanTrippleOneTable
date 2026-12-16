@@ -1147,4 +1147,46 @@ function Account({ data, me, note, mutate, logout }) {
   )
 }
 const matchId = location.pathname.split('/play/')[1]
+{
+  const sent = []
+  const seen = new Map()
+  const reportHostError = (kind, message, stack) => {
+    const now = Date.now()
+    while (sent.length && now - sent[0] >= 30000) sent.shift()
+    if (sent.length >= 5) return
+    const text = String(message || 'Host error').trim().slice(0, 300) || 'Host error'
+    const key = kind + '|' + text
+    if (now - (seen.get(key) ?? 0) < 60000) return
+    seen.set(key, now)
+    sent.push(now)
+    call(
+      'logs/client',
+      {
+        source: 'host',
+        ...(matchId ? { matchId } : {}),
+        route: (location.pathname + location.hash).slice(0, 120),
+        entries: [
+          {
+            level: 'error',
+            kind,
+            message: text,
+            ...(stack ? { stack: String(stack).slice(0, 1500) } : {}),
+          },
+        ],
+      },
+      { keepalive: true },
+    ).catch(() => {})
+  }
+  window.addEventListener('error', (ev) => {
+    reportHostError('error', ev.error?.message || ev.message, ev.error?.stack)
+  })
+  window.addEventListener('unhandledrejection', (ev) => {
+    const reason = ev.reason
+    reportHostError(
+      'unhandledrejection',
+      reason instanceof Error ? reason.message : String(reason || 'Unhandled rejection'),
+      reason instanceof Error ? reason.stack : undefined,
+    )
+  })
+}
 render(matchId ? <Play matchId={matchId} /> : <App />, document.getElementById('app'))

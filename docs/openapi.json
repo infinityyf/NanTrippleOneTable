@@ -6,6 +6,96 @@
     "description": "浏览器平台宿主使用同源会话。游戏前端通过 sdk/client.js 请求宿主。POST 必须携带匹配的 Origin。"
   },
   "paths": {
+    "/api/v1/logs/query": {
+      "post": {
+        "operationId": "logs_query",
+        "summary": "按运维或游戏只读 Ed25519 签名分页查询脱敏服务日志",
+        "tags": [
+          "logs"
+        ],
+        "x-access": "signed",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/logs_queryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/logs_queryResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求失败，参见 error.code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/logs/client": {
+      "post": {
+        "operationId": "logs_client",
+        "summary": "已登录宿主或游戏 iframe 上报客户端诊断日志",
+        "tags": [
+          "logs"
+        ],
+        "x-access": "member",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/logs_clientRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/logs_clientResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求失败，参见 error.code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/games/sync": {
       "post": {
         "operationId": "games_sync",
@@ -2229,6 +2319,405 @@
           "canAct",
           "data",
           "results"
+        ],
+        "additionalProperties": false
+      },
+      "logs_queryRequest": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "ops",
+              "game"
+            ]
+          },
+          "gameId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,39}$"
+          },
+          "query": {
+            "type": "object",
+            "properties": {
+              "since": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "until": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "levels": {
+                "minItems": 1,
+                "maxItems": 4,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "debug",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                }
+              },
+              "categories": {
+                "minItems": 1,
+                "maxItems": 9,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "system",
+                    "http",
+                    "ws",
+                    "voice",
+                    "rule",
+                    "bot",
+                    "room",
+                    "delivery",
+                    "client"
+                  ]
+                }
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "site",
+                  "delivery"
+                ]
+              },
+              "gameId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,39}$"
+              },
+              "version": {
+                "type": "string",
+                "pattern": "^\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}$"
+              },
+              "matchId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "code": {
+                "type": "string",
+                "pattern": "^[A-Z0-9_.-]{1,64}$"
+              },
+              "event": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+              },
+              "search": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "order": {
+                "type": "string",
+                "enum": [
+                  "asc",
+                  "desc"
+                ]
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "cursor": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,180}$"
+              }
+            },
+            "additionalProperties": false
+          },
+          "issuedAt": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "nonce": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "signature": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9+/]{86}==$"
+          }
+        },
+        "required": [
+          "role",
+          "issuedAt",
+          "nonce",
+          "signature"
+        ],
+        "additionalProperties": false
+      },
+      "logs_queryResponse": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ts": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "id": {
+                  "type": "string"
+                },
+                "level": {
+                  "type": "string",
+                  "enum": [
+                    "debug",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                "cat": {
+                  "type": "string",
+                  "enum": [
+                    "system",
+                    "http",
+                    "ws",
+                    "voice",
+                    "rule",
+                    "bot",
+                    "room",
+                    "delivery",
+                    "client"
+                  ]
+                },
+                "event": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "site",
+                    "delivery"
+                  ]
+                },
+                "scope": {
+                  "type": "string",
+                  "enum": [
+                    "ops",
+                    "game"
+                  ]
+                },
+                "gameId": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "matchId": {
+                  "type": "string"
+                },
+                "op": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "ms": {
+                  "type": "number"
+                },
+                "reqId": {
+                  "type": "string"
+                },
+                "userId": {
+                  "type": "string"
+                },
+                "roomId": {
+                  "type": "string"
+                },
+                "msg": {
+                  "type": "string"
+                },
+                "meta": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                }
+              },
+              "required": [
+                "ts",
+                "id",
+                "level",
+                "cat",
+                "event",
+                "source"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "serverTime": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "entries",
+          "nextCursor",
+          "hasMore",
+          "truncated",
+          "serverTime"
+        ],
+        "additionalProperties": false
+      },
+      "logs_clientRequest": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "host",
+              "game"
+            ]
+          },
+          "matchId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "route": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "entries": {
+            "minItems": 1,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "type": "string",
+                  "enum": [
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "error",
+                    "unhandledrejection",
+                    "sdk",
+                    "network",
+                    "render",
+                    "custom"
+                  ]
+                },
+                "event": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_.-]{1,48}$"
+                },
+                "code": {
+                  "type": "string",
+                  "pattern": "^[A-Z0-9_.-]{1,48}$"
+                },
+                "message": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                },
+                "stack": {
+                  "type": "string",
+                  "maxLength": 1500
+                },
+                "detail": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_.-]{1,32}$"
+                  },
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 120
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "level",
+                "kind",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "source",
+          "entries"
+        ],
+        "additionalProperties": false
+      },
+      "logs_clientResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "accepted": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "dropped": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "ok",
+          "accepted",
+          "dropped"
         ],
         "additionalProperties": false
       },

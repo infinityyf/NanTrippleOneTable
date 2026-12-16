@@ -1,7 +1,9 @@
 import { gzipSync } from 'node:zlib'
-import { hash } from './security.js'
+import { hash, uid } from './security.js'
 import { advance } from './operations.js'
 import { publisherRequest } from './sync.js'
+import { createLogger } from './logger.js'
+import { querySignedLogs, ingestClientLog, activeInfoGames, parseEd25519PublicKey } from './logs.js'
 import { resourceView, sendResource, route as resourceRoute, immutable } from '../sdk/resource-pack.mjs'
 import { createServer } from 'node:http'
 import { readFileSync, existsSync } from 'node:fs'
@@ -76,26 +78,47 @@ async function readBody(req, limitBytes) {
     throw new Problem(400, 'BAD_JSON', 'JSON 格式错误')
   }
 }
-function fail(res, e) {
-  if (e instanceof ZodError)
+function fail(res, e, logger, ctx) {
+  if (e instanceof ZodError) {
+    ctx.code = 'INVALID'
+    ctx.status = 400
     return json(res, 400, {
       error: { code: 'INVALID', message: '请检查输入格式', fields: e.issues.map((i) => i.path.join('.')) },
     })
-  if (e instanceof Problem) return json(res, e.status, { error: { code: e.code, message: e.message } })
-  console.error(
-    e.name,
-    e.code ?? 'INTERNAL',
-    e.stack
-      ?.split('\n')
-      .filter((s) => s.startsWith('    at '))
-      .slice(0, 4),
-  )
+  }
+  if (e instanceof Problem) {
+    ctx.code = e.code
+    ctx.status = e.status
+    return json(res, e.status, { error: { code: e.code, message: e.message } })
+  }
+  ctx.code = e.code ?? 'INTERNAL'
+  ctx.status = 500
+  const stack = e.stack
+    ?.split('\n')
+    .filter((s) => s.startsWith('    at '))
+    .slice(0, 6)
+  if (logger) {
+    logger.error('http', 'internal_error', {
+      scope: 'ops',
+      op: ctx.op || undefined,
+      code: ctx.code,
+      status: 500,
+      reqId: ctx.reqId,
+      userId: ctx.user,
+      msg: e.name + ': ' + (e.message || 'internal error'),
+      meta: { name: e.name, stack },
+    })
+  } else {
+    console.error(e.name, e.code ?? 'INTERNAL', stack?.slice(0, 4))
+  }
   json(res, 500, { error: { code: 'INTERNAL', message: '服务暂时不可用' } })
 }
 export function platform({
   path,
   delivery = process.env.NAN_DELIVERY === '1',
   runtime,
+  logger: injectedLogger,
+  logs = {},
   voice = {
     daily: Number(process.env.NAN_VOICE_DAY_MIB ?? 100),
     monthly: Number(process.env.NAN_VOICE_MONTH_MIB ?? 1024),
@@ -110,7 +133,20 @@ export function platform({
 } = {}) {
   const assets=publicAssets()
   const db = openStore(path)
-  const transact = createRuntime(db, runtime)
+  const dbPath = path ?? process.env.NAN_DB ?? join(root, 'data/platform.sqlite')
+  const logger = injectedLogger ?? createLogger({ source: 'site', dbPath, ...(logs.logger ?? {}) })
+  const opsKeyPem =
+    logs.opsKey !== undefined
+      ? logs.opsKey
+      : process.env.NAN_LOG_KEY
+        ? readFileSync(process.env.NAN_LOG_KEY, 'utf8')
+        : null
+  const opsKey = opsKeyPem ? parseEd25519PublicKey(opsKeyPem) : null
+  const gamePull = logs.gamePull !== undefined ? Boolean(logs.gamePull) : process.env.NAN_LOG_GAME_PULL === '1'
+  const clientLogLevel =
+    logs.clientLevel ?? (process.env.NAN_LOG_CLIENT_LEVEL === 'info' ? 'info' : 'warn')
+  const seenLogNonces = new Map()
+  const transact = createRuntime(db, { ...(runtime ?? {}), logger })
   const automaticKey=delivery && process.env.NAN_AUTOMATIC_KEY ? readFileSync(process.env.NAN_AUTOMATIC_KEY) : null
   const discovery = JSON.parse(readFileSync(join(root, 'docs/discovery.json'), 'utf8'))
   const url = new URL(origin),
@@ -147,7 +183,7 @@ export function platform({
       zlibDeflateOptions: { level: 1 },
     },
   })
-  const audio = voiceRelay(db, voice, limit)
+  const audio = voiceRelay(db, voice, limit, logger)
   const clients = new Map()
   const online = (u) => !!clients.get(u)?.size
   const batch = () => {
@@ -189,15 +225,27 @@ export function platform({
   function limit(key, n) {
     const item = counts.get(key)
     if (!item || Date.now() >= item.until) counts.set(key, { n: 1, until: Date.now() + 60000 })
-    else ensure(++item.n <= n, 'RATE_LIMIT', '操作过于频繁，请稍后再试', 429)
+    else {
+      if (++item.n > n) {
+        logger.warn('http', 'rate_limit', {
+          scope: 'ops',
+          code: 'RATE_LIMIT',
+          status: 429,
+          msg: '触发频率限制',
+          meta: { bucket: key.split(':')[0], limit: n },
+        })
+        ensure(false, 'RATE_LIMIT', '操作过于频繁，请稍后再试', 429)
+      }
+    }
   }
-  async function route(req, res) {
+  async function route(req, res, ctx) {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
     ensure(req.headers.host === url.host, 'HOST', '请使用配置的大厅地址', 403)
     const pathname = new URL(req.url, origin).pathname
+    ctx.path = pathname
     const isPlay = /^\/play\/[a-f0-9-]{36}$/.test(pathname)
     res.setHeader(
       'Content-Security-Policy',
@@ -264,7 +312,16 @@ export function platform({
       }
       return json(res, 200, spec)
     }
-    if (['/sdk/resources.js', '/sdk/resources.d.ts', '/sdk/resource-pack.mjs', '/sdk/cover.mjs'].includes(pathname))
+    if (
+      [
+        '/sdk/resources.js',
+        '/sdk/resources.d.ts',
+        '/sdk/resource-pack.mjs',
+        '/sdk/cover.mjs',
+        '/sdk/log.js',
+        '/sdk/log.d.ts',
+      ].includes(pathname)
+    )
       return asset(res, pathname.slice(1))
     if (['/resources.md', '/resources.schema.json'].includes(pathname)) return asset(res, 'docs' + pathname)
     if (pathname === '/sdk/driver.d.ts') return asset(res, 'sdk/driver.d.ts')
@@ -290,6 +347,11 @@ export function platform({
         ...discovery,
         voice: { ...discovery.voice, enabled: audio.enabled },
         updates: { ...discovery.updates, enabled: delivery, automatic: Boolean(automaticKey) },
+        logs: {
+          ...discovery.logs,
+          enabled: Boolean(opsKey || gamePull),
+          gamePull,
+        },
         drivers: templates(db).map(({ id, min, max }) => ({
           id,
           minPlayers: min,
@@ -299,8 +361,15 @@ export function platform({
         })),
       })
     if (pathname === '/health') return json(res, 200, { ok: db.one('SELECT 1 n').n === 1, api: 'v1' })
-    if (pathname === '/config.json') return json(res, 200, { gameOrigin, voice: audio.enabled })
+    if (pathname === '/config.json')
+      return json(res, 200, {
+        gameOrigin,
+        voice: audio.enabled,
+        logLevel: clientLogLevel,
+        infoGames: activeInfoGames(db),
+      })
     const op = pathname.startsWith('/api/v1/') ? pathname.slice(8) : ''
+    ctx.op = op
     const spec = Object.hasOwn(api, op) ? api[op] : null
     ensure(spec, 'NOT_FOUND', '接口不存在', 404)
     ensure(req.method === spec.method, 'METHOD', '请求方法错误', 405)
@@ -312,14 +381,46 @@ export function platform({
       ensure(delivery, 'SYNC_DISABLED', '本站未配置更新服务', 503)
       limit('publisher:' + ip, 60)
       const input = spec.input.parse(await readBody(req, 1024))
-      return json(res, 200, spec.output.parse(publisherRequest(db, origin, input, Date.now(), automaticKey)))
+      ctx.gameId = input.gameId
+      return json(res, 200, spec.output.parse(publisherRequest(db, origin, input, Date.now(), automaticKey, logger)))
+    }
+    if (spec.access === 'signed') {
+      ensure(opsKey || gamePull, 'LOGS_DISABLED', '本站未启用远程日志查询', 503)
+      limit('logs:' + ip, 60)
+      const input = spec.input.parse(await readBody(req, 4096))
+      ctx.gameId = input.gameId
+      if (input.role === 'ops') limit('logs:ops', 120)
+      else if (input.gameId) limit('logs:game:' + input.gameId, 30)
+      return json(
+        res,
+        200,
+        spec.output.parse(
+          querySignedLogs(db, logger, origin, input, Date.now(), {
+            opsKey,
+            gamePull,
+            seenNonces: seenLogNonces,
+          }),
+        ),
+      )
     }
     if (!['public', 'optional'].includes(spec.access))
       ensure(principal(db, key), 'UNAUTHORIZED', '请先登录', 401)
     limit('network:' + ip, 6000)
     if (['login', 'register'].includes(op)) limit('auth:' + ip, 30)
-    const b = spec.input.parse(mutation ? await readBody(req, 32768) : {})
+    const b = spec.input.parse(mutation ? await readBody(req, op === 'logs/client' ? 8192 : 32768) : {})
     const user = principal(db, key)
+    ctx.user = user
+    if (op === 'logs/client') {
+      limit('clientlog:ip:' + ip, 60)
+      limit('clientlog:user:' + user, 20)
+      return json(
+        res,
+        200,
+        spec.output.parse(
+          ingestClientLog(db, logger, user, b, Date.now(), { clientLevel: clientLogLevel, reqId: ctx.reqId }),
+        ),
+      )
+    }
     let notify = batch()
     if (spec.access === 'public') {
       const token = await signIn(db, op, b)
@@ -350,7 +451,33 @@ export function platform({
     notify.flush()
     json(res, 200, result)
   }
-  const site = createServer((req, res) => route(req, res).catch((e) => fail(res, e)))
+  const site = createServer((req, res) => {
+    const started = performance.now()
+    const ctx = { reqId: uid().slice(0, 12), path: '', op: '', code: null, status: null, user: null, gameId: null }
+    res.on('finish', () => {
+      const ms = performance.now() - started
+      const status = ctx.status ?? res.statusCode
+      if (status >= 500 && ctx.code) return // already logged with stack in fail()
+      const isApi = Boolean(ctx.op)
+      const slow = ms >= logger.slowHttpMs
+      const noisyStatic = !isApi && status < 400 && !slow
+      if (noisyStatic) return
+      const warnStatus = status === 429 || status === 403 || (status === 401 && ctx.code === 'BAD_LOGIN')
+      const lvl = status >= 500 ? 'error' : slow || warnStatus ? 'warn' : 'info'
+      logger.write(lvl, 'http', slow ? 'slow_http' : 'http_request', {
+        scope: 'ops',
+        op: ctx.op || ctx.path || req.method,
+        gameId: ctx.gameId || undefined,
+        code: ctx.code || undefined,
+        status,
+        ms,
+        reqId: ctx.reqId,
+        userId: ctx.user || undefined,
+        meta: { method: req.method, path: ctx.path },
+      })
+    })
+    route(req, res, ctx).catch((e) => fail(res, e, logger, ctx))
+  })
   site.on('upgrade', (req, socket, head) => {
     const key = sessionKey(req.headers.cookie)
     const user = principal(db, key)
@@ -364,8 +491,15 @@ export function platform({
       req.headers.host !== url.host ||
       !user ||
       clients.get(user)?.size >= 10
-    )
+    ) {
+      logger.warn('ws', 'ws_upgrade_rejected', {
+        scope: 'ops',
+        code: !user ? 'UNAUTHORIZED' : clients.get(user)?.size >= 10 ? 'WS_LIMIT' : 'BAD_UPGRADE',
+        userId: user || undefined,
+        meta: { path: req.url?.split('?')[0] },
+      })
       return socket.destroy()
+    }
     sockets.handleUpgrade(req, socket, head, (ws) => {
       ws.game = watch ? db.one('SELECT game FROM matches WHERE id=?', watch[1])?.game : null
       ws.key = key
@@ -451,13 +585,15 @@ export function platform({
         }
       }
       if (name === 'sdk/resources.js') return asset(res, 'sdk/resources.js')
+      if (name === 'sdk/log.js') return asset(res, 'sdk/log.js')
       if (Object.hasOwn(files, name)) {
         res.writeHead(200, { 'Content-Type': mime[name.split('.').pop()] + '; charset=utf-8' })
         return res.end(files[name])
       }
-      if (!['/sdk/client.js', '/config.js'].includes(req.url)) return res.writeHead(404).end()
+      if (!['/sdk/client.js', '/sdk/log.js', '/config.js'].includes(req.url)) return res.writeHead(404).end()
     }
     if (req.url === '/sdk/client.js') return asset(res, 'sdk/client.js')
+    if (req.url === '/sdk/log.js') return asset(res, 'sdk/log.js')
     if (req.url === '/config.js') {
       res.writeHead(200, { 'Content-Type': 'text/javascript' })
       return res.end('export default ' + JSON.stringify(origin))
@@ -467,22 +603,30 @@ export function platform({
   let closing = false
   // Only a single site process owns presence. Reset lost sockets, never the idle clock.
   db.run('UPDATE members SET seen=? WHERE seen=0', Date.now())
-  const live = realtime({ db, transact, batch, limit })
+  const live = realtime({ db, transact, batch, limit, logger })
   let continuation
   function maintainRooms() {
     if (closing) return
     clearImmediate(continuation)
     const notify = batch()
+    const started = performance.now()
     try {
       const more = db.transaction(() => sweep({ db, online, notify, now: Date.now() }))
       notify.flush()
+      const ms = performance.now() - started
+      if (ms >= 200) logger.warn('room', 'slow_sweep', { scope: 'ops', ms, msg: '房间巡检耗时过长' })
       if (more) continuation = setImmediate(maintainRooms)
     } catch (e) {
-      console.error('room sweep', e.code ?? e.name)
+      logger.error('room', 'sweep_error', {
+        scope: 'ops',
+        code: e.code ?? e.name,
+        msg: '房间巡检失败',
+        meta: { error: e },
+      })
     }
   }
   maintainRooms()
-  const stopBots = scheduleBots(db, transact, batch)
+  const stopBots = scheduleBots(db, transact, batch, logger)
   let cursor = db.one('SELECT coalesce(max(seq),0) AS seq FROM deployment_events').seq
   const changes = setInterval(() => {
     try {
@@ -500,12 +644,19 @@ export function platform({
         const payload = JSON.stringify({ type: 'catalog', gameId, revision })
         for (const ws of sockets.clients)
           if (ws.readyState === 1 && (!ws.game || ws.game === gameId)) {
-            if (ws.bufferedAmount > 262144) ws.terminate()
-            else ws.send(payload)
+            if (ws.bufferedAmount > 262144) {
+              logger.warn('ws', 'ws_backpressure_drop', { scope: 'ops', gameId, userId: ws.user })
+              ws.terminate()
+            } else ws.send(payload)
           }
       }
     } catch (e) {
-      console.error('catalog tick', e.code)
+      logger.error('delivery', 'catalog_tick_error', {
+        scope: 'ops',
+        code: e.code ?? e.name,
+        msg: '目录定时同步失败',
+        meta: { error: e },
+      })
     }
   }, 750).unref()
 
@@ -528,15 +679,22 @@ export function platform({
   }
   return {
     db,
+    logger,
     origin,
     gameOrigin,
     sweep: maintainRooms,
     async start() {
       await listen(site, port)
       await listen(games, gamePort)
+      logger.info('system', 'server_started', {
+        scope: 'ops',
+        msg: '平台服务已启动',
+        meta: { origin, gameOrigin, delivery, voice: audio.enabled, logPull: Boolean(opsKey || gamePull) },
+      })
     },
     async close() {
       closing = true
+      logger.info('system', 'server_stopping', { scope: 'ops', msg: '平台服务正在关闭' })
       audio.close()
       clearImmediate(continuation)
       clearInterval(changes)
@@ -553,6 +711,7 @@ export function platform({
       )
       await stopBots()
       await live.close()
+      logger.close()
       db.db.close()
     },
   }

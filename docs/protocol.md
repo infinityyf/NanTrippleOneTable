@@ -146,3 +146,10 @@ SDK 额外可能报告 NETWORK 或 TIMEOUT。收到超时无法推断服务端�
 - `matches/time` 接受 matchId、controller 和 event（start、pulse、stop）。页面前台开始、每 15 秒及离开时由宿主上报，服务端检查登录会话、当前控制设备和活动局。每个人每局只有一条游标。超过 20 秒的间隔舍弃，重新进入不补算后台，结算按同一上限结清尾段。不写房间活动时间，不产生游戏指令。异常终止、丢包可能漏计尾段。此功能用于个人统计，不能作为防作弊或计费凭证。
 - `account/time` 只返回本人累积和各游戏的毫秒数及有计时的局数。state.history 的 playedMs 为该局记录，旧局没有采样时为 null。无历史补算。迁移 012 只新增表、索引和触发器。
 - 恢复前台时驱动 v2 ping，复用有效通道，握手和 HTTP 刷新并行。版本化静态资源可长期缓存，页面入口、状态和操作响应保持 no-store。切回不会重新 claim，不改变语音权限。
+
+## 诊断日志协议 v1
+
+- `discovery.logs`（`format: 1`）公开日志查询路径 `/api/v1/logs/query`、客户端上报路径 `/api/v1/logs/client`、签名域 `nan-log-v1` 及通用日志模块 `/sdk/log.js`。
+- `POST /api/v1/logs/client` 仅接受已登录会话（`member`），请求体上限 8 KiB，每账号每分钟 20 次、每来源 60 次。`source: "game"` 须携带 `matchId`，服务端校验成员关系并填充权威 `gameId` 与 `version`。`level: "info"` 仅在站点或该游戏处于临时 `info` 窗口时被接纳，否则静默丢弃。
+- `POST /api/v1/logs/query` 使用 Ed25519 签名（`signed` 权限，无需会话 Cookie），120 秒时钟窗配合 240 秒 `nonce` 防重放，单页最多 200 条。`role: "ops"` 需配置 `NAN_LOG_KEY`；`role: "game"` 需开启 `NAN_LOG_GAME_PULL=1` 并验证本游戏 `log_keys` 或 `publisher_keys`，严格隔离为本游戏安全分类并剥离玩家与请求追踪字段。
+- `GET /config.json` 额外返回 `logLevel` 与当前处于临时 `info` 窗口的 `infoGames`，由宿主页经 `MessageChannel` 下发 `logConfig` 给游戏 iframe。

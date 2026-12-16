@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { openStore } from '../../server/db.js'
+import { createLogger } from '../../server/logger.js'
 import { ensure } from '../../server/security.js'
 import { readChannel, branch, automaticBranch, repository } from './channel.js'
 import { synchronize, due } from './updater.js'
@@ -15,6 +16,11 @@ ensure(
   'INVALID',
   'Missing delivery settings',
 )
+const logger = createLogger({
+  source: 'delivery',
+  dbPath: NAN_DB,
+  stdout: process.env.NAN_LOG_STDOUT !== '0',
+})
 async function get(url, limit = 1048576) {
   try {
     const res = await fetch(url, {
@@ -32,7 +38,12 @@ async function get(url, limit = 1048576) {
     }
     return Buffer.concat(out)
   } catch (e) {
-    console.error(new URL(url).hostname, e.message)
+    logger.error('delivery', 'upstream_fetch_failed', {
+      scope: 'ops',
+      code: 'NETWORK',
+      msg: new URL(url).hostname + ': ' + e.message,
+      meta: { host: new URL(url).hostname },
+    })
     throw Object.assign(Error('Download failed'), { code: 'NETWORK' })
   }
 }
@@ -91,12 +102,18 @@ try {
         automatic: auto?.snapshot,
         downloadAutomatic: auto?.download,
         poll: mode === 'poll',
+        logger,
       },
       only,
     )
-    console.log(mode, manual.head, auto?.head ?? '', result)
+    logger.info('delivery', 'delivery_run_complete', {
+      scope: 'ops',
+      msg: `发布检查完成 (${mode})`,
+      meta: { mode, manualHead: manual.head, autoHead: auto?.head ?? '', ...result },
+    })
     if (result.failures) process.exitCode = 1
   }
 } finally {
+  logger.close()
   db.db.close()
 }

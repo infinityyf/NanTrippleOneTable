@@ -53,3 +53,7 @@ description: 在独立游戏工程中接入 NanTrippleOne（南桌游社）平�
 ## 同桌和资料
 
 平台托管好友与计时，禁止游戏自行调用社交、账号和时长接口。按 discovery.people.format=1 和 integration.md 接入可选的 openPlayer(seat) 与 getAvatar(seat)。仅用户点击真人头像时打开资料卡。无自定义 PNG、未支持、机器人或错误时回退数值 avatar。不得按昵称识别玩家或在每次视图推送时下载头像。
+
+## 通用日志框架
+
+按 discovery.logs.format=1 与[子游戏日志规范](references/logging.md)接入本工程的 `sdk/log.js`（Starter 模板已预置）。前端用 `createGameLogger({ sdk, captureGlobal: true })` 通过宿主桥接上报异常与按需 `info`；规则侧用 `createRuleLogger()`（或 `runtime.js` 传入的 `log`）经 `stderr` `NAN_LOG` 通道输出结构化诊断，严禁写 `stdout` 或泄露手牌、完整 `state` 与玩家隐私。单机 `npm start` 联调页内置可折叠日志面板，可同时核验前端与规则日志。

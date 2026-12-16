@@ -1,8 +1,9 @@
 import type { ZodType } from 'zod'
+import type { RuleLogger } from './log.js'
 /** Sorted seats on both axes. Null denies publication, 0 blocks delivery. Never project. */
 export type VoicePolicy = { channel: string; rows: (number[] | null)[] }
 /** Supplied by the server on each operation. null if the room host is not a participant. */
-export type HostContext = { hostSeat?: number | null }
+export type HostContext = { hostSeat?: number | null; log?: RuleLogger }
 /** Server side only. Runs in isolation. The platform commits accepted results separately. */
 export interface RuleDriver<State, Action, View> {
   voice?(state: State, seats: number[]): VoicePolicy
@@ -11,7 +12,7 @@ export interface RuleDriver<State, Action, View> {
   action: ZodType<Action>
   view: ZodType<View>
   /** Decide using only the private view for this seat. Null waits for the next update. */
-  bot?(view: View, seat: number): Action | null
+  bot?(view: View, seat: number, context?: { log?: RuleLogger }): Action | null
   /** realtime:1. Validate each command independently. All times are server milliseconds. */
   frame?(
     state: State,

@@ -35,7 +35,7 @@ function walk(dir) {
     for (const [, spec] of content.matchAll(/(?:\bfrom\s*|\b(?:require|import)\s*\(?\s*)['"]([^'"]+)['"]/g)) {
       if (spec.startsWith('.')) assert(inside(resolve(dirname(file), spec)), '跨工程 import ' + spec)
       else if (isAbsolute(spec) || /^(file|[a-z]):/i.test(spec))
-        assert(['/config.js', '/sdk/client.js', '/sdk/resources.js'].includes(spec), '跨工程路径 ' + spec)
+        assert(['/config.js', '/sdk/client.js', '/sdk/resources.js', '/sdk/log.js'].includes(spec), '跨工程路径 ' + spec)
     }
   }
 }

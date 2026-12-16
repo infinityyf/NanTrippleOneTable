@@ -43,14 +43,24 @@ export type VoiceState = {
   transmitting: boolean
   receiving: boolean
 }
+export type LogConfig = { remoteLevel: 'info' | 'warn' }
+export type LogEntry = {
+  level: 'info' | 'warn' | 'error'
+  kind?: 'error' | 'unhandledrejection' | 'sdk' | 'network' | 'render' | 'custom'
+  event?: string
+  code?: string
+  message: string
+  stack?: string
+  detail?: Record<string, string | number | boolean | null>
+}
 export interface Client<T, Action> {
   connected: Promise<void>
   /** Opens host controls only. */
   /** Request the host-owned profile. The game cannot send a friend request. */
-  openPlayer(seat:number):Promise<{ok:boolean}>
+  openPlayer(seat: number): Promise<{ ok: boolean }>
   /** A normalized PNG for a participant, or null for the numeric fallback. */
-  getAvatar(seat:number):Promise<{png:ArrayBuffer|null}>
-  openVoice(): Promise<{ok:boolean}>
+  getAvatar(seat: number): Promise<{ png: ArrayBuffer | null }>
+  openVoice(): Promise<{ ok: boolean }>
   input(action: Action, commandId?: string): Promise<Receipt>
   act(action: Action, window: number, commandId?: string): Promise<Receipt>
   receipt(commandId: string): Promise<Receipt>
@@ -60,6 +70,12 @@ export interface Client<T, Action> {
   write(slot: string, revision: number, data: unknown): Promise<Save>
   refresh(): Promise<GameView<T>>
   back(): Promise<{ ok: true }>
+  /** Best-effort structured log relay to host; resolves {ok:false} if unsupported or throttled. */
+  log(entry: LogEntry): Promise<{ ok: boolean }>
+  /** Convenience wrapper for error reporting via the host bridge. */
+  reportError(payload: Omit<LogEntry, 'level'>): Promise<{ ok: boolean }>
+  /** Subscribe to dynamic host remote log level updates (e.g. temporary 'info' tracing). */
+  onLogConfig(listener: (config: LogConfig) => void): () => void
   close(): void
 }
 export function connect<T = unknown, Action = Record<string, unknown>>(options: {
@@ -67,4 +83,5 @@ export function connect<T = unknown, Action = Record<string, unknown>>(options: 
   onView: (view: GameView<T>) => void
   onVoice?: (state: VoiceState) => void
   onStatus?: (online: boolean) => void
+  onLogConfig?: (config: LogConfig) => void
 }): Client<T, Action>

@@ -10,11 +10,12 @@
     "prestart": "npm run build && npm run contracts",
     "start": "node server/start.js",
     "test": "node tools/contracts.js --check && node --test --test-concurrency=1 tests/*.test.js",
-    "test:core": "node tools/contracts.js --check && node --test tests/idle.test.js tests/bots.test.js tests/isolation.test.js tests/cover.test.js tests/resources.test.js tests/updates.test.js tests/delivery.test.js",
+    "test:core": "node tools/contracts.js --check && node --test tests/idle.test.js tests/bots.test.js tests/isolation.test.js tests/cover.test.js tests/resources.test.js tests/updates.test.js tests/delivery.test.js tests/logs.test.js",
     "test:resources": "node tests/resource-browser.js",
     "contracts": "node tools/contracts.js",
     "samples": "node tools/samples.js",
     "platform": "node tools/admin.js",
+    "logs": "node tools/logs.js",
     "build": "node tools/build.js",
     "production": "node tools/production.js",
     "delivery": "node tools/delivery/approve.js"

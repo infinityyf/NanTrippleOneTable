@@ -1,9 +1,11 @@
 // NanTrippleOne Browser SDK v1. Copy this file into a game's static bundle.
-export function connect({ host, onView, onStatus = () => {}, onVoice = () => {} }) {
+export function connect({ host, onView, onStatus = () => {}, onVoice = () => {}, onLogConfig = () => {} }) {
   if (new URL(host).origin !== host || window.parent === window) throw Error('请从平台进入游戏')
   let port,
-    closed = false
+    closed = false,
+    lastLogConfig = null
   const waiting = new Map()
+  const logListeners = new Set([onLogConfig])
   let ready, failed
   const connected = new Promise((resolve, reject) => {
     ready = resolve
@@ -33,6 +35,16 @@ export function connect({ host, onView, onStatus = () => {}, onVoice = () => {} 
       if (data.type === 'view') onView(data.view)
       if (data.type === 'voice') onVoice(data.state)
       if (data.type === 'status') onStatus(data.online)
+      if (data.type === 'logConfig') {
+        lastLogConfig = data.config ?? { remoteLevel: data.remoteLevel ?? 'warn' }
+        for (const fn of logListeners) {
+          try {
+            fn(lastLogConfig)
+          } catch {
+            /* isolate listener errors */
+          }
+        }
+      }
       if (data.type === 'reply') {
         const task = waiting.get(data.id)
         if (!task) return
@@ -59,6 +71,26 @@ export function connect({ host, onView, onStatus = () => {}, onVoice = () => {} 
       port.postMessage({ id, method, body })
     })
   }
+  const sendLog = async (entry) => {
+    if (closed || !port) return { ok: false }
+    try {
+      const id = crypto.randomUUID()
+      return await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          waiting.delete(id)
+          resolve({ ok: false })
+        }, 3000)
+        waiting.set(id, {
+          resolve: (res) => resolve(res ?? { ok: true }),
+          reject: () => resolve({ ok: false }),
+          timer,
+        })
+        port.postMessage({ id, method: 'log', body: entry })
+      })
+    } catch {
+      return { ok: false }
+    }
+  }
   return {
     connected,
     openPlayer: (seat) => request('openPlayer', { seat }),
@@ -73,6 +105,28 @@ export function connect({ host, onView, onStatus = () => {}, onVoice = () => {} 
     write: (slot, revision, data) => request('write', { slot, revision, data }),
     refresh: () => request('view'),
     back: () => request('back'),
+    log: sendLog,
+    reportError: (payload) =>
+      sendLog({
+        level: 'error',
+        kind: payload?.kind ?? 'error',
+        ...(payload?.event ? { event: payload.event } : {}),
+        ...(payload?.code ? { code: payload.code } : {}),
+        message: String(payload?.message ?? 'Client error'),
+        ...(payload?.stack ? { stack: String(payload.stack) } : {}),
+        ...(payload?.detail ? { detail: payload.detail } : {}),
+      }),
+    onLogConfig(fn) {
+      logListeners.add(fn)
+      if (lastLogConfig) {
+        try {
+          fn(lastLogConfig)
+        } catch {
+          /* ignore */
+        }
+      }
+      return () => logListeners.delete(fn)
+    },
     close() {
       closed = true
       clearInterval(interval)
@@ -84,6 +138,7 @@ export function connect({ host, onView, onStatus = () => {}, onVoice = () => {} 
         task.reject(Error('连接已关闭'))
       }
       waiting.clear()
+      logListeners.clear()
     },
   }
 }

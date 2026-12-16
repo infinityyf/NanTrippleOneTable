@@ -16,6 +16,13 @@
 | NAN_GAME_ORIGIN | http://localhost:4311 | 游戏站来源，使用不同主机名 |
 | NAN_RUNNER | local | 仅审核信任的代码可用本机模式。docker 部署要求见工程边界 |
 | NAN_DB | data/platform.sqlite | SQLite 路径。相对路径按进程工作目录解析，建议固定绝对路径 |
+| NAN_LOG_DIR | `<NAN_DB>.logs` | 结构化滚动 JSONL 日志目录；`:memory:` 时使用内存缓冲不落盘 |
+| NAN_LOG_KEY | 空 | 独立只读运维日志 Ed25519 公钥路径（如 `/etc/nan-table/log-reader.pem`），未设置时禁用运维远程拉取 |
+| NAN_LOG_GAME_PULL | 0 | 设为 1 开启游戏开发者按本游戏只读密钥（`log_keys` / `publisher_keys`）拉取本游戏诊断日志 |
+| NAN_LOG_LEVEL / NAN_LOG_STDOUT | info / 1 | 服务端日志最小级别与是否同时输出 JSON 行到 stdout（供 journald 采集） |
+| NAN_LOG_MAX_BYTES / NAN_LOG_MAX_FILES / NAN_LOG_MAX_DAYS | 10 MiB / 20 / 14 | 单源滚动切分大小、最大保留分片数与保留天数 |
+| NAN_LOG_SLOW_HTTP_MS / NAN_LOG_SLOW_RULE_MS / NAN_LOG_SLOW_FRAME_MS | 500 / 400 / 40 | 慢 HTTP、慢常规规则与慢实时帧告警阈值（毫秒） |
+| NAN_LOG_WORKER_STDERR / NAN_LOG_CLIENT_LEVEL | 1 / warn | 是否捕获规则崩溃脱敏 stderr；站点默认客户端上报级别（`warn` 或全局临时 `info`） |
 
 开发时 `npm ci` 安装锁文件版本，`npm start` 构建并运行，`node server/start.js` 可直接使用已构建的 dist。若提示地址被占用，先检查是否已有实例。`/health` 可验证服务。使用前台运行时 Ctrl+C 关闭。Windows 双击 Start.bat 也可前台运行。
 
@@ -28,7 +35,7 @@
 
 ## 数据库模型
 
-[001.sql](../migrations/001.sql) 至 [012.sql](../migrations/012.sql) 为可执行基线。打开数据库时按文件名顺序，在 BEGIN IMMEDIATE 内应用 migrations 表未登记的编号。迁移只追加新编号。每个连接启用外键、WAL、FULL 同步与 5 秒忙等待。写事务内不能 await。
+[001.sql](../migrations/001.sql) 至 [013.sql](../migrations/013.sql) 为可执行基线。打开数据库时按文件名顺序，在 BEGIN IMMEDIATE 内应用 migrations 表未登记的编号。迁移只追加新编号。每个连接启用外键、WAL、FULL 同步与 5 秒忙等待。写事务内不能 await。
 
 | 表 | 权威职责 | 关键约束 |
 |---|---|---|
@@ -49,6 +56,7 @@
 | participants | 开局名单、固定席位、控制代次、结算分 | 每局每人和每席唯一。仅控制者可行动 |
 | receipts | 动作指纹及原回执 | match、uid、command 组合唯一，随局面一起提交 |
 | saves、save_counters | 个人槽与游戏内递增修订号 | uid、game、slot 组成主键，删除后重建也不会复用之前的修订号 |
+| log_keys、log_overrides | 单游戏只读日志公钥与临时客户端 `info` 上报开关 | 只读日志密钥不可用于发包；临时 `info` 开关到期自动失效 |
 
 所有时间字段使用 Unix 毫秒。rooms.updated 也充当单调版本。matches.state 包含恢复所需的完整局面，可能有未揭示牌面，不可作为观战或客户端快照。数据库与备份都含隐私材料，保存在非网页目录。账号口令使用独立随机盐与 scrypt。登录令牌和邀请链接使用随机值，查找用摘要。当前数据库文件本身未加密，生产环境使用加密卷并制定保留期。
 
@@ -62,7 +70,17 @@ npm run platform -- stage-web <游戏ID> <提交SHA> <制品SHA256> ./web.json -
 npm run platform -- plan <游戏ID>
 npm run platform -- verify <游戏ID> <版本>
 npm run platform -- backup ./data/backup-001.sqlite
+npm run platform -- log-bind <游戏ID> ./log-public.pem
+npm run platform -- log-level <游戏ID> info 60
 ```
+
+### 结构化日志与远程诊断（迁移 013）
+
+平台主进程与自动更新进程均输出结构化 JSON 到 `stdout`（供 `systemd/journald` 采集），并按源分片写入 `<NAN_DB>.logs/`（`site-*.jsonl` 与 `delivery-*.jsonl`），不占用主 SQLite 写锁，也不计入业务库备份。所有日志均经过控制字符清洗与敏感键名脱敏，严禁写入口令、会话、邀请令牌、完整 `matches.state` 或私密投影。
+
+- **运维远程拉取**：在离线环境执行 `npm run logs -- keygen ./.signing/log-ops`，仅将 `public.pem` 安装为 `/etc/nan-table/log-reader.pem`（root 所有，只读）并配置 `NAN_LOG_KEY`。本地用 `npm run logs -- pull --origin https://play.example.com --key ./private.pem` 或 `tail` 签名拉取全站脱敏日志。
+- **单游戏只读授权**：配置 `NAN_LOG_GAME_PULL=1` 后，可为某款游戏执行 `node tools/admin.js log-bind <gameId> <public.pem>` 绑定只读日志公钥（兼容已绑定的 `publisher_keys`）。该密钥仅能以 `--role game --game <gameId>` 拉取本游戏的 `rule` / `bot` / `delivery` / `client` 诊断日志，且自动剥离 `userId`、`roomId`、`reqId`。用 `log-revoke <gameId>` 立即撤销。
+- **按需临时开启客户端 `info` 上报**：默认客户端只上报 `warn`/`error`。排查特定问题时可用 `node tools/admin.js log-level <gameId> info 30` 为该游戏开启 30 分钟临时 `info` 上报（上限 1440 分钟，到期自动失效，也可用 `log-level <gameId> clear` 提前关闭）。
 
 - list 显示版本与激活标志。静态与外站候选只从合入 main 的单游戏 GitHub PR 获取，按[交付规范](delivery.md)核对作者、目录、版本、来源和摘要。
 - stage-web、stage 或其别名 install 都只暂存。按[单款游戏维护手册](game-updates.md)执行预检、维护、释放、开放、下架或回退。使用与平台一致的服务账号和环境。

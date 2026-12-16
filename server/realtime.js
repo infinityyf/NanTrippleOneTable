@@ -37,7 +37,7 @@ function reply({ ws, b }, result, e) {
 
 // Only authenticated, match-scoped connections opt in. A socket never chooses a
 // seat. HTTP and live requests use the same room, admission and controller guards.
-export function realtime({ db, transact, batch, limit }) {
+export function realtime({ db, transact, batch, limit, logger }) {
   const watching = new Map(),
     queued = new Map(),
     busy = new Map(),
@@ -156,7 +156,16 @@ export function realtime({ db, transact, batch, limit }) {
       for (const ws of watching.get(match) ?? []) {
         if (ws.readyState !== 1 || (finished && ws.push)) continue
         if (!finished && ws.bufferedAmount > 32768) {
-          if (ws.bufferedAmount > 262144 || !principal(db, ws.key)) ws.terminate()
+          if (ws.bufferedAmount > 262144 || !principal(db, ws.key)) {
+            logger?.warn('ws', 'realtime_backpressure_drop', {
+              scope: 'ops',
+              matchId: match,
+              gameId: ws.game || undefined,
+              userId: ws.user,
+              meta: { bufferedAmount: ws.bufferedAmount },
+            })
+            ws.terminate()
+          }
           continue
         }
         snapshot(ws, projection)
@@ -168,7 +177,20 @@ export function realtime({ db, transact, batch, limit }) {
         !['RULE_BUSY', 'ENDED', 'ROOM_EXPIRED'].includes(e.code) &&
         db.one('SELECT 1 FROM match_clocks WHERE match=?', match)
       ) {
-        if (!retry.has(match)) console.warn('clock paused', e.code ?? 'RULE_UNAVAILABLE')
+        if (!retry.has(match)) {
+          const info = db.one('SELECT game,version FROM matches WHERE id=?', match)
+          if (logger) {
+            logger.warn('rule', 'clock_paused', {
+              scope: 'game',
+              gameId: info?.game,
+              version: info?.version,
+              matchId: match,
+              op: 'frame',
+              code: e.code ?? 'RULE_UNAVAILABLE',
+              msg: '实时时钟因规则异常暂停重试',
+            })
+          } else console.warn('clock paused', e.code ?? 'RULE_UNAVAILABLE')
+        }
         retry.set(match, Date.now() + 1000)
       }
     }

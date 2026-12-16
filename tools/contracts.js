@@ -44,7 +44,7 @@ for (const [op, { summary, input, output, access, method }] of Object.entries(ap
       summary,
       tags: [op.includes('/') ? op.split('/')[0] : 'account'],
       'x-access': access,
-      security: ['public', 'publisher'].includes(access)
+      security: ['public', 'publisher', 'signed'].includes(access)
         ? []
         : access === 'optional'
           ? [{ session: [] }, {}]
@@ -123,6 +123,18 @@ output(
       realtime: { format: 1, operation: 'frame', sdkMethod: 'input', stepMs: 50, maxMessageBytes: 2048 },
       hostSeat: { format: 1, view: 'hostSeat', operations: ['setup', 'act', 'frame'], nullable: true },
       bots: { format: 1, endpoint: '/api/v1/rooms/bot', operation: 'bot' },
+      logs: {
+        format: 1,
+        enabled: false,
+        gamePull: false,
+        query: '/api/v1/logs/query',
+        client: '/api/v1/logs/client',
+        signature: 'nan-log-v1',
+        sdk: '/sdk/log.js',
+        types: '/sdk/log.d.ts',
+        sdkMethod: 'log',
+        workerProtocol: 'NAN_LOG',
+      },
       drivers: [],
       releaseSchema: '/release.schema.json',
       resources: {
