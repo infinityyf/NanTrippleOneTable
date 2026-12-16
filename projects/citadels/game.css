@@ -2228,6 +2228,68 @@ button:disabled {
   margin-top: 12px;
 }
 
+/* ==================== AI Bot Badges & Thinking Pulse ==================== */
+.bot-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  background: rgba(24, 96, 86, 0.72);
+  border: 1px solid rgba(124, 232, 210, 0.65);
+  color: #dffef7;
+  flex-shrink: 0;
+  letter-spacing: 0.02em;
+}
+
+.opp-compact-card.is-bot.is-active,
+.opp-board.is-bot.is-active {
+  border-color: #9bf2df;
+  box-shadow: 0 0 18px rgba(124, 232, 210, 0.45), 0 8px 20px rgba(0, 0, 0, 0.5);
+}
+
+.ai-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  background: rgba(20, 74, 64, 0.14);
+  border: 1px solid rgba(30, 114, 98, 0.45);
+  color: #164f44;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.thinking-dots i {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #1b6d5e;
+  animation: aiDotBounce 1.1s ease-in-out infinite;
+}
+
+.thinking-dots i:nth-child(2) {
+  animation-delay: 0.18s;
+}
+
+.thinking-dots i:nth-child(3) {
+  animation-delay: 0.36s;
+}
+
+@keyframes aiDotBounce {
+  0%, 80%, 100% { transform: translateY(0); opacity: 0.35; }
+  40% { transform: translateY(-4px); opacity: 1; }
+}
+
 /* ==================== Keyframe Animations ==================== */
 @keyframes haloPulse {
   0%, 100% { box-shadow: 0 0 0 2px rgba(244, 213, 130, 0.45), 0 0 16px rgba(244, 213, 130, 0.85); }

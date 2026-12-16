@@ -544,3 +544,201 @@ test('Full automated Bot simulations complete cleanly for 2, 3, 4, 5, 6, and 7 p
     assert.ok(stateBytes < 65536, `State size ${stateBytes} should stay compact well under 512 KiB`)
   }
 })
+
+test('AI v1.1.0 tactics: Magician builds last affordable card FIRST then swaps 0-for-N', () => {
+  const seats = [1, 2, 3, 4]
+  const tavernId = findCardId('tavern', 0)
+  const st = makeControlledState(seats, {
+    round: 2,
+    phase: 'turn_actions',
+    currentCharacter: 3,
+    calledCharacters: [1, 2, 3],
+    revealedCharacters: [{ character: 3, seat: 1, dead: false }],
+    turn: {
+      seat: 1,
+      character: 3,
+      buildsLeft: 1,
+      abilityUsed: false,
+      taxCollected: false,
+      labUsed: false,
+      smithyUsed: false,
+      drawnOptions: [],
+    },
+  })
+  st.players[1].characters = [3]
+  st.players[1].gold = 2
+  st.players[1].hand = [tavernId]
+  st.players[1].city = []
+  st.players[2].hand = [findCardId('manor', 0), findCardId('castle', 0), findCardId('palace', 0), findCardId('church', 0), findCardId('temple', 0)]
+  st.players[3].hand = [findCardId('market', 0)]
+  st.players[4].hand = [findCardId('docks', 0)]
+
+  // Step 1: Magician Bot builds Tavern FIRST instead of giving it away!
+  const v1 = driver.project(st, 1)
+  const act1 = driver.bot(v1, 1)
+  assert.deepEqual(act1, { type: 'build', cardId: tavernId })
+
+  const next = act(st, seats, 1, act1)
+  assert.ok(!next.error)
+  assert.equal(next.state.players[1].hand.length, 0)
+
+  // Step 2: Now with 0 cards, Magician Bot swaps with Seat 2 (5 cards)!
+  const v2 = driver.project(next.state, 1)
+  const act2 = driver.bot(v2, 1)
+  assert.deepEqual(act2, { type: 'magician_swap', targetSeat: 2 })
+})
+
+test('AI v1.1.0 tactics: Architect 1-3 knapsack closes game (+4 first completer) and builds Factory before other purples', () => {
+  const seats = [1, 2, 3, 4]
+  const palaceId = findCardId('palace', 0) // 5g
+  const marketId = findCardId('market', 0) // 2g
+  const monasteryId = findCardId('monastery', 0) // 3g
+
+  // Scenario A: 5/7 built, 5 gold -> 2+3=5g closes to 7/7 (+4 bonus) instead of single 5g Palace!
+  const stClose = makeControlledState(seats, {
+    round: 5,
+    phase: 'turn_actions',
+    currentCharacter: 7,
+    turn: {
+      seat: 1,
+      character: 7,
+      buildsLeft: 3,
+      abilityUsed: false,
+      taxCollected: false,
+      labUsed: false,
+      smithyUsed: false,
+      drawnOptions: [],
+    },
+  })
+  stClose.players[1].characters = [7]
+  stClose.players[1].gold = 5
+  stClose.players[1].hand = [palaceId, marketId, monasteryId]
+  stClose.players[1].city = [
+    findCardId('tavern', 0),
+    findCardId('temple', 0),
+    findCardId('watchtower', 0),
+    findCardId('manor', 0),
+    findCardId('prison', 0),
+  ].map((cardId) => ({ cardId, builtRound: 1 }))
+
+  const a1 = driver.bot(driver.project(stClose, 1), 1)
+  assert.equal(a1.type, 'build')
+  assert.ok([marketId, monasteryId].includes(a1.cardId), 'Architect should start 2+3 closeout combo, not single Palace')
+  const sAfter1 = act(stClose, seats, 1, a1).state
+  const a2 = driver.bot(driver.project(sAfter1, 1), 1)
+  assert.equal(a2.type, 'build')
+  assert.ok([marketId, monasteryId].includes(a2.cardId) && a2.cardId !== a1.cardId)
+  const sAfter2 = act(sAfter1, seats, 1, a2).state
+  assert.equal(sAfter2.players[1].city.length, 7)
+  assert.equal(sAfter2.firstCompleter, 1)
+
+  // Scenario B: 11 gold with Factory (6g) + Dragon Gate (6g -> discounted to 5g) => MUST build Factory first!
+  const factoryId = findCardId('factory')
+  const dragonId = findCardId('dragon_gate')
+  const stFac = makeControlledState(seats, {
+    round: 3,
+    phase: 'turn_actions',
+    currentCharacter: 7,
+    turn: {
+      seat: 1,
+      character: 7,
+      buildsLeft: 3,
+      abilityUsed: false,
+      taxCollected: false,
+      labUsed: false,
+      smithyUsed: false,
+      drawnOptions: [],
+    },
+  })
+  stFac.players[1].characters = [7]
+  stFac.players[1].gold = 11
+  stFac.players[1].hand = [dragonId, factoryId]
+  stFac.players[1].city = []
+
+  const b1 = driver.bot(driver.project(stFac, 1), 1)
+  assert.deepEqual(b1, { type: 'build', cardId: factoryId })
+  const sFac2 = act(stFac, seats, 1, b1).state
+  const b2 = driver.bot(driver.project(sFac2, 1), 1)
+  assert.deepEqual(b2, { type: 'build', cardId: dragonId })
+})
+
+test('AI v1.1.0 tactics: Statue drafts King (#4), Warlord breaks 5-color/Statue & respects Imperial Treasury', () => {
+  const seats = [1, 2, 3, 4]
+
+  // A. Player with Statue strongly prefers King (#4) during draft
+  const stDraft = makeControlledState(seats, {
+    round: 5,
+    phase: 'draft_pick',
+    crownSeat: 2,
+  })
+  stDraft.draft.plan = [{ seat: 1, discardAfter: false }]
+  stDraft.draft.stepIndex = 0
+  stDraft.draft.pool = [4, 5, 6]
+  stDraft.players[1].city = [
+    { cardId: findCardId('statue'), builtRound: 2 },
+    { cardId: findCardId('manor', 0), builtRound: 1 },
+    { cardId: findCardId('castle', 0), builtRound: 2 },
+    { cardId: findCardId('temple', 0), builtRound: 2 },
+    { cardId: findCardId('tavern', 0), builtRound: 3 },
+  ]
+  const pick = driver.bot(driver.project(stDraft, 1), 1)
+  assert.deepEqual(pick, { type: 'draft_pick', character: 4 })
+
+  // B. Warlord targets Crown-holding Statue on 6/7 opponent over irrelevant cheap district
+  const statueId = findCardId('statue')
+  const stWar = makeControlledState(seats, {
+    round: 6,
+    phase: 'turn_actions',
+    currentCharacter: 8,
+    crownSeat: 2,
+    turn: {
+      seat: 1,
+      character: 8,
+      buildsLeft: 0,
+      abilityUsed: false,
+      taxCollected: true,
+      labUsed: false,
+      smithyUsed: false,
+      drawnOptions: [],
+    },
+  })
+  stWar.players[1].characters = [8]
+  stWar.players[1].gold = 4
+  stWar.players[1].hand = []
+  stWar.players[2].city = [
+    { cardId: statueId, builtRound: 2 }, // 3g -> destroy 2g, denies +5 crown points & stalls 6/7!
+    { cardId: findCardId('manor', 0), builtRound: 1 },
+    { cardId: findCardId('temple', 0), builtRound: 1 },
+    { cardId: findCardId('tavern', 0), builtRound: 1 },
+    { cardId: findCardId('watchtower', 0), builtRound: 1 },
+    { cardId: findCardId('church', 0), builtRound: 2 },
+  ]
+  stWar.players[3].city = [{ cardId: findCardId('castle', 0), builtRound: 1 }]
+  const warAct = driver.bot(driver.project(stWar, 1), 1)
+  assert.deepEqual(warAct, { type: 'warlord_destroy', targetSeat: 2, cardId: statueId })
+
+  // C. Warlord holding Imperial Treasury in final round avoids wasting gold on irrelevant 5-cost district
+  const stTreas = makeControlledState(seats, {
+    round: 7,
+    finalRound: true,
+    phase: 'turn_actions',
+    currentCharacter: 8,
+    turn: {
+      seat: 1,
+      character: 8,
+      buildsLeft: 0,
+      abilityUsed: false,
+      taxCollected: true,
+      labUsed: false,
+      smithyUsed: false,
+      drawnOptions: [],
+    },
+  })
+  stTreas.players[1].characters = [8]
+  stTreas.players[1].gold = 4
+  stTreas.players[1].hand = []
+  stTreas.players[1].city = [{ cardId: findCardId('imperial_treasury'), builtRound: 2 }]
+  stTreas.players[2].city = [{ cardId: findCardId('palace', 0), builtRound: 1 }] // costs 4g to destroy on a 1-district player!
+  const treasAct = driver.bot(driver.project(stTreas, 1), 1)
+  assert.deepEqual(treasAct, { type: 'end_turn' })
+})
