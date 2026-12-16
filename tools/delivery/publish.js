@@ -12,6 +12,7 @@ import { fileKey, verifyPack } from '../../sdk/resource-pack.mjs'
 import { coverPolicy, inspectCover } from '../../sdk/cover.mjs'
 import { hash } from '../../server/security.js'
 import { automaticBranch, automaticChannel, bundle, newer, readChannel } from './channel.js'
+import { channelTree } from './channel-tree.js'
 const origin = 'https://table.2b81adad.nip.io'
 const { GH_TOKEN, RUN_ID, INSPECT, NAN_CHANNEL_SEED, NAN_GAME_SEED } = process.env
 delete process.env.NAN_CHANNEL_SEED
@@ -212,6 +213,7 @@ async function run(dir) {
     execFileSync('git', args, {
       input,
       encoding: 'utf8',
+      maxBuffer: 20 * 1024 * 1024,
       env: {
         ...process.env,
         GIT_CONFIG_COUNT: '1',
@@ -245,20 +247,8 @@ async function run(dir) {
     )
     const index = JSON.stringify({ payload, signature: sig(signer, payload) })
     readChannel(index, createPublicKey(signer), origin, true)
-    const objects = new Map()
-    for (const line of str('ls-tree', parent).split('\n')) {
-      const m = /^100644 blob ([a-f0-9]{40})\t([a-f0-9]{64})$/.exec(line)
-      if (m) objects.set(m[2], m[1])
-    }
     put('index.json', index)
-    for (const [k, v] of blobs) objects.set(k, v)
-    const tree = send(
-      ['mktree'],
-      [...objects]
-        .sort()
-        .map(([name, sha]) => '100644 blob ' + sha + '\t' + name + '\n')
-        .join(''),
-    )
+    const tree = channelTree(send, parent, blobs)
     const next = send([
       'commit-tree',
       tree,
