@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs'
+import { reviewEvent } from './review-event.mjs'
 import { readCodex, samePull, waitForCodex } from './codex-review.mjs'
 import { api, repo, git, str, pullScope, memberApproval, requestBuild } from './publish-policy.mjs'
-const e = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH)).workflow_run
+const e = await reviewEvent()
 async function run() {
   if (
     process.env.GITHUB_REPOSITORY !== repo ||

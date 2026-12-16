@@ -112,7 +112,7 @@ export async function synchronize(number, base, request = api, sleep = pause, re
     const commit = await request('git/commits/' + updated.head.sha)
     if (!pair(commit, head, base) || commit.tree.sha !== expected)
       return 'different merge result, no provenance'
-    if (!proven) return 'synchronized, normal author checks required'
+    if (!proven) return 'unverified-' + number + '-' + updated.head.sha
     return 'sync-' + number + '-' + updated.head.sha
   }
   return 'update pending, no provenance'
@@ -127,6 +127,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else {
     const result = await synchronize(Number(env.PR_NUMBER), env.GITHUB_SHA)
     console.log('#' + env.PR_NUMBER, result)
+    const synced = /^(?:sync|unverified)-[1-9][0-9]*-([a-f0-9]{40})$/.exec(result)
+    if (synced) appendFileSync(env.GITHUB_OUTPUT, 'updated=' + synced[1] + '\n')
     if (result.startsWith('sync-')) appendFileSync(env.GITHUB_OUTPUT, 'proof=' + result + '\n')
   }
 }
