@@ -38,7 +38,7 @@ $api.components.schemas.'View_duel-v1'
 最短路径参考 [examples/roll](https://github.com/infinityyf/NanTrippleOneTable/tree/main/examples/roll)。星辰骰复用 dice-v1，无须改平台源码。
 
 1. 新游戏先确认 ID。在网站仓库的 projects/<gameId>/ 中放置 game.json、index.html、client.js 和可选的 game.css。清单不含 entry。按示例选择已公开的规则模板。
-2. 所有新增和修改都提交单游戏 GitHub PR。更新同一 ID 时递增版本并在 PR 中说明改动、素材授权、联机验收及回退办法。普通贡献者无需登录大厅或持有任何私钥。
+2. 所有新增和修改都提交单游戏 GitHub PR。更新同一 ID 时递增版本并在 PR 中说明改动、素材来源、联机验收及回退办法。普通贡献者无需登录大厅或持有任何私钥。
 3. 合入 main 后，CI 产生 web.json。获授权的维护者按[发布流程](game-updates.md)核对提交和摘要、暂存、预检、开放。页面文件长度上限依次为 65536、200000、60000 个 UTF-16 代码单元。
 
 静态包使用相对路径加载页面、模块与样式。内联脚本、内联样式、外部资源、联网请求和 Worker 默认关闭。每个已批准的静态包有自己的内容摘要子域名。`/config.js` 默认导出可信大厅来源，`/sdk/client.js` 提供 connect。模型、贴图和构建产物较大的项目建议走独立网址路径。
@@ -151,7 +151,7 @@ view.me.id 是游戏内稳定代号。me.seat 从 1 开始，旁观者为 null�
 
 1. 核对分配 ID、目标大厅的 `updates`、`resources` 和 `releaseSchema`。只在本项目安装依赖、构建和测试。用接入 Skill 的 `check.mjs` 按 `release`、`static` 或 `external` 检查对应产物。
 2. 自定义规则工程对新版本声明 `compatibility.saveSchema` 和经验证的 `compatibility.reads`。已有旧包可保留原签名字节。验证双向读取或写清回退限制，无个人存档也要说明。维护者负责数据库操作。
-3. 在隔离宿主验证客户端握手、实际动作、重复回执、观众和私牌、失控、重连、结算、维护回房和回退。记录版本、摘要、预期与实测、资源授权、风险及未验证项。静态检查、单机预览和服务端开局预检各自只覆盖一部分。
+3. 在隔离宿主验证客户端握手、实际动作、重复回执、观众和私牌、失控、重连、结算、维护回房和回退。记录版本、摘要、预期与实测、资源来源、风险及未验证项。静态检查、单机预览和服务端开局预检各自只覆盖一部分。
 
 ## 实时规则扩展 v1
 

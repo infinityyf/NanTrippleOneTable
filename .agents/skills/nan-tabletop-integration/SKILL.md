@@ -25,7 +25,7 @@ description: 在独立游戏工程中接入 NanTrippleOne（南桌游社）平�
 
 ## 每款游戏的资源
 
-先检查 discovery.resources。带资源的独立规则工程按 [资源规范](references/resources.md) 构建，模板已接入。新项目把可公开媒体按 boot、play、detail、original 分级，固定 SDK，首屏只预载必要文件，其他按需请求。每次变更检查冷启动、复用缓存、增量换版和回退。发布时同时交付签名覆盖的清单及其引用的 dist/resources 文件。新签名游戏及换版必须提交本工程 resources/boot/cover.webp（静态 WebP，建议 1280×720，≤512 KiB）。按资源规范检查桌面 2.06∶1、手机 2.35∶1 居中裁剪，换图递增版本，附来源、授权和预览供审核。禁止修改网站配图。原有无资源版本可复核和回退。未提供该能力的旧大厅需先由平台方升级，切勿规避 CSP。
+先检查 discovery.resources。带资源的独立规则工程按 [资源规范](references/resources.md) 构建，模板已接入。新项目把游戏媒体按 boot、play、detail、original 分级，固定 SDK，首屏只预载必要文件，其他按需请求。每次变更检查冷启动、复用缓存、增量换版和回退。发布时同时交付签名覆盖的清单及其引用的 dist/resources 文件。新签名游戏及换版必须提交本工程 resources/boot/cover.webp（静态 WebP，建议 1280×720，≤512 KiB）。按资源规范检查桌面 2.06∶1、手机 2.35∶1 居中裁剪，换图递增版本，附来源和预览供审核。禁止修改网站配图。原有无资源版本可复核和回退。未提供该能力的旧大厅需先由平台方升级，切勿规避 CSP。
 
 ## 每次新增或升级
 
