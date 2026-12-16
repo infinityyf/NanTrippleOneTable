@@ -9,7 +9,8 @@ const official = { id: 199175422, type: 'Bot', login: 'chatgpt-codex-connector[b
 const p = {
   number: 82,
   head: { sha, ref: 'update', repo: { id: 3 } },
-  user: { login: 'writer' },
+  user: { id: 11, login: 'writer', type: 'User' },
+  labels: [],
   base: { ref: 'main' },
   state: 'open',
   updated_at: new Date(now).toISOString(),
@@ -48,6 +49,7 @@ function fixture({
   live = p,
   workflowRuns = [],
   reviews = [],
+  permission = { user: { id: 15 }, permission: 'read' },
   summary = [],
 } = {}) {
   return async (path) => {
@@ -58,6 +60,7 @@ function fixture({
     if (path === 'commits/' + sha + '/status') return { statuses }
     if (path.startsWith('pulls/82/comments?')) return notes
     if (path.startsWith('pulls/82/reviews?')) return reviews
+    if (path === 'collaborators/reviewer/permission') return permission
     if (path.startsWith('issues/82/comments?')) return summary
     throw Error('Unexpected call ' + path)
   }
@@ -138,7 +141,6 @@ test('CI 仅认相同提交和分支，区分人工审核、通过及合并', as
     { context: 'nan-review', state: 'success', updated_at: new Date(now - 130000).toISOString() },
   ]
   assert.match((await collect({ statuses }))[0].title, /独立批准/)
-  assert.deepEqual(await collect({ statuses, reviews: [{ state: 'APPROVED', commit_id: sha }] }), [])
   assert.match(
     (
       await collect({
@@ -152,6 +154,22 @@ test('CI 仅认相同提交和分支，区分人工审核、通过及合并', as
     /已合并/,
   )
   assert.deepEqual(await pullNotices({ ...p, state: 'closed' }, fixture(), now), [])
+})
+test('仅有效独立批准消除提醒，忽略自批、只读、权限身份不符和已撤销意见', async () => {
+  const statuses = [
+    { context: 'nan-review', state: 'success', updated_at: new Date(now - 130000).toISOString() },
+  ]
+  const review = { state: 'APPROVED', commit_id: sha, user: { id: 15, login: 'reviewer', type: 'User' } }
+  const check = (reviews, role = 'read', id = 15) =>
+    pullNotices(p, fixture({ statuses, reviews, permission: { user: { id }, permission: role } }), now)
+  assert.match((await check([review]))[0].title, /独立批准/)
+  assert.match((await check([review], 'admin', 16))[0].title, /独立批准/)
+  assert.match((await check([{ ...review, user: p.user }]))[0].title, /独立批准/)
+  assert.match((await check([review, { ...review, state: 'DISMISSED' }], 'write'))[0].title, /独立批准/)
+  for (const role of ['write', 'maintain', 'admin']) assert.deepEqual(await check([review], role), [])
+  const bot = { id: 41898282, type: 'Bot', login: 'github-actions[bot]' }
+  assert.deepEqual(await check([{ ...review, user: bot }]), [])
+  assert.match((await check([{ ...review, user: { ...bot, id: 16 } }]))[0].title, /独立批准/)
 })
 test('发布预检、无候选和签发成功都不冒充上线；主线构建和发布失败单独报告', () => {
   const deploy = { ...build, path: '.github/workflows/deploy-platform.yml' }

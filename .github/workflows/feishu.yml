@@ -41,6 +41,13 @@ jobs:
           sparse-checkout: |
             /.github/feishu.mjs
             /.github/codex-review.mjs
+            /.github/publish-policy.mjs
+            /.github/imgbot.mjs
+            /.github/classify.mjs
+            /.github/trusted-review.mjs
+            /.github/run-evidence.mjs
+            /tools/delivery/trust.js
+            /package.json
       - id: previous
         if: github.event_name != 'workflow_dispatch'
         env:

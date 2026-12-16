@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as pause } from 'node:timers/promises'
 import { readCodex } from './codex-review.mjs'
+import { decide, effectiveReviews, reviewBlocked } from './publish-policy.mjs'
 
 const repo = 'infinityyf/NanTrippleOneTable'
 const link = 'https://github.com/' + repo
@@ -132,6 +133,20 @@ async function findings(p, request) {
   )
 }
 
+// An approval from a read-only contributor does not clear the independent review requirement.
+async function approved(p, request) {
+  const reviews = await request('pulls/' + p.number + '/reviews?per_page=100')
+  if (reviewBlocked(reviews, p.head.sha)) return false
+  const permissions = new Map()
+  for (const { user, state, commit_id } of effectiveReviews(reviews)) {
+    if (state !== 'APPROVED' || commit_id !== p.head.sha || user.type !== 'User' || user.id === p.user.id)
+      continue
+    const who = await request('collaborators/' + encodeURIComponent(user.login) + '/permission')
+    if (who.user?.id === user.id) permissions.set(user.id, who.permission)
+  }
+  return Boolean(decide(p, reviews, permissions, false, true))
+}
+
 export async function pullNotices(p, request, now) {
   if (p.base.ref !== 'main' || p.draft || !validId(p.number) || !/^[a-f0-9]{40}$/.test(p.head.sha)) return []
   if (p.merged_at) return [prNotice(p, 'merged', '已合并', '已进入 main。发布结果会另行通知。', 'green')]
@@ -181,8 +196,7 @@ export async function pullNotices(p, request, now) {
         ),
       )
   } else if (status?.state === 'success' && Date.parse(status.updated_at) < now - 120000) {
-    const reviews = await request('pulls/' + p.number + '/reviews?per_page=100')
-    if (!reviews.some((r) => r.commit_id === sha && r.state === 'APPROVED'))
+    if (!(await approved(p, request)))
       items.push(prNotice(p, 'approval/' + sha, '等待独立批准', '自动检查已通过，仍需独立审批。'))
   } else if (p.labels?.some((l) => l.name === 'manual-review')) {
     items.push(prNotice(p, 'manual/' + sha, '等待人工审核', '此 PR 已暂停自动合并。'))
