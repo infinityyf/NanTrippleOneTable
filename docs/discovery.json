@@ -26,7 +26,16 @@
       "format": 1,
       "scope": "one-signed-game",
       "proof": "sha256",
-      "privilegedChanges": "owner-only"
+      "privilegedChanges": "owner-only",
+      "capabilityGrants": {
+        "scope": "per-author",
+        "requires": "trusted-ci",
+        "capabilities": [
+          "voice",
+          "realtime",
+          "bot"
+        ]
+      }
     },
     "scheduled": {
       "channel": "nan-automatic",

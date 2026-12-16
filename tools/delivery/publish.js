@@ -145,8 +145,7 @@ async function run(dir) {
     'Check assignment and release revision',
   )
   const old = previous ? await site('/contracts/' + id + '/' + previous + '.json') : {}
-  const elevated = ['voice', 'realtime', 'bot'].some((k) => data.contract[k] && !old[k])
-  const decision = await approval(pr, s, elevated, { digest: expected, prior: old, contract: data.contract })
+  const decision = await approval(pr, s, { digest: expected, prior: old, contract: data.contract })
   const trusted = decision?.trustedAuthor ? decision : null
   const reviewer = trusted?.reviewer ?? decision
   assert(reviewer, 'Missing eligible independent head review, restricted change or hold')

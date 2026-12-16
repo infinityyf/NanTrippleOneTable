@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { classify } from './classify.mjs'
 import { repo, api, git, str, scope, highRisk } from './publish-policy.mjs'
-import { standardRelease, trustedBuild } from './trusted-review.mjs'
+import { standardRelease, supportingChange, trustedBuild } from './trusted-review.mjs'
 import { actionsBot, trustedAuthor } from '../tools/delivery/trust.js'
 export { classify }
 
@@ -57,7 +57,7 @@ async function run() {
       !trustedAuthor(pr.user.id) ||
       !str('ls-tree', head, '--', 'projects/' + id + '/package.json') ||
       highRisk(s) ||
-      !standardRelease(s)
+      (!standardRelease(s) && !supportingChange(s, pr.user.id))
     )
       return 'manual: requires review of author, dependencies, project type or version'
     let prior = {}
