@@ -1,4 +1,4 @@
-import { trustedAuthor, capabilities, elevated } from '../tools/delivery/trust.js'
+import { trustedAuthor, capabilities, requiresOwner, canReviewSupportingChange } from '../tools/delivery/trust.js'
 
 // A PR build publishes metadata only. Do not download, import or extract its artifacts here.
 // The protected signer later matches this digest against the independent main build.
@@ -26,12 +26,12 @@ export function eligible(pr, run, repo, permission) {
     (run.actor.id === pr.user.id || run.actor.id === pr.base.repo.owner.id)
   )
 }
-export function proofOf(artifacts, id, prior = {}) {
+export function proofOf(artifacts, id, prior = {}, authorId) {
   const proofs = artifacts.filter((a) => a.name.startsWith('game-proof-'))
   if (proofs.length !== 1 || proofs[0].expired) return null
   const [, game, digest, flags] =
     /^game-proof-([a-z][a-z0-9-]{1,39})-([a-f0-9]{64})-([01]{3})$/.exec(proofs[0].name) ?? []
-  if (game !== id || elevated(flags, capabilities(prior))) return null
+  if (game !== id || requiresOwner(flags, capabilities(prior), authorId)) return null
   return { digest, flags }
 }
 export async function trustedBuild({ pr, s, run, api, repo, prior }) {
@@ -47,7 +47,16 @@ export async function trustedBuild({ pr, s, run, api, repo, prior }) {
     return null
   const { artifacts, total_count } = await api('actions/runs/' + run.id + '/artifacts?per_page=100')
   if (total_count !== artifacts.length) return null
-  return proofOf(artifacts, s.id, prior)
+  return proofOf(artifacts, s.id, prior, pr.user.id)
+}
+// Documentation and tests can merge without creating a release. Runtime changes still need a new version.
+export function supportingChange(s, authorId) {
+  return (
+    canReviewSupportingChange(authorId) &&
+    s.before?.id === s.id &&
+    s.changes.length > 0 &&
+    s.changes.every(({ path }) => /(?:^|\/)[^/]+(?:\.md|\.test\.[cm]?js)$/.test(path))
+  )
 }
 export function standardRelease(s) {
   const head = s.read(s.head, 'game.json')

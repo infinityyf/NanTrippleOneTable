@@ -381,6 +381,7 @@ export function Play({ matchId }) {
     <main class="play">
       <header>
         <button onClick={back}>返回房间</button>
+        <button onClick={() => location.replace('/#hop')}>换房</button>
         <b>{notice || view?.game.name}</b>
         <span>
           {!online ? '重连中…' : view?.me.seat ? view.me.name + ' · ' + view.me.seat + ' 号位' : '旁观'}

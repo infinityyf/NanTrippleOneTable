@@ -33,14 +33,18 @@ function snapshot(games, generation = games[0].generation, key = ops) {
   return readChannel(JSON.stringify({ payload, signature: sig(key, payload) }), ops.publicKey, origin)
 }
 const media = readFileSync('web/covers/gem-ateliers.webp')
-function candidate(id, generation, previous = null, revision = 0) {
+function candidate(id, generation, previous = null, revision = 0, capabilities = {}) {
   const version = generation + '.0.0'
   const data = packet.parse({
     format: 1,
     manifest: { id, version, name: id, description: 'test', genre: 'tools', driver: id, sdk: 1 },
     files: { 'index.html': '<html><head></head></html>', 'client.js': 'void 0' },
-    contract: { min: 1, max: 1, view: {}, action: {} },
-    worker: 'console.log(JSON.stringify({views:[{},{}],state:{},out:{}}))',
+    contract: { min: 1, max: 1, view: {}, action: {}, ...capabilities },
+    worker: `
+      const reply = { views: [{}, {}], state: {}, out: {}, voice: { channel: 'a', rows: [[0]] } }
+      if (globalThis.nanInput.op === 'stream') globalThis.nanFrame = () => reply
+      else console.log(JSON.stringify(globalThis.nanInput.op === 'bot' ? { action: null } : reply))
+    `,
     compatibility: { saveSchema: 1, reads: [1] },
     resources: {
       format: 1,
@@ -343,7 +347,7 @@ test('旧通道只记录基线时，可连续自动升级两次并重复检查�
   }
 })
 
-test('可信发布仅允许名单内身份，拒绝冒名、缺失构建证明及权限提升，保留另一款游戏', async (t) => {
+test('可信发布拒绝冒名、缺失构建证明及未授权的能力提升，保留另一款游戏', async (t) => {
   const db = database(t)
   const a = candidate('alpha', 1),
     b = candidate('beta', 2)
@@ -380,11 +384,26 @@ test('可信发布仅允许名单内身份，拒绝冒名、缺失构建证明�
     assert.equal(await change(auth), 1)
     assert.equal(plan(db, 'alpha').current, '1.0.0')
   }
-  for (const k of ['voice', 'realtime', 'bot']) assert.equal(await change(trusted, { [k]: 1 }), 1)
-  assert.equal(await change(trusted), 0)
+  for (const k of ['voice', 'realtime', 'bot']) {
+    assert.equal(await change({ ...trusted, trustedAuthor: 23354228 }, { [k]: 1 }), 1)
+    assert.equal(db.one("SELECT detail FROM delivery_jobs WHERE game='alpha'").detail, 'BOT_SCOPE')
+  }
+  assert.equal(await change(trusted, { voice: 1, realtime: 1, bot: 1 }), 0)
   assert.equal(plan(db, 'alpha').current, '3.0.0')
   assert.deepEqual(plan(db, 'beta'), beta)
 })
+test('单独获授权的作者可首发带 AI 的游戏，仍需有效签名和构建证明', async (t) => {
+  const db = database(t)
+  db.run("DELETE FROM publisher_keys WHERE game='alpha'")
+  const item = candidate('alpha', 1, null, 0, { bot: 1 })
+  const h = harness(item)
+  const meta = { reviewer: 41898282, trustedAuthor: 38678895, proofRun: 41 }
+  const io = { ...h, automatic: approved(item, 41001, automated, meta), downloadAutomatic: h.download }
+  assert.equal((await synchronize(db, snapshot([], 1), io)).failures, 0)
+  assert.equal(plan(db, 'alpha').current, '1.0.0')
+  assert.equal(JSON.parse(db.one("SELECT contract FROM engines WHERE game='alpha'").contract).bot, 1)
+})
+
 test('可信身份的首发仍须校验独立游戏签名并绑定新身份', async (t) => {
   const db = database(t)
   db.run("DELETE FROM publisher_keys WHERE game='alpha'")

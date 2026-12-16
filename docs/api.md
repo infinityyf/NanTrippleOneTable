@@ -6,7 +6,7 @@
 |---|---|---|---|---|---|
 | POST | games/sync | publisher | 项目签名请求 check/status，独立审批签名 notify 仅唤醒单游戏队列 | gameId, action, issuedAt, signature | gameId, pending, state, target, updated, detail |
 | GET | games/status | optional | 已发布游戏的运行状态与维护截止时间 | 无 | games |
-| GET | state | optional | 当前用户、目录、好友、房间和历史的统一快照 | 无 | me, games, room, expiredRoomId?, friends, invitations, history |
+| GET | state | optional | 当前用户、目录、好友、房间和历史的统一快照 | 无 | me, games, room, expiredRoomId?, resumable?, pendingRoom?, friends, invitations, history |
 | POST | register | public | 注册并签发当前浏览器会话 | login, password, name | ok |
 | POST | login | public | 登录并替换本浏览器会话 | login, password | ok |
 | POST | logout | member | 注销本次或全部登录 | all? | ok |
@@ -17,12 +17,14 @@
 | POST | matches/people | member | 宿主查看本局真人和好友状态 | matchId | players |
 | POST | matches/time | member | 记录控制设备前台游玩时间 | matchId, controller, event | ok |
 | POST | account/time | member | 个人累计和分游戏时长（毫秒） | 无 | ms, games |
-| POST | rooms/create | member | 新建好友房，可预选游戏 | game? | roomId, code |
-| POST | rooms/apply | member | 凭房号申请加入 | code | ok |
+| POST | rooms/create | member | 新建好友房，可预选游戏 | fromRoomId?, game? | roomId, code |
+| POST | rooms/apply | member | 凭房号或已确认好友申请加入 | code, fromRoomId? 或 friendId, fromRoomId? | ok |
+| POST | rooms/resume | member | 返回本人仍在进行的对局，恢复原席位与控制权 | fromRoomId?, matchId | controller |
+| POST | rooms/cancel | member | 撤回本人入房申请 | roomId, expires | ok |
 | POST | rooms/review | host | 处理入房申请 | roomId, userId, allow | ok |
 | POST | rooms/invite | member | 发送好友邀请或创建分享链接 | roomId, target?, uses? | id, token, expires |
 | POST | invites/preview | member | 预览有效邀请 | inviteId 或 token | roomId, code, sender, count, game, expires |
-| POST | invites/accept | member | 兑换邀请进入房间 | inviteId 或 token | ok |
+| POST | invites/accept | member | 兑换邀请进入或切换房间 | fromRoomId?, inviteId 或 fromRoomId?, token | ok |
 | POST | invites/revoke | member | 撤销或拒绝邀请 | inviteId | ok |
 | POST | rooms/select | host | 保留真人座位并移除机器人，局中换游戏须确认当前局号 | roomId, revision, game, abortMatchId? | ok |
 | POST | rooms/seat | member | 选择空位或切换为旁观 | roomId, revision, seat | ok |
@@ -30,7 +32,7 @@
 | POST | rooms/ready | member | 兼容旧版，入座自动就绪，此请求不改变状态 | roomId, revision, ready | ok |
 | POST | rooms/chat | member | 发送同房短消息 | roomId, text | ok |
 | POST | rooms/transfer | host | 转移房主 | roomId, revision, userId | ok |
-| POST | rooms/leave | member | 退出房间，进行中的玩家须先结束对局 | roomId, revision | ok |
+| POST | rooms/leave | member | 退出房间，未结束的对局保留本人席位 | roomId, revision | ok |
 | POST | rooms/close | host | 解散等待室 | roomId, revision | ok |
 | POST | rooms/start | host | 冻结版本和座次，创建唯一活动对局 | roomId, revision | matchId |
 | POST | matches/abort | host | 中止本房当前对局 | matchId | ok |
