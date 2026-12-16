@@ -45,11 +45,11 @@ let finishedSaved = false
 let camYaw = 0, camPitch = 0, camTilt = 0
 let targetYaw = 0, targetPitch = 0, targetTilt = 0
 let dragging = false, dragMoved = false, downX = 0, downY = 0, dragX = 0, dragY = 0
-let lastLookSentAt = 0, lastSentYaw = 0, lastSentPitch = 0, lastSentTilt = 0
-let lastManualAt = 0, touchHintDone = false, touchHintTimer = null
+let lastLookSentAt = -Infinity, lastSentYaw = 0, lastSentPitch = 0, lastSentTilt = 0
+let lastManualAt = -Infinity, touchHintDone = false, touchHintTimer = null
 let userInteracted = false, tiltResetTimer = null
 let selfEmote = { kind: '', startT: -10 }
-let lastEmoteSentAt = 0
+let lastEmoteSentAt = -Infinity
 const seenEmoteAt = new Map()
 const buzz = (p) => { if (userInteracted) try { navigator.vibrate?.(p) } catch {} }
 const isCompactMobile = () => Math.min(window.innerWidth, window.innerHeight) <= 520
@@ -129,7 +129,7 @@ async function sendAction(act, silent = false, showErr = false) {
   }
 }
 
-let lastChatSentAt = 0
+let lastChatSentAt = -Infinity
 async function sendChat(payload) {
   sound.unlock()
   if (!view?.canChat) {
@@ -251,7 +251,7 @@ function triggerEventSounds(v) {
     else if (v.roulette.outcome === 'click') { sound.dryClick(); buzz(35) }
     else if (v.roulette.outcome === 'bang') { sound.gunshot(); buzz([55, 30, 100]) }
   }
-  if (v.phase === 'setup') { seenEmoteAt.clear(); lastEmoteSentAt = 0 }
+  if (v.phase === 'setup') { seenEmoteAt.clear(); lastEmoteSentAt = -Infinity; lastChatSentAt = -Infinity }
   for (const p of v.players ?? []) {
     if (p.emote && p.emoteAt > (seenEmoteAt.get(p.seat) ?? -1)) {
       seenEmoteAt.set(p.seat, p.emoteAt)
