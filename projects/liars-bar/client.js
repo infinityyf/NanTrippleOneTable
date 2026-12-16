@@ -472,10 +472,11 @@ $('#chat-drawer').addEventListener('pointerdown', (e) => e.stopPropagation())
 $('#chat-form').onsubmit = async (e) => {
   e.preventDefault()
   const inp = $('#chat-input')
-  const txt = inp.value.trim()
+  const raw = inp.value
+  const txt = raw.trim()
   if (!txt) return
   const ok = await sendChat({ text: txt })
-  if (ok) inp.value = ''
+  if (ok && inp.value === raw) inp.value = ''
 }
 
 const triggerEmote = (kind) => {
