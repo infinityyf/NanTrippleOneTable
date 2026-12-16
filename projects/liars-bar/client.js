@@ -87,6 +87,21 @@ function updateStatus() {
   pill.textContent = msg
 }
 
+const QUICK_TEXT = [
+  '这手全是真货，信不信由你。',
+  '你手在抖，别装了。',
+  '敢掀我的牌？掂量好弹巢。',
+  '这把很稳，轮到你表演了。',
+  '眼神躲什么？看着我说话。',
+  '赌命的时候，别眨眼。',
+]
+
+const chatLanded = (data, afterId, expectedText) => {
+  const seat = session?.me?.seat
+  if (!Array.isArray(data?.chat) || seat == null) return false
+  return data.chat.some((c) => c.id > afterId && c.seat === seat && c.text === expectedText)
+}
+
 async function sendAction(act, silent = false, showErr = false) {
   if (!canAct()) {
     if (showErr) flash('当前无法操作')
@@ -99,6 +114,10 @@ async function sendAction(act, silent = false, showErr = false) {
   }
   const cmdId = crypto.randomUUID()
   const useAct = view?.phase === 'setup' || view?.phase === 'finished' || act.type === 'launch' || session.game.realtime !== 1
+  const prevChatId = act.type === 'chat' && view?.chat?.length ? view.chat[view.chat.length - 1].id : 0
+  const expectedChatText = act.type === 'chat'
+    ? (act.quick !== undefined ? QUICK_TEXT[act.quick] : (act.text ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80))
+    : ''
   try {
     if (useAct) {
       await sdk.act(act, session.window, cmdId)
@@ -120,7 +139,16 @@ async function sendAction(act, silent = false, showErr = false) {
         } catch {}
       }
       if (confirmed) {
-        try { acceptView(await sdk.refresh()) } catch {}
+        let refreshed = null
+        try {
+          refreshed = await sdk.refresh()
+          acceptView(refreshed)
+        } catch {}
+        if (act.type === 'chat') {
+          if (chatLanded(refreshed?.data ?? view, prevChatId, expectedChatText)) return true
+          if (showErr) flash(refreshed ? '发言过于频繁或未送达，请重试' : '网络波动，请重试')
+          return false
+        }
         return true
       }
       if (showErr) flash('网络波动，请重试')
@@ -147,7 +175,12 @@ async function sendChat(payload) {
     return false
   }
   const now = performance.now()
-  if (now - lastChatSentAt < 480 && view.phase !== 'setup' && view.phase !== 'finished') {
+  const mySeat = session?.me?.seat
+  const lastMine = Array.isArray(view.chat)
+    ? [...view.chat].reverse().find((c) => c.seat === mySeat)
+    : null
+  const serverCool = lastMine && lastMine.at <= view.elapsed && view.elapsed - lastMine.at < 450
+  if ((now - lastChatSentAt < 480 || serverCool) && view.phase !== 'setup' && view.phase !== 'finished') {
     flash('发言稍快，请稍候再试')
     return false
   }
