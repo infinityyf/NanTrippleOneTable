@@ -207,7 +207,7 @@ export async function pullNotices(p, request, now) {
   return items
 }
 
-export function runNotice(run) {
+export async function runNotice(run, request) {
   if (run.head_branch !== 'main' || run.head_repository?.id !== 1495223160 || !validId(run.id)) return
   const failed = ['failure', 'timed_out', 'startup_failure'].includes(run.conclusion)
   const key = 'run/' + run.id + '/' + run.conclusion,
@@ -228,7 +228,13 @@ export function runNotice(run) {
     }
   if (run.path === '.github/workflows/deploy-platform.yml' && run.event === 'workflow_dispatch') {
     const mode = /^platform \d+ (preview|idle|reconnect)$/.exec(run.display_title)?.[1]
-    if (!mode || mode === 'preview') return
+    if (!mode || mode === 'preview' || run.actor?.id !== 23354228 || run.run_attempt !== 1) return
+    if (run.conclusion === 'success') {
+      // A workflow with only skipped jobs can be green without contacting the host.
+      const { jobs } = await request('actions/runs/' + run.id + '/attempts/1/jobs')
+      if (!jobs.some((j) => j.name === 'deploy' && j.status === 'completed' && j.conclusion === 'success'))
+        return
+    }
     if (failed || run.conclusion === 'success')
       return {
         key,
@@ -293,8 +299,10 @@ export async function monitor({ state, request, status, deliver, now, save }) {
       )
       for (const run of runs) {
         if (Date.parse(run.updated_at) < cutoff) continue
-        const item = runNotice(run)
-        if (item) await attempt('run ' + run.id, () => emit(item))
+        await attempt('run ' + run.id, async () => {
+          const item = await runNotice(run, request)
+          if (item) await emit(item)
+        })
       }
       if (runs.length < 100) break
     }

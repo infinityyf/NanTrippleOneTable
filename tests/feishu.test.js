@@ -171,15 +171,29 @@ test('仅有效独立批准消除提醒，忽略自批、只读、权限身份�
   assert.deepEqual(await check([{ ...review, user: bot }]), [])
   assert.match((await check([{ ...review, user: { ...bot, id: 16 } }]))[0].title, /独立批准/)
 })
-test('发布预检、无候选和签发成功都不冒充上线；主线构建和发布失败单独报告', () => {
-  const deploy = { ...build, path: '.github/workflows/deploy-platform.yml' }
+test('预检、跳过的部署、重跑和签发成功均不冒充上线，只有实际部署任务成功才确认', async () => {
+  const deploy = {
+    ...build,
+    path: '.github/workflows/deploy-platform.yml',
+    actor: { id: 23354228 },
+    run_attempt: 1,
+    display_title: 'platform 42 idle',
+  }
+  const jobs = (conclusion) => async (path) => {
+    assert.equal(path, 'actions/runs/100/attempts/1/jobs')
+    return { jobs: [{ name: 'deploy', status: 'completed', conclusion }] }
+  }
   const publish = { ...build, path: '.github/workflows/publish.yml' }
-  assert.equal(runNotice({ ...deploy, display_title: 'platform 42 preview' }), undefined)
-  assert.equal(runNotice(publish), undefined)
-  assert.match(runNotice({ ...deploy, display_title: 'platform 42 idle' }).title, /已确认/)
-  assert.match(runNotice({ ...publish, conclusion: 'failure' }).title, /签发流程失败/)
-  assert.match(runNotice({ ...build, conclusion: 'failure' }).title, /主线 CI 失败/)
-  assert.equal(runNotice({ ...build, head_branch: 'other', conclusion: 'failure' }), undefined)
+  assert.equal(await runNotice({ ...deploy, display_title: 'platform 42 preview' }), undefined)
+  assert.equal(await runNotice({ ...deploy, actor: { id: 1 } }), undefined)
+  assert.equal(await runNotice({ ...deploy, run_attempt: 2 }), undefined)
+  assert.equal(await runNotice(deploy, jobs('skipped')), undefined)
+  assert.equal(await runNotice(publish), undefined)
+  assert.match((await runNotice(deploy, jobs('success'))).title, /已确认/)
+  assert.match((await runNotice({ ...deploy, conclusion: 'failure' })).title, /平台部署失败/)
+  assert.match((await runNotice({ ...publish, conclusion: 'failure' })).title, /签发流程失败/)
+  assert.match((await runNotice({ ...build, conclusion: 'failure' })).title, /主线 CI 失败/)
+  assert.equal(await runNotice({ ...build, head_branch: 'other', conclusion: 'failure' }), undefined)
 })
 test('同名回执必须属于本仓库主线的通知工作流，跳过 PR 和无关构建', async () => {
   const row = {
