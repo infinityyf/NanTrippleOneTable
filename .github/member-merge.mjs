@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { readCodex, samePull, waitForCodex } from './codex-review.mjs'
-import { api, repo, git, str, scope, approval } from './publish-policy.mjs'
+import { api, repo, git, str, scopes, memberApproval, requestBuild } from './publish-policy.mjs'
 const e = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH)).workflow_run
 async function run() {
   if (
@@ -43,17 +43,18 @@ async function run() {
     'refs/pull/' + p.number + '/head',
   )
   if (str('rev-parse', 'FETCH_HEAD') !== head) return
-  const s = scope(base, head)
-  if (!s || !str('ls-tree', head, '--', 'projects/' + s.id + '/package.json') || !(await approval(p, s)))
-    return
+  const change = scopes(base, head)
+  if (change.games.some((s) => !str('ls-tree', head, '--', 'projects/' + s.id + '/package.json'))) return
+  if (!(await memberApproval(p, change))) return
   const checks = await api('actions/workflows/verify.yml/runs?event=pull_request&head_sha=' + head)
   if (!checks.workflow_runs.some((r) => r.head_sha === head && r.conclusion === 'success')) return
   const ai = await waitForCodex(api, p)
   if (ai !== 'passed') return console.log('manual: Codex ' + ai)
   const latest = await api(endpoint)
-  if (!samePull(p, latest) || latest.mergeable_state !== 'clean' || !(await approval(latest, s))) return
+  if (!samePull(p, latest) || latest.mergeable_state !== 'clean' || !(await memberApproval(latest, change)))
+    return
   if ((await readCodex(api, p)) !== 'passed') return
   if ((await api(endpoint + '/merge', 'PUT', { sha: head, merge_method: 'squash' })).merged)
-    await api('actions/workflows/verify.yml/dispatches', 'POST', { ref: 'main', inputs: { game: s.id } })
+    await requestBuild(change.games)
 }
 await run()

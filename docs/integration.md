@@ -1,6 +1,6 @@
 # NanTrippleOne 游戏接入手册 · SDK v1
 
-**最高优先级约束**　每次只改获授权的独立游戏工程。先读 [工程边界](boundaries.md)。严禁修改平台、其他游戏、共享目录、数据库或发布密钥。每款游戏拥有独立依赖、规则、UI、测试、构建和版本。配套 Skill 为 `$nan-tabletop-integration`。
+**最高优先级约束**　可在同一 PR 修改多款获授权游戏，按目录独立开发与验收。先读 [工程边界](boundaries.md)。游戏任务严禁修改平台、未授权游戏、共享目录、数据库或发布密钥。每款游戏拥有独立依赖、规则、UI、测试、构建和版本。配套 Skill 为 `$nan-tabletop-integration`。
 
 新签名游戏与版本更新均须按[大厅封面规范](resources.md#大厅封面)提供本工程的 `resources/boot/cover.webp`。大厅负责展示与审核，封面随本游戏热更新和回退。
 
@@ -10,7 +10,7 @@
 
 ## 1　先确认接入路径
 
-网站项目统一保存在 [NanTrippleOneTable](https://github.com/infinityyf/NanTrippleOneTable)。先读[网站规则](https://github.com/infinityyf/NanTrippleOneTable/blob/main/AGENTS.md)和[单目录流程](https://github.com/infinityyf/NanTrippleOneTable/blob/main/docs/projects.md)。进入唯一获准的 `projects/<gameId>/`，按该目录的 AGENTS.md 工作。独立分发时使用对应工程和[接入 Skill](https://github.com/infinityyf/NanTrippleOneTable/tree/main/.agents/skills/nan-tabletop-integration) 即可。已有网页可保留原来的技术栈。给开发 AI 的任务应写明目标大厅、接入模式和分配的 ID。
+网站项目统一保存在 [NanTrippleOneTable](https://github.com/infinityyf/NanTrippleOneTable)。先读[网站规则](https://github.com/infinityyf/NanTrippleOneTable/blob/main/AGENTS.md)和[单目录流程](https://github.com/infinityyf/NanTrippleOneTable/blob/main/docs/projects.md)。逐一进入获准的 `projects/<gameId>/`，按该目录的 AGENTS.md 工作。独立分发时使用对应工程和[接入 Skill](https://github.com/infinityyf/NanTrippleOneTable/tree/main/.agents/skills/nan-tabletop-integration) 即可。已有网页可保留原来的技术栈。给开发 AI 的任务应写明目标大厅、接入模式和分配的 ID。
 
 > 访问大厅的 /.well-known/nan-platform.json。读取 guide、boundaries、types、ruleTypes、manifest、resources、updates、releaseSchema 和 openapi。复用公共模板时，按 drivers 中的 action、view 指针找到动作和视图定义。自定义规则按第 6 节交付。使用 SDK 构建可嵌入的独立游戏页面，支持首屏与重连整份视图替换、空席与旁观、动作超时查回执、返回房间。复用平台的账号、房间与存档。生成 game.json 及可部署产物，写明需要安装的规则与测试结果。不要调用大厅账号接口给游戏创建第二套身份。
 
@@ -45,7 +45,7 @@ $api.components.schemas.'View_duel-v1'
 
 ## 3　对接已有的 Web 项目
 
-- 通过 GitHub 单游戏 PR 提交含 entry 的 game.json。entry 必须是固定 HTTPS 页面，禁止携带用户名、密码、查询参数和片段。入口不能与平台同源。游戏站需在 CSP frame-ancestors 中允许准确的大厅来源，避免发送阻止嵌入的 X-Frame-Options。同一浏览器标签页的顶层仍是大厅的 `/play/<matchId>`。
+- 通过 GitHub 游戏 PR 提交含 entry 的 game.json。entry 必须是固定 HTTPS 页面，禁止携带用户名、密码、查询参数和片段。入口不能与平台同源。游戏站需在 CSP frame-ancestors 中允许准确的大厅来源，避免发送阻止嵌入的 X-Frame-Options。同一浏览器标签页的顶层仍是大厅的 `/play/<matchId>`。
 - 将 [sdk/client.js](../sdk/client.js) 与同名 [类型](../sdk/client.d.ts) 放在游戏自己的工程目录并正常构建。host 取部署配置的可信完整来源，例如 `https://play.example.com`，不包含路径和尾斜线。不接受来自任意 URL 参数的 host。开发环境可把该值设为 `http://127.0.0.1:4310`。
 - 外部页面可用自己的框架、Canvas、WebGL、资源和 UI。在宿主内通过 iframe 和专用 MessageChannel 通信。默认 sandbox 仅允许脚本和独立来源语义，无弹窗、表单和顶层导航授权。游戏不能要求平台账号密码。当前 SDK 仅面向客户端和受信规则驱动，未向外部后台签发可供其自行验证的平台登录令牌。
 - 顶层地址变化、身份变更、断网和切回大厅都可能销毁当前页面。相机、排序、选中态和动画可保留在客户端，胜负、发牌、行动资格与实际结果在规则驱动中计算。直接从另一个网站打开游戏入口不会自动登录。

@@ -6,7 +6,8 @@ import { readFileSync, mkdtempSync, rmSync, readdirSync, openSync, closeSync } f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
-import { repo, api, git, str, scope, approval } from '../../.github/publish-policy.mjs'
+import { repo, api, git, str, scopes, approval } from '../../.github/publish-policy.mjs'
+import { mainBuild, runItems } from '../../.github/run-evidence.mjs'
 import { packet, loadPacket } from '../../server/packages.js'
 import { fileKey, verifyPack } from '../../sdk/resource-pack.mjs'
 import { coverPolicy, inspectCover } from '../../sdk/cover.mjs'
@@ -31,41 +32,20 @@ async function run(dir) {
   assert.equal(process.env.GITHUB_REPOSITORY, repo)
   assert.equal(process.env.GITHUB_REF, 'refs/heads/main')
   assert.match(RUN_ID, /^[1-9][0-9]+$/)
-  const run = Number(RUN_ID),
-    path = 'actions/runs/' + run
-  const ci = await api(path)
-  assert(
-    ci.head_branch === 'main' &&
-      ci.repository.full_name === repo &&
-      ci.head_repository.full_name === repo &&
-      ci.conclusion === 'success' &&
-      ci.path === '.github/workflows/verify.yml' &&
-      ['push', 'workflow_dispatch'].includes(ci.event),
-  )
-  const artifacts = (await api(path + '/artifacts?per_page=100')).artifacts.filter((a) =>
-    a.name.startsWith('candidate-'),
-  )
-  if (!artifacts.length) return 'No game candidate'
-  assert.equal(artifacts.length, 1)
-  const [a] = artifacts,
-    commit = ci.head_sha
-  const [, id, source, expected] =
-    /^candidate-([a-z][a-z0-9-]{1,39})-([a-f0-9]{40})-([a-f0-9]{64})$/.exec(a.name) ?? []
-  assert(
-    !a.expired &&
-      sha(commit) &&
-      source === commit &&
-      a.size_in_bytes < 270 * 1024 * 1024 &&
-      /^sha256:[0-9a-f]{64}$/.test(a.digest),
-  )
-  const jobs = (await api(path + '/jobs?per_page=100')).jobs
+  const run = Number(RUN_ID)
+  const { commit, targets } = await mainBuild(api, repo, RUN_ID)
+  const id = process.env.TARGET_GAME
+  assert(targets.has(id), 'Missing game candidate')
+  const { artifact: a, digest: expected } = targets.get(id)
+  assert(!a.expired && a.size_in_bytes < 270 * 1024 * 1024 && /^sha256:[0-9a-f]{64}$/.test(a.digest))
+  const jobs = await runItems(api, run, 'jobs')
   for (const name of ['gate', 'game (' + id + ')'])
     assert(jobs.some((j) => j.name === name && j.conclusion === 'success'))
   const root = 'projects/' + id + '/'
   const merged = str('log', '-1', '--first-parent', '--format=%H', commit, '--', root)
   assert(sha(merged))
   const base = merged + '^1',
-    s = scope(base, merged)
+    s = scopes(base, merged).games.find((game) => game.id === id)
   assert(s?.id === id)
   const next = s.read(merged, 'game.json')
   if (next.version === s.before?.version) return 'No version bump'

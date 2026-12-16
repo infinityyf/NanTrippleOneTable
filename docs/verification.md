@@ -6,7 +6,7 @@
 
 ## 成员审核和两类维护窗口
 
-在独立 NAN_DB 运行 `node --test --test-concurrency=1 tests/review.test.js tests/delivery.test.js tests/updates.test.js`。测试用临时 Ed25519 密钥和受控时钟，不读取正式数据库。覆核作者自批、过期与撤销票、非成员、变更请求、依赖升级、错误签名、重放、新游戏首次绑定、旧公钥保留、即时等待、六小时补偿触发的通知期、截止切换、取消、预检结果变更、跨项目隔离和全站维护授权。另运行全套 `npm test`。
+在独立 NAN_DB 运行 `node --test --test-concurrency=1 tests/repository-policy.test.js tests/review.test.js tests/multi-game.test.js tests/delivery.test.js tests/updates.test.js`。测试用临时 Ed25519 密钥和受控时钟，不读取正式数据库。覆核作者自批、过期与撤销票、非成员、变更请求、依赖升级、错误签名、重放、新游戏首次绑定、旧公钥保留、即时等待、六小时补偿触发的通知期、截止切换、取消、预检结果变更、跨项目隔离和全站维护授权。另运行全套 `npm test`。
 
 GitHub 验收使用 Publish approved game 的只读 inspect，选中已经在线且内容一致的成功 Platform 主分支构建。新版本真实上架须经正常的成员评审。查看服务器 systemd 发布任务和公开版本目录，不为测试清退真实玩家或发布虚构游戏。
 
@@ -189,7 +189,14 @@ CPU 含同进程的测试驱动，不含浏览器和游戏子进程。延时统�
 
 ### 可信开发者发布回归
 
-运行 `node --test tests/review.test.js tests/delivery.test.js`。核验名单、撤销写权限、外仓、过期提交、敏感依赖、越权能力、伪造审批和双游戏隔离。验证获授权账号首发 AI 和升级三项能力，其他可信账号新增任一能力均被拒绝。核对身份、构建摘要、能力标记或当前权限不匹配时签发失败。正式试运行逐项确认 PR 的机器人审批、自动合并、主线构建、签名清单、服务器版本和其他游戏摘要。
+运行 `node --test tests/repository-policy.test.js tests/review.test.js tests/multi-game.test.js tests/delivery.test.js`。核验名单、撤销写权限、外仓、过期提交、敏感依赖、越权能力、伪造审批和双游戏隔离。分别验证两位可信作者的全仓库批准、三项能力首发和敏感升级。无权限的账号、外仓、缺项 CI 和无效批准不得通过可信路径。平台构建不触发部署。核对身份、构建摘要、能力标记或当前权限不匹配时签发失败。正式试运行逐项确认 PR 的机器人审批、自动合并、主线构建、签名清单、服务器版本和其他游戏摘要。
+
+#### 如何验收只有平台文件的 PR
+
+1. 用可信账号从本仓库分支发起正式 PR。核对最新提交的 Platform 任务中 `changes`、`verify`、`game-starter` 和 `gate` 均成功。未涉及游戏时允许跳过 `game`。
+2. 确认官方 Codex 摘要指向同一提交且无发现，`nan-review` 从等待变为成功。缺少状态时查 Game PR review 的 policy 日志。对普通作者，用所有者审批、撤票和重新审批验证状态变化，其他成员的票不能代替所有者。
+3. 核对批准者与合并者、合并提交号和触发来源。自动路径应有 GitHub Actions 独立批准，并由机器人按审核过的提交合并。缺票或保护阻塞时记录原因，禁止用管理员合并冒充自动验收。
+4. 按合并提交查 Platform 的 `workflow_dispatch` 运行。确认平台构建成功，游戏构建和 `request-publish` 跳过。对比站点健康、运行中的平台进程及各游戏版本，确认平台包等待单独部署审批。
 
 ## 同桌与前台恢复
 

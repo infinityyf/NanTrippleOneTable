@@ -659,8 +659,11 @@ const driver = {
       return {}
     }
 
-    // Actions below are allowed during turn_actions (and Assassin/Thief/Magician/Tax/Lab/Smithy can only run in turn_actions)
-    ensure(state.phase === 'turn_actions', 'BAD_PHASE', '请先完成基础资源步骤（拿金币或摸牌）')
+    // FFG 2016 timing: Character abilities, color tax, Laboratory & Smithy may be used
+    // at any time during your turn (before OR after the basic resource step, not while picking drawn cards).
+    // Building & ending turn still require completing the basic resource step first.
+    const canUseAbilityNow = state.phase === 'turn_resource' || state.phase === 'turn_actions'
+    ensure(canUseAbilityNow, 'BAD_PHASE', '请先完成当前摸牌挑选步骤')
 
     // 6. Collect color tax (King, Bishop, Merchant, Warlord)
     if (action.type === 'collect_tax') {
@@ -679,8 +682,9 @@ const driver = {
       return {}
     }
 
-    // 7. Build a district
+    // 7. Build a district (requires completing resource step first)
     if (action.type === 'build') {
+      ensure(state.phase === 'turn_actions', 'BAD_PHASE', '请先完成基础资源步骤（拿金币或摸牌）再建造地区')
       ensure(turn.buildsLeft > 0, 'BUILD_LIMIT', '本回合建造次数已用完')
       const handIdx = owner.hand.indexOf(action.cardId)
       ensure(handIdx !== -1, 'INVALID_CARD', '手牌中没有该地区牌')
@@ -764,6 +768,7 @@ const driver = {
       ensure(!turn.abilityUsed, 'ALREADY_USED', '本回合已发动过盗贼技能')
       ensure(action.targetCharacter >= 3 && action.targetCharacter <= 8, 'INVALID_TARGET', '偷窃目标必须为 3 至 8 号角色')
       ensure(action.targetCharacter !== state.assassinated, 'INVALID_TARGET', '不能偷窃已被刺杀的角色')
+      ensure(!state.draft?.faceup?.includes(action.targetCharacter), 'INVALID_TARGET', '不能偷窃本轮明弃的角色')
       state.robbed = action.targetCharacter
       turn.abilityUsed = true
       pushLog(
@@ -868,8 +873,9 @@ const driver = {
       return {}
     }
 
-    // 15. End turn (auto-collect uncollected tax as convenience safeguard)
+    // 15. End turn (requires completing resource step first; auto-collect uncollected tax as convenience safeguard)
     if (action.type === 'end_turn') {
+      ensure(state.phase === 'turn_actions', 'BAD_PHASE', '请先完成基础资源步骤（拿金币或摸牌）再结束回合')
       const ch = CHARACTER_MAP[turn.character]
       if (ch.color && !turn.taxCollected) {
         const amount = calcTaxAmount(owner, turn.character)

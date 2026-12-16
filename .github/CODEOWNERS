@@ -1,4 +1,4 @@
-# All non-game changes still require the site owner. The protected gate and
-# independent signer enforce additional game-specific escalation.
-* @infinityyf
-/projects/**
+# Platform approvals depend on the PR author, not just the path.
+# Required status nan-review enforces owner review for untrusted platform changes
+# from the protected main workflow. Keep gate and one independent approval.
+*

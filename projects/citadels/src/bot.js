@@ -594,7 +594,7 @@ export function decideBotAction(view, seat) {
       const exclude = new Set([1, 2, ...view.faceupDiscards, ...view.me.characters])
       if (view.assassinated) exclude.add(view.assassinated)
       const candidates = [3, 4, 5, 6, 7, 8].filter((r) => !exclude.has(r))
-      const fallback = [3, 4, 5, 6, 7, 8].filter((r) => r !== view.assassinated)
+      const fallback = [3, 4, 5, 6, 7, 8].filter((r) => r !== view.assassinated && !view.faceupDiscards.includes(r))
       const pool = candidates.length ? candidates : fallback
 
       const expectedGold = new Map(pool.map((r) => [r, 0]))

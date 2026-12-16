@@ -1,14 +1,14 @@
 # NanTrippleOne 网站仓库
 
-所有新增和修改统一提交网站仓库的单游戏 GitHub PR，包括静态页面和外站入口。普通贡献者只负责 PR 与验收说明，签名和发布仅由获授权的负责人执行。
+所有新增和修改统一提交网站仓库的 GitHub PR，包括静态页面和外站入口。普通贡献者只负责 PR 与验收说明，签名和发布仅由获授权的负责人执行。
 
-自动交付遵守 [CI 和部署规范](docs/delivery.md)。游戏任务只交付一款候选包，可用自己的项目签名请求 check 或 status。禁止游戏任务改工作流、审批清单、服务配置或接触其他密钥。仅受保护的独立签发器按已批准的单游戏 PR 签署精确 CI 产物。立即检查只允许空闲切换。六小时补偿仅可对已签发 scheduled 的目标提前十分钟通知并释放旧局。全站维护须所有者单独审核并指定平台提交。禁止将整个仓库、开发依赖或私钥部署到生产。
+自动交付遵守 [CI 和部署规范](docs/delivery.md)。每款游戏独立交付候选包，可用自己的项目签名请求 check 或 status。禁止游戏任务改工作流、审批清单、服务配置或接触其他密钥。仅受保护的独立签发器按已批准的游戏 PR 签署精确 CI 产物。立即检查只允许空闲切换。六小时补偿仅可对已签发 scheduled 的目标提前十分钟通知并释放旧局。全站维护须所有者单独审核并指定平台提交。禁止将整个仓库、开发依赖或私钥部署到生产。
 
 先读 [工程边界](docs/boundaries.md)、[接入协议](docs/integration.md) 和 [宿主协议](docs/protocol.md)。机器入口为 `/.well-known/nan-platform.json`。
 
 - 本仓库根目录以本文件为准。游戏的唯一源码路径是 `projects/<gameId>/`。不要另建仓库、嵌套 Git、子模块或维护另一份可写源码树。使用仓库内的 [Skill](.agents/skills/nan-tabletop-integration/SKILL.md)，独立交付时附同版工具包。
-- 先确认任务归属。游戏任务使用 `$nan-tabletop-integration`，只允许在获授权的 `projects/<gameId>/` 内修改。读取该目录的 AGENTS.md，核实 game.json 的 id 与目录名一致。参阅[单目录开发流程](docs/projects.md)。平台任务不修改游戏目录。
-- 一个游戏 PR 只涉及一款游戏。禁止统一 npm workspace、跨项目依赖、目录链接、共享 node_modules、共享密钥或构建产物。禁止游戏开发任务修改平台、其他游戏、运行库、预置版本、签名配置或管理权限。
+- 先确认任务归属。游戏任务使用 `$nan-tabletop-integration`，逐项确认授权，在各自的 `projects/<gameId>/` 内修改。逐款读取目录的 AGENTS.md，核实 game.json 的 id 与目录名一致。参阅[单目录开发流程](docs/projects.md)。平台任务不修改游戏目录。
+- 同一 PR 可提交多款已获授权的游戏，逐款检查并独立构建、签发、更新和回退。混合平台文件需要平台授权和 CODEOWNER 审核。禁止统一 npm workspace、跨项目依赖、目录链接、共享 node_modules、共享密钥或构建产物。禁止游戏开发任务修改平台、未授权游戏、运行库、预置版本、签名配置或管理权限。
 - 平台管理身份、好友、房间、邀请、控制权、恢复、数据库与执行边界。禁止导入游戏源码、扫描开发目录、在平台进程中执行上传代码或按游戏 ID 定制业务逻辑。
 - HTTP 契约源为 [server/schema.js](server/schema.js)，发布格式源为 [server/packages.js](server/packages.js)。生成物运行 `npm run contracts`。变更协议时保留兼容路径并同步 SDK、类型、说明和测试。迁移只追加新编号 SQL。数据库事务禁止 await。
 - 验收用独立 NAN_DB。执行 `npm run build`、`npm run contracts` 和 `npm test`，不携带预置包时执行 `npm run test:core`。浏览器流程见 [验收](docs/verification.md)。保留现有用户数据库与旧版本。不得将联调成功表述为已获准发布。
@@ -17,8 +17,8 @@
 
 ## 提交和跟踪游戏 PR
 
-1. 在已获授权的交付范围内，完成开发和测试后默认提交正式 PR（Ready for review）。先同步最新 `main`，核对差异仅含目标游戏并复测。已有 PR 就沿用原分支，将已完成且允许提审的草稿转正。仅在工作未完成或用户要求保留草稿时使用 Draft。仅本地、禁止合并或暂不上线的要求优先，提审前按[交付清单](.agents/skills/nan-tabletop-integration/references/updates.md)处理。
-2. 对最新提交分别核实 Platform 的 `gate`、官方 Codex 完成且无发现的审查摘要、有效批准和实际合并状态。按[审核门槛](docs/delivery.md#单游戏自动发布)保留成员和所有者审批。可信开发者的标准版本可由机器人批准。新增语音、实时通道或 AI 席位须有对应授权。平台、敏感依赖、安装脚本和其他权限提升仍由所有者审核。
+1. 在已获授权的交付范围内，完成开发和测试后默认提交正式 PR（Ready for review）。先同步最新 `main`，核对完整差异和授权范围，逐款复测。已有 PR 就沿用原分支，将已完成且允许提审的草稿转正。仅在工作未完成或用户要求保留草稿时使用 Draft。仅本地、禁止合并或暂不上线的要求优先，提审前按[交付清单](.agents/skills/nan-tabletop-integration/references/updates.md)处理。
+2. 对最新提交分别核实 `gate` 和 `nan-review`、官方 Codex 完成且无发现的审查摘要、有效批准和实际合并状态。按[审核门槛](docs/delivery.md#单游戏自动发布)保留成员和所有者审批。`infinityyf` 和 `jiangzuojiben` 从本仓库分支提交时，审核器核验数字账号 ID、当前写权限、触发人及最新提交。两人可在全仓库走机器人独立批准和自动合并，范围包括平台、审批、CI、依赖、权限和签发机制。游戏新增语音、实时通道或 AI 席位可凭逐款构建证明自动签发。其他作者的敏感变更仍需所有者审核。平台部署始终单独审批。自动化权限不扩大任务授权，游戏任务仍遵守工程边界。
 3. 在原 PR 修复核实的问题，复测并推送后等待新提交的复审。合并后按交付范围跟踪主线构建、签发结果和目标站实际版本。遇到人工审批、超时或其他阻塞，报告 PR、提交、检查链接和具体原因。不要跳过保护、代替他人批准或把检查通过当成已经上线。
 
 ## Review guidelines

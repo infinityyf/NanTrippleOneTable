@@ -1,11 +1,14 @@
 name: Member review
 on:
   pull_request_review:
-    types: [submitted]
+    types: [submitted, dismissed]
 permissions: {}
 jobs:
   signal:
-    if: github.event.review.state == 'approved'
+    if: >-
+      github.event.action == 'dismissed' ||
+      github.event.review.state == 'approved' ||
+      github.event.review.state == 'changes_requested'
     runs-on: ubuntu-latest
     steps:
       - run: echo "The trusted reviewer will independently check the PR."

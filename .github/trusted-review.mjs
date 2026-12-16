@@ -1,8 +1,14 @@
-import { trustedAuthor, capabilities, requiresOwner, canReviewSupportingChange } from '../tools/delivery/trust.js'
+import { runItems } from './run-evidence.mjs'
+import {
+  trustedAuthor,
+  capabilities,
+  requiresOwner,
+  canReviewSupportingChange,
+} from '../tools/delivery/trust.js'
 
 // A PR build publishes metadata only. Do not download, import or extract its artifacts here.
 // The protected signer later matches this digest against the independent main build.
-export function eligible(pr, run, repo, permission) {
+export function repositoryAuthor(pr, repo, permission) {
   return (
     pr.user.type === 'User' &&
     trustedAuthor(pr.user.id) &&
@@ -12,7 +18,17 @@ export function eligible(pr, run, repo, permission) {
     pr.base.repo.full_name === repo &&
     pr.base.ref === 'main' &&
     !pr.draft &&
-    !pr.labels.some((l) => l.name === 'manual-review') &&
+    !pr.labels.some((l) => l.name === 'manual-review')
+  )
+}
+export async function verifiedAuthor(pr, run, repo, api) {
+  if (!trustedAuthor(pr.user.id)) return false
+  const permission = await api('collaborators/' + encodeURIComponent(pr.user.login) + '/permission')
+  return eligible(pr, run, repo, permission)
+}
+export function eligible(pr, run, repo, permission) {
+  return (
+    repositoryAuthor(pr, repo, permission) &&
     run.event === 'pull_request' &&
     run.path === '.github/workflows/verify.yml' &&
     run.conclusion === 'success' &&
@@ -26,28 +42,56 @@ export function eligible(pr, run, repo, permission) {
     (run.actor.id === pr.user.id || run.actor.id === pr.base.repo.owner.id)
   )
 }
-export function proofOf(artifacts, id, prior = {}, authorId) {
-  const proofs = artifacts.filter((a) => a.name.startsWith('game-proof-'))
-  if (proofs.length !== 1 || proofs[0].expired) return null
-  const [, game, digest, flags] =
-    /^game-proof-([a-z][a-z0-9-]{1,39})-([a-f0-9]{64})-([01]{3})$/.exec(proofs[0].name) ?? []
-  if (game !== id || requiresOwner(flags, capabilities(prior), authorId)) return null
-  return { digest, flags }
+export function proofOf(artifacts, id, prior = {}, authorId, ids = [id]) {
+  const proofs = new Map()
+  for (const artifact of artifacts) {
+    if (!artifact.name.startsWith('game-proof-')) continue
+    const [, game, digest, flags] =
+      /^game-proof-([a-z][a-z0-9-]{1,39})-([a-f0-9]{64})-([01]{3})$/.exec(artifact.name) ?? []
+    if (!game || proofs.has(game) || !ids.includes(game)) return null
+    proofs.set(game, { digest, flags, expired: artifact.expired })
+  }
+  const proof = proofs.get(id)
+  if (
+    !proof ||
+    proof.expired ||
+    proofs.size !== ids.length ||
+    requiresOwner(proof.flags, capabilities(prior), authorId)
+  )
+    return null
+  return { digest: proof.digest, flags: proof.flags }
 }
+
+// v1 receipts remain valid only for their original single-project PRs.
+export function reviewProof(body, s) {
+  const lines = (body ?? '').trim().split(/\r?\n/)
+  if (!s.ids || s.ids.length === 1) {
+    const [, runId, digest] = /^trusted-game-v1 ([1-9][0-9]{0,15}) ([a-f0-9]{64})$/.exec(lines.at(-1)) ?? []
+    return runId ? { runId, digest } : null
+  }
+  const entries = new Map()
+  for (const line of lines.filter((l) => l.startsWith('trusted-game-'))) {
+    const [, id, runId, digest] =
+      /^trusted-game-v2 ([a-z][a-z0-9-]{1,39}) ([1-9][0-9]{0,15}) ([a-f0-9]{64})$/.exec(line) ?? []
+    if (!id || !s.ids.includes(id) || entries.has(id)) return null
+    entries.set(id, { runId, digest })
+  }
+  return entries.get(s.id) ?? null
+}
+
 export async function trustedBuild({ pr, s, run, api, repo, prior }) {
-  if (!trustedAuthor(pr.user.id) || !run || !s || s.changes.length !== pr.changed_files) return null
-  const permission = await api('collaborators/' + encodeURIComponent(pr.user.login) + '/permission')
-  if (!eligible(pr, run, repo, permission)) return null
-  const { jobs } = await api('actions/runs/' + run.id + '/jobs?per_page=100')
+  if (!trustedAuthor(pr.user.id) || !run || !s || (s.fileCount ?? s.changes.length) !== pr.changed_files)
+    return null
+  if (!(await verifiedAuthor(pr, run, repo, api))) return null
+  const jobs = await runItems(api, run.id, 'jobs')
   if (
     !['gate', 'game (' + s.id + ')'].every((name) =>
       jobs.some((j) => j.name === name && j.conclusion === 'success'),
     )
   )
     return null
-  const { artifacts, total_count } = await api('actions/runs/' + run.id + '/artifacts?per_page=100')
-  if (total_count !== artifacts.length) return null
-  return proofOf(artifacts, s.id, prior, pr.user.id)
+  const artifacts = await runItems(api, run.id, 'artifacts')
+  return proofOf(artifacts, s.id, prior, pr.user.id, s.signedIds ?? s.ids)
 }
 // Documentation and tests can merge without creating a release. Runtime changes still need a new version.
 export function supportingChange(s, authorId) {
