@@ -12,7 +12,7 @@ from pathlib import Path
 # Isolated (-I) Python loads only host-installed policy, never a release module.
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from platform_release import MAX_ZIP, deploy, digest, require
+from platform_release import CURRENT, MAX_ZIP, deploy, digest, require
 
 REPO = 'infinityyf/NanTrippleOneTable'
 REPO_ID = 1495223160
@@ -62,13 +62,75 @@ def authorize(token, raw):
     return claims, check_claims(claims, raw)
 
 
+# Directory object IDs cover additions, removals, permissions and all descendants.
+# Mixed directories (e.g. docs and tools) are checked file-by-file below.
+RUNTIME_DIRS = {'web', 'server', 'sdk', 'migrations'}
+BUILD_INPUTS = {'package.json', 'package-lock.json', '.gitattributes', 'tools/build.js',
+                'tools/production.js', '.github/workflows/verify.yml'}
+OPTIONAL_INPUTS = {'.npmrc', 'npm-shrinkwrap.json', 'tsconfig.json', 'jsconfig.json'}
+
+
+def runtime_paths():
+    # The host's trusted inventory is also enforced by platform_release.compatible.
+    # Never let a requested archive declare which source files must match.
+    manifest = (CURRENT / 'SHA256SUMS').read_text().splitlines()
+    shipped = {line.split('  ', 1)[1] for line in manifest}
+    require({'dist/app.js', 'docs/discovery.json', 'tools/admin.js'} <= shipped, 'inventory')
+    # dist is generated from web, the build script and pinned packages.
+    covered = RUNTIME_DIRS | {'dist'}
+    return BUILD_INPUTS | {p for p in shipped if p.partition('/')[0] not in covered}
+
+
+def git_tree(sha, recursive=False):
+    require(re.fullmatch('[a-f0-9]{40}', sha), 'tree id')
+    result = github('git/trees/' + sha + ('?recursive=1' if recursive else ''))
+    entries = {x['path']: (x['mode'], x['sha']) for x in result['tree']}
+    require(result['truncated'] is False and len(entries) == len(result['tree']), 'incomplete tree')
+    return entries
+
+
+def same_runtime(old, new, *, dispatch=False):
+    if old == new:
+        return True
+    paths = runtime_paths()
+    if dispatch:
+        # A running request must still use the current owner deployment workflow.
+        paths.add(WORKFLOW)
+    left, right = git_tree(old), git_tree(new)
+    required = RUNTIME_DIRS | {p for p in paths if '/' not in p}
+    if not required <= left.keys() or not required <= right.keys():
+        return False
+    if any(left.get(p) != right.get(p) for p in required | OPTIONAL_INPUTS):
+        return False
+    # Fetch only changed, mixed subtrees. Never enumerate projects or rely on
+    # the bounded file list of a GitHub compare response.
+    mixed = {}
+    for path in sorted(paths):
+        root, _, name = path.partition('/')
+        if name:
+            mixed.setdefault(root, set()).add(name)
+    for root, names in mixed.items():
+        if not all(root in tree and tree[root][0] == '040000' for tree in (left, right)):
+            return False
+        if left[root] == right[root]:
+            continue
+        a, b = git_tree(left[root][1], True), git_tree(right[root][1], True)
+        if any(name not in a or a[name] != b.get(name) for name in names):
+            return False
+    return True
+
+
 def check_main(c):
-    require(github('git/ref/heads/main')['object']['sha'] == c['sha'], 'main moved')
+    head = github('git/ref/heads/main')['object']['sha']
+    require(same_runtime(c['sha'], head, dispatch=True), 'main moved')
     job = github('actions/runs/' + c['run_id'])
     require(job['path'] == WORKFLOW and job['event'] == 'workflow_dispatch' and job['run_attempt'] == 1
             and job['status'] == 'in_progress' and job['head_sha'] == c['sha']
             and job['head_branch'] == 'main' and job['head_repository']['id'] == REPO_ID
             and job['actor']['id'] == job['triggering_actor']['id'] == OWNER, 'dispatch')
+    if head != c['sha']:
+        # A tree comparison may take several round trips. Do not race a second change.
+        require(github('git/ref/heads/main')['object']['sha'] == head, 'main moved')
     return job
 
 
@@ -80,13 +142,7 @@ def verify_build(c, build, mode, sha, checksum):
             and run['head_branch'] == 'main' and run['head_repository']['id'] == REPO_ID
             and run['event'] in ('push', 'workflow_dispatch') and run['conclusion'] == 'success',
             'platform build')
-    if sha != c['sha']:
-        # A game-only merge need not force another platform build.
-        def platform_tree(commit):
-            tree = github('git/trees/' + commit)
-            require(not tree['truncated'], 'incomplete tree')
-            return {x['path']: (x['mode'], x['sha']) for x in tree['tree'] if x['path'] != 'projects'}
-        require(platform_tree(sha) == platform_tree(c['sha']), 'stale platform')
+    require(same_runtime(sha, c['sha']), 'stale platform')
     result = github(f'actions/runs/{build}/artifacts?name=platform-{sha}')
     require(result['total_count'] == 1, 'ambiguous artifact')
     item, = result['artifacts']
@@ -137,6 +193,7 @@ def handle():
         def before_switch():
             require(time.time() < c['exp'], 'expired')
             check_main(c)
+            require(time.time() < c['exp'], 'expired')
 
         result = deploy(raw, sha, mode, before_switch)
         print('confirmed', c['run_id'], result, file=sys.stderr)
