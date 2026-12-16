@@ -267,38 +267,48 @@ void main() {
       float yd = abs(vWorld.y - uBlood[k].y);
       if (yd > 0.78) continue;
       vec2 rel = vWorld.xz - uBlood[k].xz;
+      float r2 = dot(rel, rel);
+      float maxR = 1.08 * bw;
+      if (r2 > maxR * maxR) continue;
       vec2 bd = uBloodDir[k];
       float al = dot(rel, bd);
       float ac = dot(rel, vec2(-bd.y, bd.x));
       float fk = float(k) * 5.7;
-      // 1) Domain-warped organic impact pool (zero artificial star spikes!)
-      vec2 warp = vec2(bFbm(rel * 8.5 + fk) - 0.5, bFbm(rel * 8.5 + fk + 11.3) - 0.5);
-      vec2 sp = vec2(al * 0.62 - 0.07, ac * 1.18) + warp * 0.14;
-      float r0 = length(sp);
-      float rad = (0.115 + 0.055 * bFbm(sp * 14.0 + fk)) * bw;
-      float core = smoothstep(rad + 0.014, rad - 0.018, r0);
-      float halo = smoothstep(rad * 1.48 + 0.03, rad * 0.82, r0);
-      // 2) Directional high-velocity cast-off streaks (stretched needle-like teardrops along spray axis!)
-      vec2 sg = vec2(al * 10.5, ac * 34.0) + fk;
-      vec2 sc = floor(sg);
-      vec2 sf = fract(sg) - 0.5;
-      float sr = bHash(sc);
-      float inFan = smoothstep(0.68 * bw, 0.02, length(vec2(al * 0.42 - 0.18, ac * 1.45))) * smoothstep(-0.18, 0.05, al);
-      float stR = mix(0.05, 0.34, sr * sr) * step(0.56, sr) * inFan;
-      float streak = smoothstep(stR + 0.04, stR - 0.02, length(sf + (vec2(sr, fract(sr * 19.7)) - 0.5) * 0.42));
-      // 3) Fine micro-spatter aerosol droplets scattered forward across felt & walnut rail
-      vec2 mg = rel * 28.0 + fk + 3.1;
-      vec2 mc = floor(mg);
-      vec2 mf = fract(mg) - 0.5;
-      float mr = bHash(mc);
-      float mR = mix(0.04, 0.25, mr * mr) * step(0.66, mr) * inFan;
-      float micro = smoothstep(mR + 0.04, mR - 0.02, length(mf + (vec2(mr, fract(mr * 23.1)) - 0.5) * 0.48));
+      // 1) Domain-warped organic impact pool (only evaluate FBM inside tight pool radius!)
+      float core = 0.0;
+      float halo = 0.0;
+      if (r2 < 0.36 * bw * bw) {
+        vec2 warp = vec2(bFbm(rel * 8.5 + fk) - 0.5, bFbm(rel * 8.5 + fk + 11.3) - 0.5);
+        vec2 sp = vec2(al * 0.62 - 0.07, ac * 1.18) + warp * 0.14;
+        float r0 = length(sp);
+        float rad = (0.115 + 0.055 * bFbm(sp * 14.0 + fk)) * bw;
+        core = smoothstep(rad + 0.014, rad - 0.018, r0);
+        halo = smoothstep(rad * 1.48 + 0.03, rad * 0.82, r0);
+      }
+      // 2) & 3) Cast-off streaks & micro-spatter (only evaluated inside tight forward spray cone!)
+      float streak = 0.0;
+      float micro = 0.0;
+      float inFan = smoothstep(0.62 * bw, 0.02, length(vec2(al * 0.52 - 0.16, ac * 1.45))) * smoothstep(-0.18, 0.05, al);
+      if (inFan > 0.005) {
+        vec2 sg = vec2(al * 10.5, ac * 34.0) + fk;
+        vec2 sc = floor(sg);
+        vec2 sf = fract(sg) - 0.5;
+        float sr = bHash(sc);
+        float stR = mix(0.05, 0.34, sr * sr) * step(0.56, sr) * inFan;
+        streak = smoothstep(stR + 0.04, stR - 0.02, length(sf + (vec2(sr, fract(sr * 19.7)) - 0.5) * 0.42));
+        vec2 mg = rel * 28.0 + fk + 3.1;
+        vec2 mc = floor(mg);
+        vec2 mf = fract(mg) - 0.5;
+        float mr = bHash(mc);
+        float mR = mix(0.04, 0.25, mr * mr) * step(0.66, mr) * inFan;
+        micro = smoothstep(mR + 0.04, mR - 0.02, length(mf + (vec2(mr, fract(mr * 23.1)) - 0.5) * 0.48));
+      }
       // 4) Gravity vertical drip streaks on vertical surfaces (rail side, chair leather, rear wall)
       float isVert = smoothstep(0.60, 0.25, abs(n.y));
       float drip = 0.0;
-      if (isVert > 0.01 && length(rel) < 0.72 * bw) {
+      if (isVert > 0.01 && r2 < 0.52 * bw * bw) {
         float colN = bNoise(vec2((al + ac) * 24.0 + fk, vWorld.y * 2.2));
-        float tip = smoothstep(0.68, 0.84, colN) * smoothstep(0.75, 0.05, length(rel) / max(bw, 0.1));
+        float tip = smoothstep(0.68, 0.84, colN) * smoothstep(0.75, 0.05, sqrt(r2) / max(bw, 0.1));
         drip = tip * isVert * smoothstep(uBlood[k].y + 0.48, uBlood[k].y - 0.28, vWorld.y);
       }
       float ya = smoothstep(0.76, 0.06, yd);
