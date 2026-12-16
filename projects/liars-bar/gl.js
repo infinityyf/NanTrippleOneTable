@@ -197,6 +197,25 @@ vec3 evalTavernIBL(vec3 n, vec3 v, vec3 f0, float rough, float ndv) {
   return env * F * mix(0.82, 0.14, rough);
 }
 
+float bHash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float bNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(bHash(i), bHash(i + vec2(1.0, 0.0)), u.x),
+    mix(bHash(i + vec2(0.0, 1.0)), bHash(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+
+float bFbm(vec2 p) {
+  return bNoise(p) * 0.62 + bNoise(p * 2.13 + 4.7) * 0.28 + bNoise(p * 4.41 + 9.2) * 0.10;
+}
+
 void main() {
   vec3 n = normalize(vNorm);
   vec3 v = normalize(uEye - vWorld);
@@ -237,39 +256,78 @@ void main() {
 
   // Convert sRGB albedo to linear for rich realistic noir contrast
   vec3 linAlb = pow(max(albedo, vec3(0.001)), vec3(2.2));
-  // Permanent in-match PBR glossy wet blood splatters on felt, walnut rail & tavern booth/wall (never stains cards!)
+  vec3 f0 = mix(vec3(0.04), linAlb, metal);
+  // Forensic multi-layer permanent PBR blood spatter (soaked felt halo + dark coagulated oxblood + cast-off streaks + gravity drips)
   if (tag == 1 || tag == 2 || tag == 5 || tag == 6) {
-    float bm = 0.0;
+    float bHalo = 0.0;
+    float bWet = 0.0;
     for (int k = 0; k < 4; k++) {
       float bw = uBlood[k].w;
       if (bw <= 0.01) continue;
       float yd = abs(vWorld.y - uBlood[k].y);
-      if (yd > 0.74) continue;
+      if (yd > 0.78) continue;
       vec2 rel = vWorld.xz - uBlood[k].xz;
+      float r2 = dot(rel, rel);
+      float maxR = 1.08 * bw;
+      if (r2 > maxR * maxR) continue;
       vec2 bd = uBloodDir[k];
       float al = dot(rel, bd);
       float ac = dot(rel, vec2(-bd.y, bd.x));
-      vec2 sp = vec2(al * 0.52 - 0.09, ac * 1.15);
-      float ang = atan(sp.y, sp.x);
-      float nOrg = sin(rel.x * 27.0 + rel.y * 19.0) * cos(rel.y * 31.0 - rel.x * 23.0);
-      float lb = 0.135 + 0.055 * sin(ang * 5.0 + float(k) * 2.1) + 0.036 * sin(ang * 9.0 - float(k) * 3.7) + 0.028 * nOrg;
-      float pool = smoothstep(lb * bw + 0.018, lb * bw - 0.016, length(sp));
-      vec2 g = rel * 18.0 + float(k) * 7.3;
-      vec2 cl = floor(g);
-      vec2 fr = fract(g) - 0.5;
-      float rn = fract(sin(dot(cl, vec2(127.1, 311.7))) * 43758.5453);
-      float ic = smoothstep(0.62 * bw, 0.06, length(vec2(al * 0.44 - 0.16, ac * 1.22)));
-      float dr = mix(0.06, 0.31, rn * rn) * step(0.44, rn) * ic;
-      float drops = smoothstep(dr + 0.05, dr - 0.02, length(fr + (vec2(rn, fract(rn * 17.3)) - 0.5) * 0.44));
-      bm = max(bm, clamp(pool + drops * 0.94, 0.0, 1.0) * smoothstep(0.72, 0.06, yd));
+      float fk = float(k) * 5.7;
+      // 1) Domain-warped organic impact pool (only evaluate FBM inside tight pool radius!)
+      float core = 0.0;
+      float halo = 0.0;
+      if (r2 < 0.36 * bw * bw) {
+        vec2 warp = vec2(bFbm(rel * 8.5 + fk) - 0.5, bFbm(rel * 8.5 + fk + 11.3) - 0.5);
+        vec2 sp = vec2(al * 0.62 - 0.07, ac * 1.18) + warp * 0.14;
+        float r0 = length(sp);
+        float rad = (0.115 + 0.055 * bFbm(sp * 14.0 + fk)) * bw;
+        core = smoothstep(rad + 0.014, rad - 0.018, r0);
+        halo = smoothstep(rad * 1.48 + 0.03, rad * 0.82, r0);
+      }
+      // 2) & 3) Cast-off streaks & micro-spatter (only evaluated inside tight forward spray cone!)
+      float streak = 0.0;
+      float micro = 0.0;
+      float inFan = smoothstep(0.62 * bw, 0.02, length(vec2(al * 0.52 - 0.16, ac * 1.45))) * smoothstep(-0.18, 0.05, al);
+      if (inFan > 0.005) {
+        vec2 sg = vec2(al * 10.5, ac * 34.0) + fk;
+        vec2 sc = floor(sg);
+        vec2 sf = fract(sg) - 0.5;
+        float sr = bHash(sc);
+        float stR = mix(0.05, 0.34, sr * sr) * step(0.56, sr) * inFan;
+        streak = smoothstep(stR + 0.04, stR - 0.02, length(sf + (vec2(sr, fract(sr * 19.7)) - 0.5) * 0.42));
+        vec2 mg = rel * 28.0 + fk + 3.1;
+        vec2 mc = floor(mg);
+        vec2 mf = fract(mg) - 0.5;
+        float mr = bHash(mc);
+        float mR = mix(0.04, 0.25, mr * mr) * step(0.66, mr) * inFan;
+        micro = smoothstep(mR + 0.04, mR - 0.02, length(mf + (vec2(mr, fract(mr * 23.1)) - 0.5) * 0.48));
+      }
+      // 4) Gravity vertical drip streaks on vertical surfaces (rail side, chair leather, rear wall)
+      float isVert = smoothstep(0.60, 0.25, abs(n.y));
+      float drip = 0.0;
+      if (isVert > 0.01 && r2 < 0.52 * bw * bw) {
+        float colN = bNoise(vec2((al + ac) * 24.0 + fk, vWorld.y * 2.2));
+        float tip = smoothstep(0.68, 0.84, colN) * smoothstep(0.75, 0.05, sqrt(r2) / max(bw, 0.1));
+        drip = tip * isVert * smoothstep(uBlood[k].y + 0.48, uBlood[k].y - 0.28, vWorld.y);
+      }
+      float ya = smoothstep(0.76, 0.06, yd);
+      float wet = clamp(core * 0.96 + streak * 0.90 + micro * 0.85 + drip * 0.88, 0.0, 1.0) * ya;
+      bWet = max(bWet, wet);
+      bHalo = max(bHalo, clamp(halo * 0.78 + streak * 0.35, 0.0, 1.0) * ya);
     }
-    if (bm > 0.01) {
-      linAlb = mix(linAlb, vec3(0.044, 0.0018, 0.0025), bm * 0.94);
-      rough = mix(rough, 0.12, bm * 0.88);
-      metal = mix(metal, 0.02, bm);
+    if (bHalo > 0.01 || bWet > 0.01) {
+      // Damp soaked felt/wood outer ring (matte dark stain)
+      linAlb *= mix(1.0, 0.32, bHalo * 0.86);
+      rough = mix(rough, 0.56, bHalo * 0.45);
+      // Coagulated dark oxblood liquid core & streaks (near-black venous red + chilling wet gloss!)
+      vec3 oxblood = mix(vec3(0.030, 0.0010, 0.0014), vec3(0.014, 0.0004, 0.0007), clamp(bWet * 1.2, 0.0, 1.0));
+      linAlb = mix(linAlb, oxblood, bWet * 0.96);
+      rough = mix(rough, 0.085, bWet * 0.92);
+      metal = mix(metal, 0.01, bWet);
+      f0 = mix(f0, vec3(0.048), bWet * 0.88);
     }
   }
-  vec3 f0 = mix(vec3(0.04), linAlb, metal);
   float ndv = clamp(dot(n, v), 0.001, 1.0);
 
   // 1) Primary Tight Overhead Dirty-Tungsten Spotlight (Original Liar's Bar dramatic chiaroscuro pool!)
@@ -506,18 +564,18 @@ void main() {
   vec3 F = normalize(uDir);
   vec3 R = normalize(cross(F, vec3(0.0, 1.0, 0.0)));
   vec3 U = cross(R, F);
-  float mist = step(0.62, aVel.w);
+  float mist = step(0.63, aVel.w);
   vMist = mist;
-  vSeed = aVel.w * 29.3 + aVel.x * 7.1;
-  float drag = mix(0.85, 2.5, mist);
+  vSeed = aVel.w * 37.3 + aVel.x * 9.1;
+  float drag = mix(0.78, 2.7, mist);
   float t = uAge / (1.0 + uAge * drag);
   vec3 v0 = F * aVel.x + R * aVel.y + U * aVel.z;
-  vec3 p = uOrigin + v0 * t + vec3(0.0, -3.5 * t * t * (1.0 - mist * 0.65), 0.0);
+  vec3 p = uOrigin + v0 * t + vec3(0.0, -3.8 * t * t * (1.0 - mist * 0.70), 0.0);
   p.y = max(p.y, 0.778);
-  float dur = mix(1.35, 0.78, mist);
+  float dur = mix(1.42, 0.82, mist);
   float life = clamp(uAge / dur, 0.0, 1.0);
-  vAlpha = smoothstep(0.0, 0.03, life) * pow(1.0 - life, mix(1.15, 1.6, mist)) * mix(0.96, 0.58, mist);
-  gl_PointSize = mix(7.0 + fract(vSeed) * 14.0, 28.0 + life * 52.0, mist) * uDpr;
+  vAlpha = smoothstep(0.0, 0.025, life) * pow(1.0 - life, mix(1.1, 1.65, mist)) * mix(0.95, 0.48, mist);
+  gl_PointSize = mix(5.5 + fract(vSeed) * 12.5, 24.0 + life * 48.0, mist) * uDpr;
   gl_Position = uVP * vec4(p, 1.0);
 }`
 
@@ -529,13 +587,15 @@ in float vMist;
 out vec4 oCol;
 void main() {
   vec2 c = gl_PointCoord - 0.5;
-  float ang = atan(c.y, c.x);
-  float r = length(c) * 2.0;
-  float edge = 1.0 - (1.0 - vMist) * 0.22 * sin(ang * 3.0 + vSeed);
+  float ca = cos(vSeed), sa = sin(vSeed);
+  vec2 rc = vec2(c.x * ca - c.y * sa, (c.x * sa + c.y * ca) * mix(1.55, 1.0, vMist));
+  float ang = atan(rc.y, rc.x);
+  float r = length(rc) * 2.0;
+  float edge = 1.0 - (1.0 - vMist) * 0.24 * sin(ang * 3.0 + vSeed);
   if (r > edge) discard;
-  float mask = vMist > 0.5 ? exp(-r * r * 3.2) : smoothstep(edge, edge * 0.35, r);
-  float spec = (1.0 - vMist) * smoothstep(0.45, 0.0, length(c - vec2(-0.14, -0.14))) * 0.35;
-  vec3 col = mix(vec3(0.42, 0.014, 0.016), vec3(0.28, 0.010, 0.012), vMist) + vec3(0.75, 0.12, 0.10) * spec;
+  float mask = vMist > 0.5 ? exp(-r * r * 3.4) : smoothstep(edge, edge * 0.30, r);
+  float spec = (1.0 - vMist) * smoothstep(0.40, 0.0, length(c - vec2(-0.14, -0.14))) * 0.42;
+  vec3 col = mix(vec3(0.26, 0.006, 0.008), vec3(0.16, 0.004, 0.006), vMist) + vec3(0.58, 0.06, 0.05) * spec;
   oCol = vec4(col, mask * vAlpha);
 }`
 
@@ -906,17 +966,17 @@ function createParticles(gl) {
 }
 
 function createBloodBurst(gl) {
-  const count = 84
+  const count = 120
   const data = new Float32Array(count * 4)
   let seed = 42071
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
   for (let i = 0; i < count; i++) {
-    const isMist = i >= 52
-    const fwd = isMist ? 0.45 + rnd() * 1.45 : 1.35 + rnd() * 3.1
-    const spread = isMist ? 0.95 : 0.72
-    const latX = (rnd() - 0.5) * 2.0 * spread * fwd * 0.55
-    const latY = (rnd() - 0.35) * 2.0 * spread * fwd * 0.45
-    const sVal = isMist ? 0.65 + rnd() * 0.34 : rnd() * 0.60
+    const isMist = i >= 76
+    const fwd = isMist ? 0.38 + rnd() * 1.55 : 1.15 + rnd() * 3.45
+    const spread = isMist ? 0.92 : 0.68
+    const latX = (rnd() - 0.5) * 2.0 * spread * fwd * 0.54
+    const latY = (rnd() - 0.34) * 2.0 * spread * fwd * 0.44
+    const sVal = isMist ? 0.65 + rnd() * 0.34 : rnd() * 0.62
     data[i * 4] = fwd
     data[i * 4 + 1] = latX
     data[i * 4 + 2] = latY
@@ -1162,7 +1222,7 @@ export async function createRenderer(canvas) {
     gl,
     rigs,
     renderFrame(frame) {
-      const dpr = Math.min(window.devicePixelRatio || 1, canvas.clientWidth <= 720 ? 1.5 : 1.75)
+      const dpr = Math.min(window.devicePixelRatio || 1, Math.min(canvas.clientWidth, canvas.clientHeight) <= 520 ? 1.5 : 1.75)
       const w = Math.max(2, Math.floor(canvas.clientWidth * dpr))
       const h = Math.max(2, Math.floor(canvas.clientHeight * dpr))
       if (canvas.width !== w || canvas.height !== h) {

@@ -200,3 +200,27 @@ test('4 人全机器人完整实时对战可正常推进至唯一胜者结算', 
   // Voice restored for all 4 seats on finish
   assert.equal(r.voice.rows.every((row) => Array.isArray(row)), true)
 })
+
+test('暗语超 24 条保持 ID 递增、结算可连发，且开局首帧支持全套 4 种姿态', () => {
+  const seats = [1, 2]
+  let r = run(driver, { op: 'setup', seats })
+  r = run(driver, { op: 'act', seats, seat: 1, state: r.state, action: { type: 'launch' } })
+  let now = 1000
+  // Immediate emote on frame 1 (no 1800ms startup lock!)
+  r = stepFrame(r.state, seats, now, [{ seat: 1, received: now, action: { type: 'emote', kind: 'nod' } }])
+  assert.equal(r.views[1].players[0].emote, 'nod')
+  // Rapid chat > 24 messages keeps monotonic id for incremental UI rendering (advance clock <=250ms/tick!)
+  for (let i = 1; i <= 26; i++) {
+    now += 250; r = stepFrame(r.state, seats, now)
+    now += 250; r = stepFrame(r.state, seats, now, [{ seat: 1, received: now, action: { type: 'chat', text: `暗语${i}` } }])
+  }
+  assert.equal(r.views[1].chat.length, 24)
+  assert.equal(r.views[1].chat.at(-1).id, 26)
+  assert.equal(r.views[1].chat.at(-1).text, '暗语26')
+  // All 4 emotes work with 900ms cooldown
+  for (const kind of ['lean', 'shake', 'knock', 'nod']) {
+    for (let s = 0; s < 4; s++) { now += 250; r = stepFrame(r.state, seats, now) }
+    r = stepFrame(r.state, seats, now, [{ seat: 1, received: now, action: { type: 'emote', kind } }])
+    assert.equal(r.views[1].players[0].emote, kind)
+  }
+})

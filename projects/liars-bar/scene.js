@@ -67,9 +67,11 @@ export function buildFrame({
   time,
   dt,
   aspect,
+  viewH,
   camYaw,
   camPitch,
   camTilt,
+  selfEmote,
   userIdle,
   selectedCards,
   hoverCard,
@@ -156,8 +158,9 @@ export function buildFrame({
   ]
   const spotPower = (3.65 + lowTimePulse + Math.sin(time * 17.3) * 0.03) * (isDevil ? 1.2 : 1.0)
 
-  // First-person seated camera (adaptive portrait framing for mobile Option B!)
+  // First-person seated camera (adaptive portrait AND mobile-landscape framing!)
   const pMob = isSpectator ? 0 : clamp((0.85 - aspect) / 0.40, 0, 1)
+  const isMobLand = !isSpectator && pMob < 0.05 && (viewH || 720) <= 520 && aspect > 1.15
   let eye = [0, 1.46, 1.32]
   let target = [0, 1.12, -0.35]
   let up = [0, 1, 0]
@@ -169,6 +172,7 @@ export function buildFrame({
     target = [0, 0.98, 0]
   } else {
     let zoom = 0
+    let knockBump = 0
     let glance = 0
     if (pMob > 0.05 && userIdle && view?.phase === 'turn' && view.turnSeat !== mySeat) {
       const tSlot = slotMap.get(view.turnSeat)
@@ -177,6 +181,21 @@ export function buildFrame({
     }
     scene.autoYaw = lerp(scene.autoYaw, glance, Math.min(1, dt * 3.5))
     effYaw += scene.autoYaw
+    // First-person physical camera feedback when the player triggers an emote!
+    if (selfEmote?.kind) {
+      const eAge = time - selfEmote.startT
+      if (eAge >= 0 && eAge < 1.9) {
+        const env = Math.sin(clamp(eAge / 1.9, 0, 1) * Math.PI)
+        if (selfEmote.kind === 'lean') { zoom += 0.16 * env; effPitch -= 0.08 * env }
+        else if (selfEmote.kind === 'nod') effPitch += Math.sin(eAge * 12.5) * 0.12 * env
+        else if (selfEmote.kind === 'shake') effYaw += Math.sin(eAge * 16.5) * 0.18 * env
+        else if (selfEmote.kind === 'knock') {
+          const b1 = Math.exp(-Math.pow((eAge - 0.06) / 0.045, 2))
+          const b2 = Math.exp(-Math.pow((eAge - 0.34) / 0.045, 2))
+          knockBump = -(b1 + b2) * 0.022
+        }
+      }
+    }
     if (view?.phase === 'reveal') {
       zoom = 0.24 * easeOutCubic((time - scene.revealStartT) / 0.55)
       effYaw *= 0.45
@@ -190,7 +209,7 @@ export function buildFrame({
     }
     const shakeX = scene.camShake > 0 ? Math.sin(time * 74) * 0.055 * scene.camShake : 0
     const shakeY = scene.camShake > 0 ? Math.cos(time * 61) * 0.045 * scene.camShake : 0
-    eye = [Math.sin(camTilt) * 0.13 + shakeX, 1.46 + 0.05 * pMob + shakeY - zoom * 0.10, 1.34 + 0.28 * pMob - zoom]
+    eye = [Math.sin(camTilt) * 0.13 + shakeX, 1.46 + 0.05 * pMob + shakeY + knockBump - zoom * 0.10, 1.34 + 0.28 * pMob - zoom]
     const lookR = 1.6
     const pOff = -0.14 - 0.04 * pMob
     target = [
@@ -200,7 +219,7 @@ export function buildFrame({
     ]
     up = [Math.sin(camTilt * 0.85), Math.cos(camTilt * 0.85), 0]
   }
-  const proj = mat4Perspective(isSpectator ? 0.88 : lerp(0.94, 1.28, pMob), aspect, 0.05, 18.0)
+  const proj = mat4Perspective(isSpectator ? 0.88 : isMobLand ? 0.99 : lerp(0.94, 1.28, pMob), aspect, 0.05, 18.0)
   const vp = mat4Mul(proj, mat4LookAt(eye, target, up))
   scene.lastVP = vp
 
@@ -504,6 +523,11 @@ export function buildFrame({
         const wy = eye[1] + fy * ld + ry * lx + uy * ly
         const wz = eye[2] + fz * ld + rz * lx + uz * ly
         cm = mat4Transform(wx, wy, wz, -effYaw, 1.16 + effPitch - (isSel ? 0.10 : 0), -t * 0.16, lerp(1.28, 0.90, pMob))
+      } else if (isMobLand) {
+        const wx = t * Math.min(0.27, 0.064 * n) + Math.sin(camYaw) * 0.03
+        const wy = 1.115 - Math.abs(t) * 0.022 + lift * 0.72
+        const wz = 0.88 + Math.abs(t) * 0.016 - (isSel ? 0.022 : 0)
+        cm = mat4Transform(wx, wy, wz, 0, 1.04 - (isSel ? 0.12 : 0), -t * 0.15, 1.06)
       } else {
         const wx = t * Math.min(0.25, 0.060 * n) + Math.sin(camYaw) * 0.03
         const wy = 1.145 - Math.abs(t) * 0.028 + lift
