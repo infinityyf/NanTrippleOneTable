@@ -1,0 +1,1580 @@
+{
+  "grid_room_count": 47,
+  "physical_tile_count": 45,
+  "note": "Entrance Hall / Foyer / Grand Staircase share 1 triple-wide physical tile (3 grid cells).",
+  "rooms": [
+    {
+      "code": "RM-01",
+      "id": "entrance_hall",
+      "tile_id": "entrance_hall_foyer_grand_staircase",
+      "name_zh": "入口大厅",
+      "name_en": "Entrance Hall",
+      "allowed_floors": [
+        "ground"
+      ],
+      "doors": [
+        "north",
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": true,
+      "in_exploration_deck": false,
+      "is_outdoor": false,
+      "symbol": "none",
+      "symbol_count": 0,
+      "rules_zh": [
+        "大门通常锁闭；只有剧本允许时才能离开房屋。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "front_door",
+          "summary_zh": "大门通常锁闭；只有剧本允许时才能离开房屋。"
+        }
+      ],
+      "image_file": "assets/rooms/entrance_hall.png"
+    },
+    {
+      "code": "RM-02",
+      "id": "foyer",
+      "tile_id": "entrance_hall_foyer_grand_staircase",
+      "name_zh": "门厅",
+      "name_en": "Foyer",
+      "allowed_floors": [
+        "ground"
+      ],
+      "doors": [
+        "north",
+        "east",
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": true,
+      "in_exploration_deck": false,
+      "is_outdoor": false,
+      "symbol": "none",
+      "symbol_count": 0,
+      "rules_zh": [
+        "地下室楼梯发现后，门厅与其双向相连。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "connection",
+          "summary_zh": "地下室楼梯发现后，门厅与其双向相连。"
+        }
+      ],
+      "image_file": "assets/rooms/foyer.png"
+    },
+    {
+      "code": "RM-03",
+      "id": "grand_staircase",
+      "tile_id": "entrance_hall_foyer_grand_staircase",
+      "name_zh": "大楼梯",
+      "name_en": "Grand Staircase",
+      "allowed_floors": [
+        "ground"
+      ],
+      "doors": [
+        "east"
+      ],
+      "window_edges": [
+        "south"
+      ],
+      "has_windows": true,
+      "is_starting_room": true,
+      "in_exploration_deck": false,
+      "is_outdoor": false,
+      "symbol": "none",
+      "symbol_count": 0,
+      "rules_zh": [
+        "始终与楼上平台双向相连，跨楼层移动按一格计算。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "connection",
+          "summary_zh": "始终与楼上平台双向相连，跨楼层移动按一格计算。"
+        }
+      ],
+      "image_file": "assets/rooms/grand_staircase.png"
+    },
+    {
+      "code": "RM-04",
+      "id": "upper_landing",
+      "tile_id": "upper_landing",
+      "name_zh": "楼上平台",
+      "name_en": "Upper Landing",
+      "allowed_floors": [
+        "upper"
+      ],
+      "doors": [
+        "north",
+        "east",
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": true,
+      "in_exploration_deck": false,
+      "is_outdoor": false,
+      "symbol": "none",
+      "symbol_count": 0,
+      "rules_zh": [
+        "始终与大楼梯双向相连。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "connection",
+          "summary_zh": "始终与大楼梯双向相连。"
+        }
+      ],
+      "image_file": "assets/rooms/upper_landing.png"
+    },
+    {
+      "code": "RM-05",
+      "id": "basement_landing",
+      "tile_id": "basement_landing",
+      "name_zh": "地下室平台",
+      "name_en": "Basement Landing",
+      "allowed_floors": [
+        "basement"
+      ],
+      "doors": [
+        "north",
+        "east",
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": true,
+      "in_exploration_deck": false,
+      "is_outdoor": false,
+      "symbol": "none",
+      "symbol_count": 0,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/basement_landing.png"
+    },
+    {
+      "code": "RM-06",
+      "id": "abandoned_room",
+      "tile_id": "abandoned_room",
+      "name_zh": "废弃房间",
+      "name_en": "Abandoned Room",
+      "allowed_floors": [
+        "ground",
+        "basement"
+      ],
+      "doors": [
+        "north",
+        "east",
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "omen",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/abandoned_room.png"
+    },
+    {
+      "code": "RM-07",
+      "id": "attic",
+      "tile_id": "attic",
+      "name_zh": "阁楼",
+      "name_en": "Attic",
+      "allowed_floors": [
+        "upper"
+      ],
+      "doors": [
+        "south"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [
+        "【离开】离开时做速度检定；失败仍可离开。 [3+]没有惩罚。 [0-2]力量下降 1 格。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "on_exit",
+          "summary_zh": "离开时做速度检定；失败仍可离开。",
+          "roll": {
+            "kind": "trait",
+            "trait": "speed"
+          },
+          "outcomes": [
+            {
+              "min": 3,
+              "max": null,
+              "effect_zh": "没有惩罚。"
+            },
+            {
+              "min": 0,
+              "max": 2,
+              "effect_zh": "力量下降 1 格。"
+            }
+          ]
+        }
+      ],
+      "image_file": "assets/rooms/attic.png"
+    },
+    {
+      "code": "RM-08",
+      "id": "balcony",
+      "tile_id": "balcony",
+      "name_zh": "阳台",
+      "name_en": "Balcony",
+      "allowed_floors": [
+        "upper"
+      ],
+      "doors": [
+        "north",
+        "south"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": true,
+      "symbol": "omen",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/balcony.png"
+    },
+    {
+      "code": "RM-09",
+      "id": "ballroom",
+      "tile_id": "ballroom",
+      "name_zh": "舞厅",
+      "name_en": "Ballroom",
+      "allowed_floors": [
+        "ground"
+      ],
+      "doors": [
+        "north",
+        "east",
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/ballroom.png"
+    },
+    {
+      "code": "RM-10",
+      "id": "bedroom",
+      "tile_id": "bedroom",
+      "name_zh": "卧室",
+      "name_en": "Bedroom",
+      "allowed_floors": [
+        "upper"
+      ],
+      "doors": [
+        "east",
+        "west"
+      ],
+      "window_edges": [
+        "south"
+      ],
+      "has_windows": true,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/bedroom.png"
+    },
+    {
+      "code": "RM-11",
+      "id": "bloody_room",
+      "tile_id": "bloody_room",
+      "name_zh": "染血房间",
+      "name_en": "Bloody Room",
+      "allowed_floors": [
+        "upper",
+        "ground"
+      ],
+      "doors": [
+        "north",
+        "east",
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "item",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/bloody_room.png"
+    },
+    {
+      "code": "RM-12",
+      "id": "catacombs",
+      "tile_id": "catacombs",
+      "name_zh": "地下墓穴",
+      "name_en": "Catacombs",
+      "allowed_floors": [
+        "basement"
+      ],
+      "doors": [
+        "north",
+        "south"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "omen",
+      "symbol_count": 1,
+      "rules_zh": [
+        "每回合可尝试一次跨越房间障碍，跨越本身不消耗移动格数。 [6+]跨到另一侧。 [0-5]停留原侧，本回合不能再移动。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "cross_barrier",
+          "summary_zh": "每回合可尝试一次跨越房间障碍，跨越本身不消耗移动格数。",
+          "roll": {
+            "kind": "trait",
+            "trait": "sanity"
+          },
+          "outcomes": [
+            {
+              "min": 6,
+              "max": null,
+              "effect_zh": "跨到另一侧。"
+            },
+            {
+              "min": 0,
+              "max": 5,
+              "effect_zh": "停留原侧，本回合不能再移动。"
+            }
+          ]
+        }
+      ],
+      "image_file": "assets/rooms/catacombs.png"
+    },
+    {
+      "code": "RM-13",
+      "id": "chapel",
+      "tile_id": "chapel",
+      "name_zh": "礼拜堂",
+      "name_en": "Chapel",
+      "allowed_floors": [
+        "upper",
+        "ground"
+      ],
+      "doors": [
+        "north"
+      ],
+      "window_edges": [
+        "south"
+      ],
+      "has_windows": true,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [
+        "每位探索者每局只能在此获得一次理智上升 1 格。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "end_own_turn",
+          "summary_zh": "每位探索者每局只能在此获得一次理智上升 1 格。",
+          "trait_steps": {
+            "sanity": 1
+          },
+          "limit": "once_per_explorer_per_game"
+        }
+      ],
+      "image_file": "assets/rooms/chapel.png"
+    },
+    {
+      "code": "RM-14",
+      "id": "charred_room",
+      "tile_id": "charred_room",
+      "name_zh": "烧焦房间",
+      "name_en": "Charred Room",
+      "allowed_floors": [
+        "upper",
+        "ground"
+      ],
+      "doors": [
+        "north",
+        "east",
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "omen",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/charred_room.png"
+    },
+    {
+      "code": "RM-15",
+      "id": "chasm",
+      "tile_id": "chasm",
+      "name_zh": "深渊",
+      "name_en": "Chasm",
+      "allowed_floors": [
+        "basement"
+      ],
+      "doors": [
+        "east",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "none",
+      "symbol_count": 0,
+      "rules_zh": [
+        "每回合可尝试一次跨越房间障碍，跨越本身不消耗移动格数。 [3+]跨到另一侧。 [0-2]停留原侧，本回合不能再移动。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "cross_barrier",
+          "summary_zh": "每回合可尝试一次跨越房间障碍，跨越本身不消耗移动格数。",
+          "roll": {
+            "kind": "trait",
+            "trait": "speed"
+          },
+          "outcomes": [
+            {
+              "min": 3,
+              "max": null,
+              "effect_zh": "跨到另一侧。"
+            },
+            {
+              "min": 0,
+              "max": 2,
+              "effect_zh": "停留原侧，本回合不能再移动。"
+            }
+          ]
+        }
+      ],
+      "image_file": "assets/rooms/chasm.png"
+    },
+    {
+      "code": "RM-16",
+      "id": "coal_chute",
+      "tile_id": "coal_chute",
+      "name_zh": "煤槽",
+      "name_en": "Coal Chute",
+      "allowed_floors": [
+        "ground"
+      ],
+      "doors": [
+        "north"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "none",
+      "symbol_count": 0,
+      "rules_zh": [
+        "【进入】立即滑到地下室平台；进入煤槽并滑下总共消耗一格移动力，不能在煤槽结束回合。通常只能单向下滑。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "on_enter",
+          "summary_zh": "立即滑到地下室平台；进入煤槽并滑下总共消耗一格移动力，不能在煤槽结束回合。通常只能单向下滑。"
+        }
+      ],
+      "image_file": "assets/rooms/coal_chute.png"
+    },
+    {
+      "code": "RM-17",
+      "id": "collapsed_room",
+      "tile_id": "collapsed_room",
+      "name_zh": "坍塌房间",
+      "name_en": "Collapsed Room",
+      "allowed_floors": [
+        "upper",
+        "ground"
+      ],
+      "doors": [
+        "north",
+        "east",
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "none",
+      "symbol_count": 0,
+      "rules_zh": [
+        "第一位发现此房间的探索者必须做速度检定。 [5+]不坠落。 [0-4]坠入地下室，并受到 1 枚骰子的身体伤害；第一次坠落时新增地下室房间，放置“坍塌房间下方”标记作为后续落点。",
+        "后续进入者可忽略此效果，或自愿坠入对应地下室落点并承受伤害；坠落本身不额外消耗移动格数。若地下室板块用尽，首次落点改选已有地下室房间。",
+        "怪物首次进入时选择已发现地下室房间作为落点，不因此抽取新板块。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "first_discovery",
+          "summary_zh": "第一位发现此房间的探索者必须做速度检定。",
+          "roll": {
+            "kind": "trait",
+            "trait": "speed"
+          },
+          "outcomes": [
+            {
+              "min": 5,
+              "max": null,
+              "effect_zh": "不坠落。"
+            },
+            {
+              "min": 0,
+              "max": 4,
+              "effect_zh": "坠入地下室，并受到 1 枚骰子的身体伤害；第一次坠落时新增地下室房间，放置“坍塌房间下方”标记作为后续落点。"
+            }
+          ]
+        },
+        {
+          "timing": "subsequent_entry",
+          "summary_zh": "后续进入者可忽略此效果，或自愿坠入对应地下室落点并承受伤害；坠落本身不额外消耗移动格数。若地下室板块用尽，首次落点改选已有地下室房间。"
+        },
+        {
+          "timing": "monster_first_entry",
+          "summary_zh": "怪物首次进入时选择已发现地下室房间作为落点，不因此抽取新板块。"
+        }
+      ],
+      "image_file": "assets/rooms/collapsed_room.png"
+    },
+    {
+      "code": "RM-18",
+      "id": "conservatory",
+      "tile_id": "conservatory",
+      "name_zh": "温室",
+      "name_en": "Conservatory",
+      "allowed_floors": [
+        "upper",
+        "ground"
+      ],
+      "doors": [
+        "north"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": true,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/conservatory.png"
+    },
+    {
+      "code": "RM-19",
+      "id": "creaky_hallway",
+      "tile_id": "creaky_hallway",
+      "name_zh": "吱嘎走廊",
+      "name_en": "Creaky Hallway",
+      "allowed_floors": [
+        "upper",
+        "ground",
+        "basement"
+      ],
+      "doors": [
+        "north",
+        "east",
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "none",
+      "symbol_count": 0,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/creaky_hallway.png"
+    },
+    {
+      "code": "RM-20",
+      "id": "crypt",
+      "tile_id": "crypt",
+      "name_zh": "地穴",
+      "name_en": "Crypt",
+      "allowed_floors": [
+        "basement"
+      ],
+      "doors": [
+        "north"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [
+        "受到 1 点精神伤害。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "end_own_turn",
+          "summary_zh": "受到 1 点精神伤害。",
+          "damage": {
+            "kind": "mental",
+            "points": 1
+          }
+        }
+      ],
+      "image_file": "assets/rooms/crypt.png"
+    },
+    {
+      "code": "RM-21",
+      "id": "dining_room",
+      "tile_id": "dining_room",
+      "name_zh": "餐厅",
+      "name_en": "Dining Room",
+      "allowed_floors": [
+        "ground"
+      ],
+      "doors": [
+        "north",
+        "east"
+      ],
+      "window_edges": [
+        "west"
+      ],
+      "has_windows": true,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "omen",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/dining_room.png"
+    },
+    {
+      "code": "RM-22",
+      "id": "dusty_hallway",
+      "tile_id": "dusty_hallway",
+      "name_zh": "积尘走廊",
+      "name_en": "Dusty Hallway",
+      "allowed_floors": [
+        "upper",
+        "ground",
+        "basement"
+      ],
+      "doors": [
+        "north",
+        "east",
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "none",
+      "symbol_count": 0,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/dusty_hallway.png"
+    },
+    {
+      "code": "RM-23",
+      "id": "furnace_room",
+      "tile_id": "furnace_room",
+      "name_zh": "熔炉房",
+      "name_en": "Furnace Room",
+      "allowed_floors": [
+        "basement"
+      ],
+      "doors": [
+        "north",
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "omen",
+      "symbol_count": 1,
+      "rules_zh": [
+        "受到 1 点身体伤害。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "end_own_turn",
+          "summary_zh": "受到 1 点身体伤害。",
+          "damage": {
+            "kind": "physical",
+            "points": 1
+          }
+        }
+      ],
+      "image_file": "assets/rooms/furnace_room.png"
+    },
+    {
+      "code": "RM-24",
+      "id": "gallery",
+      "tile_id": "gallery",
+      "name_zh": "画廊",
+      "name_en": "Gallery",
+      "allowed_floors": [
+        "upper"
+      ],
+      "doors": [
+        "north",
+        "south"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "omen",
+      "symbol_count": 1,
+      "rules_zh": [
+        "舞厅已经发现时，可选择落到舞厅并受到 1 枚骰子的身体伤害；把该跳落作为移动选项处理。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "optional_move",
+          "summary_zh": "舞厅已经发现时，可选择落到舞厅并受到 1 枚骰子的身体伤害；把该跳落作为移动选项处理。"
+        }
+      ],
+      "image_file": "assets/rooms/gallery.png"
+    },
+    {
+      "code": "RM-25",
+      "id": "game_room",
+      "tile_id": "game_room",
+      "name_zh": "游戏室",
+      "name_en": "Game Room",
+      "allowed_floors": [
+        "upper",
+        "ground",
+        "basement"
+      ],
+      "doors": [
+        "north",
+        "south",
+        "east"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/game_room.png"
+    },
+    {
+      "code": "RM-26",
+      "id": "gardens",
+      "tile_id": "gardens",
+      "name_zh": "花园",
+      "name_en": "Gardens",
+      "allowed_floors": [
+        "ground"
+      ],
+      "doors": [
+        "north",
+        "south"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": true,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/gardens.png"
+    },
+    {
+      "code": "RM-27",
+      "id": "graveyard",
+      "tile_id": "graveyard",
+      "name_zh": "墓园",
+      "name_en": "Graveyard",
+      "allowed_floors": [
+        "ground"
+      ],
+      "doors": [
+        "south"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": true,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [
+        "【离开】离开时做理智检定；失败仍可离开。 [4+]没有惩罚。 [0-3]知识下降 1 格。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "on_exit",
+          "summary_zh": "离开时做理智检定；失败仍可离开。",
+          "roll": {
+            "kind": "trait",
+            "trait": "sanity"
+          },
+          "outcomes": [
+            {
+              "min": 4,
+              "max": null,
+              "effect_zh": "没有惩罚。"
+            },
+            {
+              "min": 0,
+              "max": 3,
+              "effect_zh": "知识下降 1 格。"
+            }
+          ]
+        }
+      ],
+      "image_file": "assets/rooms/graveyard.png"
+    },
+    {
+      "code": "RM-28",
+      "id": "gymnasium",
+      "tile_id": "gymnasium",
+      "name_zh": "健身房",
+      "name_en": "Gymnasium",
+      "allowed_floors": [
+        "upper",
+        "basement"
+      ],
+      "doors": [
+        "south",
+        "east"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "omen",
+      "symbol_count": 1,
+      "rules_zh": [
+        "每位探索者每局只能在此获得一次速度上升 1 格。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "end_own_turn",
+          "summary_zh": "每位探索者每局只能在此获得一次速度上升 1 格。",
+          "trait_steps": {
+            "speed": 1
+          },
+          "limit": "once_per_explorer_per_game"
+        }
+      ],
+      "image_file": "assets/rooms/gymnasium.png"
+    },
+    {
+      "code": "RM-29",
+      "id": "junk_room",
+      "tile_id": "junk_room",
+      "name_zh": "杂物房",
+      "name_en": "Junk Room",
+      "allowed_floors": [
+        "upper",
+        "ground",
+        "basement"
+      ],
+      "doors": [
+        "north",
+        "east",
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "omen",
+      "symbol_count": 1,
+      "rules_zh": [
+        "【离开】离开时做力量检定；失败仍可离开。若速度降低导致剩余移动力不足，仍离开到相邻房间，然后停止移动。 [3+]没有惩罚。 [0-2]速度下降 1 格。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "on_exit",
+          "summary_zh": "离开时做力量检定；失败仍可离开。若速度降低导致剩余移动力不足，仍离开到相邻房间，然后停止移动。",
+          "roll": {
+            "kind": "trait",
+            "trait": "might"
+          },
+          "outcomes": [
+            {
+              "min": 3,
+              "max": null,
+              "effect_zh": "没有惩罚。"
+            },
+            {
+              "min": 0,
+              "max": 2,
+              "effect_zh": "速度下降 1 格。"
+            }
+          ]
+        }
+      ],
+      "image_file": "assets/rooms/junk_room.png"
+    },
+    {
+      "code": "RM-30",
+      "id": "kitchen",
+      "tile_id": "kitchen",
+      "name_zh": "厨房",
+      "name_en": "Kitchen",
+      "allowed_floors": [
+        "ground",
+        "basement"
+      ],
+      "doors": [
+        "north",
+        "east"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "omen",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/kitchen.png"
+    },
+    {
+      "code": "RM-31",
+      "id": "larder",
+      "tile_id": "larder",
+      "name_zh": "食品储藏室",
+      "name_en": "Larder",
+      "allowed_floors": [
+        "basement"
+      ],
+      "doors": [
+        "north",
+        "south"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "item",
+      "symbol_count": 1,
+      "rules_zh": [
+        "每位探索者每局只能在此获得一次力量上升 1 格。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "end_own_turn",
+          "summary_zh": "每位探索者每局只能在此获得一次力量上升 1 格。",
+          "trait_steps": {
+            "might": 1
+          },
+          "limit": "once_per_explorer_per_game"
+        }
+      ],
+      "image_file": "assets/rooms/larder.png"
+    },
+    {
+      "code": "RM-32",
+      "id": "library",
+      "tile_id": "library",
+      "name_zh": "图书馆",
+      "name_en": "Library",
+      "allowed_floors": [
+        "upper",
+        "ground"
+      ],
+      "doors": [
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [
+        "每位探索者每局只能在此获得一次知识上升 1 格。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "end_own_turn",
+          "summary_zh": "每位探索者每局只能在此获得一次知识上升 1 格。",
+          "trait_steps": {
+            "knowledge": 1
+          },
+          "limit": "once_per_explorer_per_game"
+        }
+      ],
+      "image_file": "assets/rooms/library.png"
+    },
+    {
+      "code": "RM-33",
+      "id": "master_bedroom",
+      "tile_id": "master_bedroom",
+      "name_zh": "主卧室",
+      "name_en": "Master Bedroom",
+      "allowed_floors": [
+        "upper"
+      ],
+      "doors": [
+        "north",
+        "west"
+      ],
+      "window_edges": [
+        "south"
+      ],
+      "has_windows": true,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "omen",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/master_bedroom.png"
+    },
+    {
+      "code": "RM-34",
+      "id": "mystic_elevator",
+      "tile_id": "mystic_elevator",
+      "name_zh": "神秘电梯",
+      "name_en": "Mystic Elevator",
+      "allowed_floors": [
+        "upper",
+        "ground",
+        "basement"
+      ],
+      "doors": [
+        "north"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "none",
+      "symbol_count": 0,
+      "rules_zh": [
+        "每个英雄回合使用一次；进入时，或整个回合留在电梯中未移动而结束时，掷 2 枚骰子。把整个板块及板块内内容移动到目标楼层任一可连接门口。 [4]任意楼层。 [3]楼上。 [2]一层。 [1]地下室。 [0]地下室；电梯内所有探索者各受 1 枚骰子的身体伤害。",
+        "【无法放置时】目标楼层无合法门口，或移动会封闭楼层时，电梯留在原处；若仍在同楼层，可换到另一合法门口。",
+        "【叛徒/怪物】奸徒和怪物可直接选楼层而不掷骰；同一整套奸徒回合和怪物回合共用一次电梯移动机会。",
+        "【附着标记】坍塌房间落点、秘密通道等标记随电梯板块移动。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "on_enter_or_end_entire_turn_without_moving",
+          "summary_zh": "每个英雄回合使用一次；进入时，或整个回合留在电梯中未移动而结束时，掷 2 枚骰子。把整个板块及板块内内容移动到目标楼层任一可连接门口。",
+          "roll": {
+            "kind": "fixed",
+            "dice_count": 2
+          },
+          "outcomes": [
+            {
+              "min": 4,
+              "max": 4,
+              "effect_zh": "任意楼层。"
+            },
+            {
+              "min": 3,
+              "max": 3,
+              "effect_zh": "楼上。"
+            },
+            {
+              "min": 2,
+              "max": 2,
+              "effect_zh": "一层。"
+            },
+            {
+              "min": 1,
+              "max": 1,
+              "effect_zh": "地下室。"
+            },
+            {
+              "min": 0,
+              "max": 0,
+              "effect_zh": "地下室；电梯内所有探索者各受 1 枚骰子的身体伤害。"
+            }
+          ]
+        },
+        {
+          "timing": "placement_failure",
+          "summary_zh": "目标楼层无合法门口，或移动会封闭楼层时，电梯留在原处；若仍在同楼层，可换到另一合法门口。"
+        },
+        {
+          "timing": "traitor_and_monster_turns",
+          "summary_zh": "奸徒和怪物可直接选楼层而不掷骰；同一整套奸徒回合和怪物回合共用一次电梯移动机会。"
+        },
+        {
+          "timing": "attached_effects",
+          "summary_zh": "坍塌房间落点、秘密通道等标记随电梯板块移动。"
+        }
+      ],
+      "image_file": "assets/rooms/mystic_elevator.png"
+    },
+    {
+      "code": "RM-35",
+      "id": "operating_laboratory",
+      "tile_id": "operating_laboratory",
+      "name_zh": "手术实验室",
+      "name_en": "Operating Laboratory",
+      "allowed_floors": [
+        "upper",
+        "basement"
+      ],
+      "doors": [
+        "south",
+        "east"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/operating_laboratory.png"
+    },
+    {
+      "code": "RM-36",
+      "id": "organ_room",
+      "tile_id": "organ_room",
+      "name_zh": "管风琴室",
+      "name_en": "Organ Room",
+      "allowed_floors": [
+        "upper",
+        "ground",
+        "basement"
+      ],
+      "doors": [
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/organ_room.png"
+    },
+    {
+      "code": "RM-37",
+      "id": "patio",
+      "tile_id": "patio",
+      "name_zh": "露台",
+      "name_en": "Patio",
+      "allowed_floors": [
+        "ground"
+      ],
+      "doors": [
+        "north",
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": true,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/patio.png"
+    },
+    {
+      "code": "RM-38",
+      "id": "pentagram_chamber",
+      "tile_id": "pentagram_chamber",
+      "name_zh": "五芒星密室",
+      "name_en": "Pentagram Chamber",
+      "allowed_floors": [
+        "basement"
+      ],
+      "doors": [
+        "east"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "omen",
+      "symbol_count": 1,
+      "rules_zh": [
+        "【离开】离开时做知识检定；失败仍可离开。 [4+]没有惩罚。 [0-3]理智下降 1 格。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "on_exit",
+          "summary_zh": "离开时做知识检定；失败仍可离开。",
+          "roll": {
+            "kind": "trait",
+            "trait": "knowledge"
+          },
+          "outcomes": [
+            {
+              "min": 4,
+              "max": null,
+              "effect_zh": "没有惩罚。"
+            },
+            {
+              "min": 0,
+              "max": 3,
+              "effect_zh": "理智下降 1 格。"
+            }
+          ]
+        }
+      ],
+      "image_file": "assets/rooms/pentagram_chamber.png"
+    },
+    {
+      "code": "RM-39",
+      "id": "research_laboratory",
+      "tile_id": "research_laboratory",
+      "name_zh": "研究实验室",
+      "name_en": "Research Laboratory",
+      "allowed_floors": [
+        "upper",
+        "basement"
+      ],
+      "doors": [
+        "north",
+        "south"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/research_laboratory.png"
+    },
+    {
+      "code": "RM-40",
+      "id": "servants_quarters",
+      "tile_id": "servants_quarters",
+      "name_zh": "仆人房",
+      "name_en": "Servants' Quarters",
+      "allowed_floors": [
+        "upper",
+        "basement"
+      ],
+      "doors": [
+        "north",
+        "east",
+        "south",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "omen",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/servants_quarters.png"
+    },
+    {
+      "code": "RM-41",
+      "id": "stairs_from_basement",
+      "tile_id": "stairs_from_basement",
+      "name_zh": "地下室楼梯",
+      "name_en": "Stairs from Basement",
+      "allowed_floors": [
+        "basement"
+      ],
+      "doors": [
+        "north",
+        "south"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "none",
+      "symbol_count": 0,
+      "rules_zh": [
+        "发现后与一层门厅双向相连，两个房间之间按移动一格计算。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "connection",
+          "summary_zh": "发现后与一层门厅双向相连，两个房间之间按移动一格计算。"
+        }
+      ],
+      "image_file": "assets/rooms/stairs_from_basement.png"
+    },
+    {
+      "code": "RM-42",
+      "id": "statuary_corridor",
+      "tile_id": "statuary_corridor",
+      "name_zh": "雕像走廊",
+      "name_en": "Statuary Corridor",
+      "allowed_floors": [
+        "upper",
+        "ground",
+        "basement"
+      ],
+      "doors": [
+        "north",
+        "south"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/statuary_corridor.png"
+    },
+    {
+      "code": "RM-43",
+      "id": "storeroom",
+      "tile_id": "storeroom",
+      "name_zh": "储物室",
+      "name_en": "Storeroom",
+      "allowed_floors": [
+        "upper",
+        "basement"
+      ],
+      "doors": [
+        "north"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "item",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/storeroom.png"
+    },
+    {
+      "code": "RM-44",
+      "id": "tower",
+      "tile_id": "tower",
+      "name_zh": "塔楼",
+      "name_en": "Tower",
+      "allowed_floors": [
+        "upper"
+      ],
+      "doors": [
+        "east",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": true,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [
+        "每回合可尝试一次跨越房间障碍，跨越本身不消耗移动格数。 [3+]跨到另一侧。 [0-2]停留原侧，本回合不能再移动。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "cross_barrier",
+          "summary_zh": "每回合可尝试一次跨越房间障碍，跨越本身不消耗移动格数。",
+          "roll": {
+            "kind": "trait",
+            "trait": "might"
+          },
+          "outcomes": [
+            {
+              "min": 3,
+              "max": null,
+              "effect_zh": "跨到另一侧。"
+            },
+            {
+              "min": 0,
+              "max": 2,
+              "effect_zh": "停留原侧，本回合不能再移动。"
+            }
+          ]
+        }
+      ],
+      "image_file": "assets/rooms/tower.png"
+    },
+    {
+      "code": "RM-45",
+      "id": "underground_lake",
+      "tile_id": "underground_lake",
+      "name_zh": "地下湖",
+      "name_en": "Underground Lake",
+      "allowed_floors": [
+        "basement"
+      ],
+      "doors": [
+        "north",
+        "west"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/underground_lake.png"
+    },
+    {
+      "code": "RM-46",
+      "id": "vault",
+      "tile_id": "vault",
+      "name_zh": "金库",
+      "name_en": "Vault",
+      "allowed_floors": [
+        "upper",
+        "basement"
+      ],
+      "doors": [
+        "north"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "event",
+      "symbol_count": 1,
+      "rules_zh": [
+        "进入时位于金库门外，每个自己的回合可做一次知识检定。 [6+]打开金库并抽两张物品牌，放置金库已空标记。 [0-5]金库保持关闭。",
+        "金库只能被搜空一次；之后不再获得物品牌。奸徒也必须通过开门检定。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "once_per_own_turn",
+          "summary_zh": "进入时位于金库门外，每个自己的回合可做一次知识检定。",
+          "roll": {
+            "kind": "trait",
+            "trait": "knowledge"
+          },
+          "outcomes": [
+            {
+              "min": 6,
+              "max": null,
+              "effect_zh": "打开金库并抽两张物品牌，放置金库已空标记。"
+            },
+            {
+              "min": 0,
+              "max": 5,
+              "effect_zh": "金库保持关闭。"
+            }
+          ]
+        },
+        {
+          "timing": "after_opened",
+          "summary_zh": "金库只能被搜空一次；之后不再获得物品牌。奸徒也必须通过开门检定。"
+        }
+      ],
+      "image_file": "assets/rooms/vault.png"
+    },
+    {
+      "code": "RM-47",
+      "id": "wine_cellar",
+      "tile_id": "wine_cellar",
+      "name_zh": "酒窖",
+      "name_en": "Wine Cellar",
+      "allowed_floors": [
+        "basement"
+      ],
+      "doors": [
+        "north",
+        "south"
+      ],
+      "window_edges": [],
+      "has_windows": false,
+      "is_starting_room": false,
+      "in_exploration_deck": true,
+      "is_outdoor": false,
+      "symbol": "item",
+      "symbol_count": 1,
+      "rules_zh": [],
+      "rules_raw": [],
+      "image_file": "assets/rooms/wine_cellar.png"
+    }
+  ]
+}

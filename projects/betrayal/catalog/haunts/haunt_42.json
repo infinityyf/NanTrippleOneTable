@@ -1,0 +1,209 @@
+{
+  "number": 42,
+  "id": "haunt_42",
+  "title_zh": "英雄降临",
+  "title_en": "Comes the Hero",
+  "traitor_selector": {
+    "kind": "trait_extreme",
+    "trait": "might",
+    "direction": "max",
+    "exclude_revealer": false
+  },
+  "traitor_rule_zh": "力量最高者",
+  "initial_document_policy": "by_faction",
+  "initial_turn_anchor": "left_of_traitor",
+  "triggers": [
+    {
+      "room_id": "abandoned_room",
+      "room_zh": "废弃房间",
+      "omen_id": "mask",
+      "omen_zh": "面具"
+    },
+    {
+      "room_id": "dining_room",
+      "room_zh": "餐厅",
+      "omen_id": "mask",
+      "omen_zh": "面具"
+    },
+    {
+      "room_id": "furnace_room",
+      "room_zh": "熔炉房",
+      "omen_id": "mask",
+      "omen_zh": "面具"
+    },
+    {
+      "room_id": "servants_quarters",
+      "room_zh": "仆人房",
+      "omen_id": "mask",
+      "omen_zh": "面具"
+    }
+  ],
+  "survivor_paragraphs": [
+    {
+      "kind": "paragraph",
+      "text": "一座雕像矗立在你们面前，伸着一只手，仿佛在恳求你们将什么东西放上去。雕像下方的基座上刻着：“击败不可战胜者。”这是什么意思？你为何止不住地发抖？一定出了什么大事，而这座雕像可能是你们阻止事态继续恶化的唯一办法。"
+    },
+    {
+      "kind": "heading",
+      "text": "立即设置"
+    },
+    {
+      "kind": "paragraph",
+      "text": "在揭示作祟的房间放置一个五边形物品标记，代表雕像。"
+    },
+    {
+      "kind": "heading",
+      "text": "对敌方的了解"
+    },
+    {
+      "kind": "paragraph",
+      "text": "一个不可战胜的奸徒正在举行仪式，试图打开地狱之门。你们不清楚仪式如何进行，但怀疑与活人献祭有关。"
+    },
+    {
+      "kind": "heading",
+      "text": "获胜条件"
+    },
+    {
+      "kind": "paragraph",
+      "text": "……奸徒死亡。"
+    },
+    {
+      "kind": "heading",
+      "text": "如何杀死奸徒"
+    },
+    {
+      "kind": "paragraph",
+      "text": "你们无法用通常手段攻击或伤害奸徒，必须采用特殊办法阻止他。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "雕像伸着手，底座的铭牌上写着：“击败不可战胜者。”雕像原本没有生命；当你在自己的回合将合适的物品放到它手中时，弃掉该物品，雕像便会活过来。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "放入的物品 → 雕像变成的形态"
+    },
+    {
+      "kind": "paragraph",
+      "text": "圣徽 → 审判者；斧头 → 战士；水晶球 → 先知；书 → 巫师。"
+    },
+    {
+      "kind": "heading",
+      "text": "活化雕像"
+    },
+    {
+      "kind": "stats",
+      "text": "速度 8 力量 8 理智 8"
+    },
+    {
+      "kind": "stats",
+      "text": "知识 8"
+    },
+    {
+      "kind": "paragraph",
+      "text": "雕像活化后，本局余下时间都保持该形态。将其形态告知奸徒。雕像不能按通常方式移动，必须由英雄以精神力量驱动。与雕像同处一室的英雄，在自己每个回合可进行一次知识或理智检定，将雕像移动最多等于检定结果的格数。雕像与奸徒同处一室时不会攻击，而是在奸徒的回合开始时，使奸徒的一项属性降低1点。受影响的属性取决于雕像的形态。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "雕像形态 → 降低的属性：审判者 → 速度；战士 → 力量；先知 → 理智；巫师 → 知识。如果奸徒攻击并击败雕像，雕像不会眩晕，而是在它的下一个回合无法降低属性；英雄仍可移动雕像，让它追随奸徒。"
+    },
+    {
+      "kind": "heading",
+      "text": "胜利结局"
+    },
+    {
+      "kind": "paragraph",
+      "text": "雕像奋战着，仿佛守护的不只是你们，而是整个世界。奸徒已被击败，你们敬畏地望着雕像。如今它坐在那里，拳头抵着下巴，若有所思。底座上没有浮现任何文字。万籁俱寂。"
+    }
+  ],
+  "traitor_paragraphs": [
+    {
+      "kind": "paragraph",
+      "text": "多数人愿为永生付出一切，所以你才会惊讶：自己付出的代价竟如此低廉。只需打开一扇小小的地狱之门，主人就会让你永远保有这份礼物。虽然你已不朽，时间却仍在流逝。最好别拖太久，赶快打开那扇恐怖之门。"
+    },
+    {
+      "kind": "heading",
+      "text": "立即设置"
+    },
+    {
+      "kind": "paragraph",
+      "text": "你的探索者仍留在游戏中，但已成为奸徒。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "将所有低于初始值的属性恢复至各自的初始值。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "如果你没有武器牌（如左轮手枪、斧头或鲜血匕首），搜索物品牌堆或预兆牌堆，拿取找到的第一张武器牌，然后洗混该牌堆。"
+    },
+    {
+      "kind": "heading",
+      "text": "对英雄的了解"
+    },
+    {
+      "kind": "paragraph",
+      "text": "他们试图阻止你打开地狱之门。"
+    },
+    {
+      "kind": "heading",
+      "text": "获胜条件"
+    },
+    {
+      "kind": "paragraph",
+      "text": "……你打开地狱之门。"
+    },
+    {
+      "kind": "heading",
+      "text": "如何打开地狱之门"
+    },
+    {
+      "kind": "paragraph",
+      "text": "您必须按顺序执行以下步骤。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "1. 你必须用武器献祭（杀死）一名英雄，再将尸体带到地下墓穴、深渊或五芒星密室。你可以像捡起物品一样捡起并携带尸体。将该英雄的人物模型放倒，放在你的角色卡上，表示你正携带尸体。尸体十分沉重：携带期间，每进入一个房间都要花费2格移动力。狗不能携带尸体。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "2. 尸体进入上述任一房间后，你可以尝试一次理智或知识检定，结果达到4+即可打开地狱之门。你的每个回合只能尝试一次此检定。"
+    },
+    {
+      "kind": "heading",
+      "text": "不朽之身"
+    },
+    {
+      "kind": "paragraph",
+      "text": "即使你获得或失去物品，你的特质也不会上升或下降，除非英雄设法找到一些特殊的方法来降低你的特质。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "您的物品无法被盗。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "探索者不会减缓你的移动。"
+    },
+    {
+      "kind": "heading",
+      "text": "特殊攻击规则"
+    },
+    {
+      "kind": "paragraph",
+      "text": "你不能成为攻击目标，也不会受到卡牌效果或房间效果造成的伤害。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "你可以像平常一样攻击，但如果被击败，你不会受到伤害。"
+    },
+    {
+      "kind": "heading",
+      "text": "胜利结局"
+    },
+    {
+      "kind": "paragraph",
+      "text": "地狱之门撕裂房屋，在这个世界敞开。你已听见受诅咒者的尖叫，与尚未遭诅咒者的哭喊甜美地交织。诅咒、恐惧、死亡、毁灭……而你不受这一切影响。尽情享受吧。"
+    }
+  ]
+}

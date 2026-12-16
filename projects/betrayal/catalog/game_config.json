@@ -1,0 +1,390 @@
+{
+  "game": {
+    "name_zh": "山中小屋",
+    "alias_zh": [
+      "山屋惊魂",
+      "古屋魅影"
+    ],
+    "name_en": "Betrayal at House on the Hill",
+    "edition": "2nd Edition (2010)",
+    "players_min": 3,
+    "players_max": 6,
+    "play_time_minutes": "60-70",
+    "recommended_age": "12+"
+  },
+  "components": {
+    "room_tiles_physical": 45,
+    "room_grid_cells": 47,
+    "starting_tiles": [
+      "entrance_hall",
+      "foyer",
+      "grand_staircase",
+      "upper_landing",
+      "basement_landing"
+    ],
+    "cards_total": 80,
+    "cards_breakdown": {
+      "events": 45,
+      "items": 22,
+      "omens": 13
+    },
+    "character_boards_double_sided": 6,
+    "explorers_total": 12,
+    "dice_count": 8,
+    "die_faces": [
+      0,
+      0,
+      1,
+      1,
+      2,
+      2
+    ],
+    "turn_damage_track": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "tokens_total": 149,
+    "tokens_breakdown": {
+      "large_circular_monsters": 12,
+      "small_monster_tokens": 91,
+      "square_room_tokens": 14,
+      "pentagon_item_tokens": 14,
+      "triangle_trait_roll_tokens": 18
+    },
+    "haunt_scenarios_total": 50
+  },
+  "dice_probabilities": {
+    "1": {
+      "dice": 1,
+      "min": 0,
+      "max": 2,
+      "mean": 1,
+      "std_dev": 0.816,
+      "prob_ge": {
+        "0": 1,
+        "1": 0.6667,
+        "2": 0.3333
+      },
+      "pmf": {
+        "0": 0.33333,
+        "1": 0.33333,
+        "2": 0.33333
+      }
+    },
+    "2": {
+      "dice": 2,
+      "min": 0,
+      "max": 4,
+      "mean": 2,
+      "std_dev": 1.155,
+      "prob_ge": {
+        "0": 1,
+        "1": 0.8889,
+        "2": 0.6667,
+        "3": 0.3333,
+        "4": 0.1111
+      },
+      "pmf": {
+        "0": 0.11111,
+        "1": 0.22222,
+        "2": 0.33333,
+        "3": 0.22222,
+        "4": 0.11111
+      }
+    },
+    "3": {
+      "dice": 3,
+      "min": 0,
+      "max": 6,
+      "mean": 3,
+      "std_dev": 1.414,
+      "prob_ge": {
+        "0": 1,
+        "1": 0.963,
+        "2": 0.8519,
+        "3": 0.6296,
+        "4": 0.3704,
+        "5": 0.1481,
+        "6": 0.037
+      },
+      "pmf": {
+        "0": 0.03704,
+        "1": 0.11111,
+        "2": 0.22222,
+        "3": 0.25926,
+        "4": 0.22222,
+        "5": 0.11111,
+        "6": 0.03704
+      }
+    },
+    "4": {
+      "dice": 4,
+      "min": 0,
+      "max": 8,
+      "mean": 4,
+      "std_dev": 1.633,
+      "prob_ge": {
+        "0": 1,
+        "1": 0.9877,
+        "2": 0.9383,
+        "3": 0.8148,
+        "4": 0.6173,
+        "5": 0.3827,
+        "6": 0.1852,
+        "7": 0.0617,
+        "8": 0.0123
+      },
+      "pmf": {
+        "0": 0.01235,
+        "1": 0.04938,
+        "2": 0.12346,
+        "3": 0.19753,
+        "4": 0.23457,
+        "5": 0.19753,
+        "6": 0.12346,
+        "7": 0.04938,
+        "8": 0.01235
+      }
+    },
+    "5": {
+      "dice": 5,
+      "min": 0,
+      "max": 10,
+      "mean": 5,
+      "std_dev": 1.826,
+      "prob_ge": {
+        "0": 1,
+        "1": 0.9959,
+        "2": 0.9753,
+        "3": 0.9136,
+        "4": 0.7901,
+        "5": 0.6049,
+        "6": 0.3951,
+        "7": 0.2099,
+        "8": 0.0864,
+        "9": 0.0247,
+        "10": 0.0041
+      },
+      "pmf": {
+        "0": 0.00412,
+        "1": 0.02058,
+        "2": 0.06173,
+        "3": 0.12346,
+        "4": 0.18519,
+        "5": 0.20988,
+        "6": 0.18519,
+        "7": 0.12346,
+        "8": 0.06173,
+        "9": 0.02058,
+        "10": 0.00412
+      }
+    },
+    "6": {
+      "dice": 6,
+      "min": 0,
+      "max": 12,
+      "mean": 6,
+      "std_dev": 2,
+      "prob_ge": {
+        "0": 1,
+        "1": 0.9986,
+        "2": 0.9904,
+        "3": 0.9616,
+        "4": 0.893,
+        "5": 0.7695,
+        "6": 0.5967,
+        "7": 0.4033,
+        "8": 0.2305,
+        "9": 0.107,
+        "10": 0.0384,
+        "11": 0.0096,
+        "12": 0.0014
+      },
+      "pmf": {
+        "0": 0.00137,
+        "1": 0.00823,
+        "2": 0.02881,
+        "3": 0.06859,
+        "4": 0.12346,
+        "5": 0.17284,
+        "6": 0.19342,
+        "7": 0.17284,
+        "8": 0.12346,
+        "9": 0.06859,
+        "10": 0.02881,
+        "11": 0.00823,
+        "12": 0.00137
+      }
+    },
+    "7": {
+      "dice": 7,
+      "min": 0,
+      "max": 14,
+      "mean": 7,
+      "std_dev": 2.16,
+      "prob_ge": {
+        "0": 1,
+        "1": 0.9995,
+        "2": 0.9963,
+        "3": 0.9835,
+        "4": 0.9483,
+        "5": 0.8747,
+        "6": 0.7531,
+        "7": 0.5898,
+        "8": 0.4102,
+        "9": 0.2469,
+        "10": 0.1253,
+        "11": 0.0517,
+        "12": 0.0165,
+        "13": 0.0037,
+        "14": 0.0005
+      },
+      "pmf": {
+        "0": 0.00046,
+        "1": 0.0032,
+        "2": 0.0128,
+        "3": 0.03521,
+        "4": 0.07362,
+        "5": 0.12163,
+        "6": 0.16324,
+        "7": 0.1797,
+        "8": 0.16324,
+        "9": 0.12163,
+        "10": 0.07362,
+        "11": 0.03521,
+        "12": 0.0128,
+        "13": 0.0032,
+        "14": 0.00046
+      }
+    },
+    "8": {
+      "dice": 8,
+      "min": 0,
+      "max": 16,
+      "mean": 8,
+      "std_dev": 2.309,
+      "prob_ge": {
+        "0": 1,
+        "1": 0.9998,
+        "2": 0.9986,
+        "3": 0.9931,
+        "4": 0.9761,
+        "5": 0.9355,
+        "6": 0.8587,
+        "7": 0.7392,
+        "8": 0.5844,
+        "9": 0.4156,
+        "10": 0.2608,
+        "11": 0.1413,
+        "12": 0.0645,
+        "13": 0.0239,
+        "14": 0.0069,
+        "15": 0.0014,
+        "16": 0.0002
+      },
+      "pmf": {
+        "0": 0.00015,
+        "1": 0.00122,
+        "2": 0.00549,
+        "3": 0.01707,
+        "4": 0.04054,
+        "5": 0.07682,
+        "6": 0.11949,
+        "7": 0.15485,
+        "8": 0.16872,
+        "9": 0.15485,
+        "10": 0.11949,
+        "11": 0.07682,
+        "12": 0.04054,
+        "13": 0.01707,
+        "14": 0.00549,
+        "15": 0.00122,
+        "16": 0.00015
+      }
+    }
+  },
+  "haunt_roll_6dice_probabilities": [
+    {
+      "omens_revealed": 1,
+      "trigger_condition": "6骰总和 < 1 (即 ≤ 0)",
+      "trigger_prob_pct": 0.14
+    },
+    {
+      "omens_revealed": 2,
+      "trigger_condition": "6骰总和 < 2 (即 ≤ 1)",
+      "trigger_prob_pct": 0.96
+    },
+    {
+      "omens_revealed": 3,
+      "trigger_condition": "6骰总和 < 3 (即 ≤ 2)",
+      "trigger_prob_pct": 3.84
+    },
+    {
+      "omens_revealed": 4,
+      "trigger_condition": "6骰总和 < 4 (即 ≤ 3)",
+      "trigger_prob_pct": 10.7
+    },
+    {
+      "omens_revealed": 5,
+      "trigger_condition": "6骰总和 < 5 (即 ≤ 4)",
+      "trigger_prob_pct": 23.05
+    },
+    {
+      "omens_revealed": 6,
+      "trigger_condition": "6骰总和 < 6 (即 ≤ 5)",
+      "trigger_prob_pct": 40.33
+    },
+    {
+      "omens_revealed": 7,
+      "trigger_condition": "6骰总和 < 7 (即 ≤ 6)",
+      "trigger_prob_pct": 59.67
+    },
+    {
+      "omens_revealed": 8,
+      "trigger_condition": "6骰总和 < 8 (即 ≤ 7)",
+      "trigger_prob_pct": 76.95
+    },
+    {
+      "omens_revealed": 9,
+      "trigger_condition": "6骰总和 < 9 (即 ≤ 8)",
+      "trigger_prob_pct": 89.3
+    },
+    {
+      "omens_revealed": 10,
+      "trigger_condition": "6骰总和 < 10 (即 ≤ 9)",
+      "trigger_prob_pct": 96.16
+    },
+    {
+      "omens_revealed": 11,
+      "trigger_condition": "6骰总和 < 11 (即 ≤ 10)",
+      "trigger_prob_pct": 99.04
+    },
+    {
+      "omens_revealed": 12,
+      "trigger_condition": "6骰总和 < 12 (即 ≤ 11)",
+      "trigger_prob_pct": 99.86
+    },
+    {
+      "omens_revealed": 13,
+      "trigger_condition": "6骰总和 < 13 (即 ≤ 12)",
+      "trigger_prob_pct": 100
+    }
+  ],
+  "sources": [
+    "https://phantasiatw.pixnet.net/blog/posts/7117322354",
+    "UmemiRiko/Betrayal-at-House-on-the-Hillv2 (zh-CN proofread 2nd Ed dataset)",
+    "GrapeSalad/Betrayal-Clone (2nd Ed room tiles, explorer portraits, card backs, BGM)",
+    "Official 2nd Edition Haunt Chart & Revised Rules"
+  ]
+}

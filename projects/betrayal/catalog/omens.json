@@ -1,0 +1,451 @@
+{
+  "count": 13,
+  "cards": [
+    {
+      "code": "O-01",
+      "id": "bite",
+      "type": "omen",
+      "name_zh": "噬咬",
+      "name_en": "Bite",
+      "quantity": 1,
+      "tags": [
+        "not_item"
+      ],
+      "transfer": {
+        "trade": false,
+        "drop": false,
+        "steal": false
+      },
+      "rules_zh": [
+        "右手边玩家替神秘生物掷 4 枚骰子做力量攻击；抽牌者按自己的力量正常防御。结算攻击差值。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "on_draw",
+          "summary_zh": "右手边玩家替神秘生物掷 4 枚骰子做力量攻击；抽牌者按自己的力量正常防御。结算攻击差值。",
+          "attack_trait": "might",
+          "attacker_dice": 4
+        }
+      ],
+      "card_back_file": "assets/cards_backs/card_back_omen.png"
+    },
+    {
+      "code": "O-02",
+      "id": "book",
+      "type": "omen",
+      "name_zh": "书",
+      "name_en": "Book",
+      "quantity": 1,
+      "tags": [],
+      "transfer": {
+        "trade": true,
+        "drop": true,
+        "steal": true
+      },
+      "rules_zh": [
+        "【获得】知识上升 2 格。",
+        "【失去】知识下降 2 格。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "on_gain",
+          "summary_zh": "知识上升 2 格。",
+          "trait_steps": {
+            "knowledge": 2
+          }
+        },
+        {
+          "timing": "on_loss",
+          "summary_zh": "知识下降 2 格。",
+          "trait_steps": {
+            "knowledge": -2
+          }
+        }
+      ],
+      "card_back_file": "assets/cards_backs/card_back_omen.png"
+    },
+    {
+      "code": "O-03",
+      "id": "crystal_ball",
+      "type": "omen",
+      "name_zh": "水晶球",
+      "name_en": "Crystal Ball",
+      "quantity": 1,
+      "tags": [],
+      "transfer": {
+        "trade": true,
+        "drop": true,
+        "steal": true
+      },
+      "rules_zh": [
+        "仅作祟后，每个自己的回合可做一次知识检定。 [4+]选择物品牌堆或事件牌堆，从中选一张牌；洗好其余牌后把选中牌放回该牌堆顶。 [1-3]理智下降 1 格。 [0]理智下降 2 格。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "once_per_own_turn_after_haunt",
+          "summary_zh": "仅作祟后，每个自己的回合可做一次知识检定。",
+          "roll": {
+            "kind": "trait",
+            "trait": "knowledge"
+          },
+          "outcomes": [
+            {
+              "min": 4,
+              "max": null,
+              "effect_zh": "选择物品牌堆或事件牌堆，从中选一张牌；洗好其余牌后把选中牌放回该牌堆顶。"
+            },
+            {
+              "min": 1,
+              "max": 3,
+              "effect_zh": "理智下降 1 格。"
+            },
+            {
+              "min": 0,
+              "max": 0,
+              "effect_zh": "理智下降 2 格。"
+            }
+          ]
+        }
+      ],
+      "card_back_file": "assets/cards_backs/card_back_omen.png"
+    },
+    {
+      "code": "O-04",
+      "id": "dog",
+      "type": "omen",
+      "name_zh": "狗",
+      "name_en": "Dog",
+      "quantity": 1,
+      "tags": [
+        "companion",
+        "not_item"
+      ],
+      "transfer": {
+        "trade": false,
+        "drop": false,
+        "steal": false
+      },
+      "rules_zh": [
+        "【获得】力量和理智各上升 1 格。",
+        "【失去】力量和理智各下降 1 格。",
+        "每个自己的回合一次，狗可经门和楼梯前往最远 6 格的已发现房间再返回；途中可拾取、携带和/或放下一件物品。狗不受敌人阻挡，不能走单向通道或需要检定的房间，也不能携带降低移动力的物品。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "on_gain",
+          "summary_zh": "力量和理智各上升 1 格。",
+          "trait_steps": {
+            "might": 1,
+            "sanity": 1
+          }
+        },
+        {
+          "timing": "on_loss",
+          "summary_zh": "力量和理智各下降 1 格。",
+          "trait_steps": {
+            "might": -1,
+            "sanity": -1
+          }
+        },
+        {
+          "timing": "once_per_own_turn",
+          "summary_zh": "每个自己的回合一次，狗可经门和楼梯前往最远 6 格的已发现房间再返回；途中可拾取、携带和/或放下一件物品。狗不受敌人阻挡，不能走单向通道或需要检定的房间，也不能携带降低移动力的物品。",
+          "max_one_way_distance": 6,
+          "item_capacity": 1
+        }
+      ],
+      "card_back_file": "assets/cards_backs/card_back_omen.png"
+    },
+    {
+      "code": "O-05",
+      "id": "girl",
+      "type": "omen",
+      "name_zh": "女孩",
+      "name_en": "Girl",
+      "quantity": 1,
+      "tags": [
+        "companion",
+        "not_item"
+      ],
+      "transfer": {
+        "trade": false,
+        "drop": false,
+        "steal": false
+      },
+      "rules_zh": [
+        "【获得】理智和知识各上升 1 格。",
+        "【失去】理智和知识各下降 1 格。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "on_gain",
+          "summary_zh": "理智和知识各上升 1 格。",
+          "trait_steps": {
+            "sanity": 1,
+            "knowledge": 1
+          }
+        },
+        {
+          "timing": "on_loss",
+          "summary_zh": "理智和知识各下降 1 格。",
+          "trait_steps": {
+            "sanity": -1,
+            "knowledge": -1
+          }
+        }
+      ],
+      "card_back_file": "assets/cards_backs/card_back_omen.png"
+    },
+    {
+      "code": "O-06",
+      "id": "holy_symbol",
+      "type": "omen",
+      "name_zh": "圣徽",
+      "name_en": "Holy Symbol",
+      "quantity": 1,
+      "tags": [],
+      "transfer": {
+        "trade": true,
+        "drop": true,
+        "steal": true
+      },
+      "rules_zh": [
+        "【获得】理智上升 2 格。",
+        "【失去】理智下降 2 格。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "on_gain",
+          "summary_zh": "理智上升 2 格。",
+          "trait_steps": {
+            "sanity": 2
+          }
+        },
+        {
+          "timing": "on_loss",
+          "summary_zh": "理智下降 2 格。",
+          "trait_steps": {
+            "sanity": -2
+          }
+        }
+      ],
+      "card_back_file": "assets/cards_backs/card_back_omen.png"
+    },
+    {
+      "code": "O-07",
+      "id": "madman",
+      "type": "omen",
+      "name_zh": "疯汉",
+      "name_en": "Madman",
+      "quantity": 1,
+      "tags": [
+        "companion",
+        "not_item"
+      ],
+      "transfer": {
+        "trade": false,
+        "drop": false,
+        "steal": false
+      },
+      "rules_zh": [
+        "【获得】力量上升 2 格，理智下降 1 格。",
+        "【失去】力量下降 2 格，理智上升 1 格。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "on_gain",
+          "summary_zh": "力量上升 2 格，理智下降 1 格。",
+          "trait_steps": {
+            "might": 2,
+            "sanity": -1
+          }
+        },
+        {
+          "timing": "on_loss",
+          "summary_zh": "力量下降 2 格，理智上升 1 格。",
+          "trait_steps": {
+            "might": -2,
+            "sanity": 1
+          }
+        }
+      ],
+      "card_back_file": "assets/cards_backs/card_back_omen.png"
+    },
+    {
+      "code": "O-08",
+      "id": "mask",
+      "type": "omen",
+      "name_zh": "面具",
+      "name_en": "Mask",
+      "quantity": 1,
+      "tags": [],
+      "transfer": {
+        "trade": true,
+        "drop": true,
+        "steal": true
+      },
+      "rules_zh": [
+        "每个自己的回合可做一次理智检定。 [4+]可以戴上或摘下面具：戴上时知识上升 2 格、理智下降 2 格；摘下时理智上升 2 格、知识下降 2 格。 [0-3]本回合不能使用面具。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "once_per_own_turn",
+          "summary_zh": "每个自己的回合可做一次理智检定。",
+          "roll": {
+            "kind": "trait",
+            "trait": "sanity"
+          },
+          "outcomes": [
+            {
+              "min": 4,
+              "max": null,
+              "effect_zh": "可以戴上或摘下面具：戴上时知识上升 2 格、理智下降 2 格；摘下时理智上升 2 格、知识下降 2 格。"
+            },
+            {
+              "min": 0,
+              "max": 3,
+              "effect_zh": "本回合不能使用面具。"
+            }
+          ]
+        }
+      ],
+      "card_back_file": "assets/cards_backs/card_back_omen.png"
+    },
+    {
+      "code": "O-09",
+      "id": "medallion",
+      "type": "omen",
+      "name_zh": "徽章",
+      "name_en": "Medallion",
+      "quantity": 1,
+      "tags": [],
+      "transfer": {
+        "trade": true,
+        "drop": true,
+        "steal": true
+      },
+      "rules_zh": [
+        "免疫五芒星密室、地穴和墓园的房间效果。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "passive",
+          "summary_zh": "免疫五芒星密室、地穴和墓园的房间效果。"
+        }
+      ],
+      "card_back_file": "assets/cards_backs/card_back_omen.png"
+    },
+    {
+      "code": "O-10",
+      "id": "ring",
+      "type": "omen",
+      "name_zh": "戒指",
+      "name_en": "Ring",
+      "quantity": 1,
+      "tags": [],
+      "transfer": {
+        "trade": true,
+        "drop": true,
+        "steal": true
+      },
+      "rules_zh": [
+        "攻击具有理智属性的对手时，可用理智代替力量；对方用理智防御，伤害类型改为精神伤害。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "attack",
+          "summary_zh": "攻击具有理智属性的对手时，可用理智代替力量；对方用理智防御，伤害类型改为精神伤害。",
+          "attack_trait": "sanity",
+          "damage_kind": "mental"
+        }
+      ],
+      "card_back_file": "assets/cards_backs/card_back_omen.png"
+    },
+    {
+      "code": "O-11",
+      "id": "skull",
+      "type": "omen",
+      "name_zh": "头骨",
+      "name_en": "Skull",
+      "quantity": 1,
+      "tags": [],
+      "transfer": {
+        "trade": true,
+        "drop": true,
+        "steal": true
+      },
+      "rules_zh": [
+        "可以把本次全部精神伤害转为身体伤害。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "on_mental_damage",
+          "summary_zh": "可以把本次全部精神伤害转为身体伤害。",
+          "convert_damage": {
+            "from": "mental",
+            "to": "physical",
+            "amount": "all"
+          }
+        }
+      ],
+      "card_back_file": "assets/cards_backs/card_back_omen.png"
+    },
+    {
+      "code": "O-12",
+      "id": "spear",
+      "type": "omen",
+      "name_zh": "长矛",
+      "name_en": "Spear",
+      "quantity": 1,
+      "tags": [
+        "weapon"
+      ],
+      "transfer": {
+        "trade": true,
+        "drop": true,
+        "steal": true
+      },
+      "rules_zh": [
+        "用此武器主动进行力量攻击时增加 2 枚骰子，总数最多 8；同次攻击不能使用其他武器。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "might_attack",
+          "summary_zh": "用此武器主动进行力量攻击时增加 2 枚骰子，总数最多 8；同次攻击不能使用其他武器。",
+          "bonus_dice": 2,
+          "max_dice": 8
+        }
+      ],
+      "card_back_file": "assets/cards_backs/card_back_omen.png"
+    },
+    {
+      "code": "O-13",
+      "id": "spirit_board",
+      "type": "omen",
+      "name_zh": "通灵板",
+      "name_en": "Spirit Board",
+      "quantity": 1,
+      "tags": [],
+      "transfer": {
+        "trade": true,
+        "drop": true,
+        "steal": true
+      },
+      "rules_zh": [
+        "在自己回合移动前，可以查看房间牌堆最上面一块，查看后放回原处。",
+        "作祟后使用时，奸徒可把任意数量怪物各向自己靠近一个房间；持牌者本人为奸徒时可选择不移动怪物；没有奸徒时所有怪物都向自己靠近一个房间。"
+      ],
+      "rules_raw": [
+        {
+          "timing": "before_moving_on_own_turn",
+          "summary_zh": "在自己回合移动前，可以查看房间牌堆最上面一块，查看后放回原处。"
+        },
+        {
+          "timing": "on_use_after_haunt",
+          "summary_zh": "作祟后使用时，奸徒可把任意数量怪物各向自己靠近一个房间；持牌者本人为奸徒时可选择不移动怪物；没有奸徒时所有怪物都向自己靠近一个房间。"
+        }
+      ],
+      "card_back_file": "assets/cards_backs/card_back_omen.png"
+    }
+  ]
+}

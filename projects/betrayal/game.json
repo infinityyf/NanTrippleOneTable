@@ -1,0 +1,10 @@
+{
+  "id": "betrayal",
+  "version": "0.1.0",
+  "name": "山中小屋",
+  "description": "3–6 人探索三层古宅。试玩版含 50 个剧本手册，7 个提供专项裁定，其余由同桌协作。",
+  "genre": "冒险",
+  "driver": "betrayal-v1",
+  "sdk": 1,
+  "theme": "cards"
+}

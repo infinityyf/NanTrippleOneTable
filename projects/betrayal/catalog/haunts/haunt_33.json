@@ -1,0 +1,164 @@
+{
+  "number": 33,
+  "id": "haunt_33",
+  "title_zh": "黑暗的召唤",
+  "title_en": "An Invocation of Darkness",
+  "traitor_selector": {
+    "kind": "revealer"
+  },
+  "traitor_rule_zh": "作祟触发者（Revealer）",
+  "initial_document_policy": "by_faction",
+  "initial_turn_anchor": "left_of_traitor",
+  "triggers": [
+    {
+      "room_id": "charred_room",
+      "room_zh": "烧焦房间",
+      "omen_id": "book",
+      "omen_zh": "书"
+    },
+    {
+      "room_id": "furnace_room",
+      "room_zh": "熔炉房",
+      "omen_id": "book",
+      "omen_zh": "书"
+    },
+    {
+      "room_id": "junk_room",
+      "room_zh": "杂物房",
+      "omen_id": "book",
+      "omen_zh": "书"
+    }
+  ],
+  "survivor_paragraphs": [
+    {
+      "kind": "paragraph",
+      "text": "自从翻开书本，朋友便一直疯狂怪笑，喃喃念着某扇门和“群星之间的虚空”。他显然疯了。想让他恢复理智，唯一的办法便是毁掉他携带的邪恶书卷。"
+    },
+    {
+      "kind": "heading",
+      "text": "立即设置"
+    },
+    {
+      "kind": "paragraph",
+      "text": "若礼拜堂和五芒星密室都未入场，由作祟揭示者左手边的玩家从房间牌堆找出其中一块，放在房屋允许的楼层。（尽量放得离奸徒远些。）然后洗混房间牌堆。"
+    },
+    {
+      "kind": "heading",
+      "text": "对敌方的了解"
+    },
+    {
+      "kind": "paragraph",
+      "text": "奸徒正利用书召唤一位可怕的古神，它会从你们开始，吞噬整个世界。"
+    },
+    {
+      "kind": "heading",
+      "text": "获胜条件"
+    },
+    {
+      "kind": "paragraph",
+      "text": "摧毁书；或在奸徒完成召唤仪式之前杀死奸徒。"
+    },
+    {
+      "kind": "heading",
+      "text": "如何摧毁书"
+    },
+    {
+      "kind": "paragraph",
+      "text": "古神被召唤之前，你可以从奸徒手中偷走书。（见基础规则书第13页“特殊攻击”。）召唤完成后，书会落在奸徒举行仪式的房间，可照常拾取。将书带到熔炉房或深渊，花费1点移动力将其扔入，便能摧毁它并放逐古神。"
+    },
+    {
+      "kind": "heading",
+      "text": "胜利结局"
+    },
+    {
+      "kind": "paragraph",
+      "text": "你不知道自己能否从今晚目睹的一切中完全恢复。有些事物本就不该为人类所知，眼前这些无疑正是其中之一。也许，你能说服自己，一切不过是一场梦……"
+    }
+  ],
+  "traitor_paragraphs": [
+    {
+      "kind": "paragraph",
+      "text": "全都写在这里：这个仪式将带来黑暗之神的恐怖统治，它将统治这颗星球一千年！起初你感到厌恶，然而读得越多，越无法抗拒书本的魔力。你必须前往适当的地点，开启召唤古神的大门。"
+    },
+    {
+      "kind": "heading",
+      "text": "立即设置"
+    },
+    {
+      "kind": "paragraph",
+      "text": "你的探索者仍留在游戏中，但已成为奸徒。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "取出恶魔领主的大型圆形标记备用，代表古神。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "取出5个三角形知识检定标记备用。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "若你的任何属性低于初始值，将其恢复至初始值。然后分别为每项属性掷2颗骰子，将该属性增加相应结果。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "作祟揭示后，你立即进行一个额外回合。之后照常从你左手边的玩家开始，顺时针进行游戏。"
+    },
+    {
+      "kind": "heading",
+      "text": "对英雄的了解"
+    },
+    {
+      "kind": "paragraph",
+      "text": "他们正设法摧毁书，以阻止召唤或放逐古神。"
+    },
+    {
+      "kind": "heading",
+      "text": "获胜条件"
+    },
+    {
+      "kind": "paragraph",
+      "text": "所有英雄均已死亡。"
+    },
+    {
+      "kind": "heading",
+      "text": "如何召唤古神"
+    },
+    {
+      "kind": "paragraph",
+      "text": "将书带到礼拜堂或五芒星密室。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "将书带到其中一间房间后，必须进行结果为5+的知识检定。每次检定消耗1点移动力。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "即使书被偷走，仍可尝试这些知识检定（幸好你记性不错），但仍须身处礼拜堂或五芒星密室。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "每次检定成功，拿取1个知识检定标记。累计5个后，异维度传送门在你所在房间开启，可怕的古神从中现身。坏消息是，古神立即杀死你。将你的探索者模型移出游戏，携带的所有物品都掉落在该房间。好消息是，从你的下一回合起，你便控制古神，开始追猎那些倒霉的昔日朋友。"
+    },
+    {
+      "kind": "heading",
+      "text": "古神"
+    },
+    {
+      "kind": "stats",
+      "text": "速度X，力量12，理智7。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "古神的速度等于作祟揭示时的玩家人数。"
+    },
+    {
+      "kind": "heading",
+      "text": "胜利结局"
+    },
+    {
+      "kind": "paragraph",
+      "text": "没有什么能阻挡你！伊呀，伊呀！让人类的时代就此终结！"
+    }
+  ]
+}

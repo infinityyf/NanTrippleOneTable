@@ -1,0 +1,7 @@
+node_modules/
+dist/
+output/
+*.pem
+*.key
+.env
+*.log

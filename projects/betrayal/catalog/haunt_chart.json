@@ -1,0 +1,332 @@
+{
+  "rows_count": 13,
+  "omen_order": [
+    {
+      "id": "bite",
+      "name_zh": "噬咬",
+      "name_en": "Bite"
+    },
+    {
+      "id": "book",
+      "name_zh": "书",
+      "name_en": "Book"
+    },
+    {
+      "id": "crystal_ball",
+      "name_zh": "水晶球",
+      "name_en": "Crystal Ball"
+    },
+    {
+      "id": "dog",
+      "name_zh": "狗",
+      "name_en": "Dog"
+    },
+    {
+      "id": "girl",
+      "name_zh": "女孩",
+      "name_en": "Girl"
+    },
+    {
+      "id": "holy_symbol",
+      "name_zh": "圣徽",
+      "name_en": "Holy Symbol"
+    },
+    {
+      "id": "madman",
+      "name_zh": "疯汉",
+      "name_en": "Madman"
+    },
+    {
+      "id": "mask",
+      "name_zh": "面具",
+      "name_en": "Mask"
+    },
+    {
+      "id": "medallion",
+      "name_zh": "徽章",
+      "name_en": "Medallion"
+    },
+    {
+      "id": "ring",
+      "name_zh": "戒指",
+      "name_en": "Ring"
+    },
+    {
+      "id": "skull",
+      "name_zh": "头骨",
+      "name_en": "Skull"
+    },
+    {
+      "id": "spear",
+      "name_zh": "长矛",
+      "name_en": "Spear"
+    },
+    {
+      "id": "spirit_board",
+      "name_zh": "通灵板",
+      "name_en": "Spirit Board"
+    }
+  ],
+  "rows": [
+    {
+      "room_id": "abandoned_room",
+      "room_zh": "废弃房间",
+      "room_en": "Abandoned Room",
+      "haunts_by_omen": {
+        "bite": 18,
+        "book": 7,
+        "crystal_ball": 12,
+        "dog": 38,
+        "girl": 1,
+        "holy_symbol": 9,
+        "madman": 45,
+        "mask": 42,
+        "medallion": 49,
+        "ring": 28,
+        "skull": 34,
+        "spear": 43,
+        "spirit_board": 48
+      }
+    },
+    {
+      "room_id": "balcony",
+      "room_zh": "阳台",
+      "room_en": "Balcony",
+      "haunts_by_omen": {
+        "bite": 24,
+        "book": 7,
+        "crystal_ball": 32,
+        "dog": 5,
+        "girl": 16,
+        "holy_symbol": 6,
+        "madman": 11,
+        "mask": 25,
+        "medallion": 49,
+        "ring": 20,
+        "skull": 47,
+        "spear": 39,
+        "spirit_board": 2
+      }
+    },
+    {
+      "room_id": "catacombs",
+      "room_zh": "地下墓穴",
+      "room_en": "Catacombs",
+      "haunts_by_omen": {
+        "bite": 4,
+        "book": 7,
+        "crystal_ball": 23,
+        "dog": 46,
+        "girl": 1,
+        "holy_symbol": 13,
+        "madman": 10,
+        "mask": 25,
+        "medallion": 49,
+        "ring": 41,
+        "skull": 37,
+        "spear": 43,
+        "spirit_board": 48
+      }
+    },
+    {
+      "room_id": "charred_room",
+      "room_zh": "烧焦房间",
+      "room_en": "Charred Room",
+      "haunts_by_omen": {
+        "bite": 24,
+        "book": 33,
+        "crystal_ball": 23,
+        "dog": 38,
+        "girl": 30,
+        "holy_symbol": 13,
+        "madman": 31,
+        "mask": 48,
+        "medallion": 44,
+        "ring": 20,
+        "skull": 47,
+        "spear": 15,
+        "spirit_board": 8
+      }
+    },
+    {
+      "room_id": "dining_room",
+      "room_zh": "餐厅",
+      "room_en": "Dining Room",
+      "haunts_by_omen": {
+        "bite": 24,
+        "book": 3,
+        "crystal_ball": 27,
+        "dog": 5,
+        "girl": 16,
+        "holy_symbol": 6,
+        "madman": 45,
+        "mask": 42,
+        "medallion": 21,
+        "ring": 20,
+        "skull": 37,
+        "spear": 39,
+        "spirit_board": 40
+      }
+    },
+    {
+      "room_id": "furnace_room",
+      "room_zh": "熔炉房",
+      "room_en": "Furnace Room",
+      "haunts_by_omen": {
+        "bite": 4,
+        "book": 33,
+        "crystal_ball": 32,
+        "dog": 38,
+        "girl": 30,
+        "holy_symbol": 13,
+        "madman": 10,
+        "mask": 42,
+        "medallion": 36,
+        "ring": 28,
+        "skull": 34,
+        "spear": 15,
+        "spirit_board": 2
+      }
+    },
+    {
+      "room_id": "gallery",
+      "room_zh": "画廊",
+      "room_en": "Gallery",
+      "haunts_by_omen": {
+        "bite": 18,
+        "book": 3,
+        "crystal_ball": 19,
+        "dog": 19,
+        "girl": 19,
+        "holy_symbol": 22,
+        "madman": 10,
+        "mask": 25,
+        "medallion": 36,
+        "ring": 41,
+        "skull": 37,
+        "spear": 15,
+        "spirit_board": 8
+      }
+    },
+    {
+      "room_id": "gymnasium",
+      "room_zh": "健身房",
+      "room_en": "Gymnasium",
+      "haunts_by_omen": {
+        "bite": 35,
+        "book": 29,
+        "crystal_ball": 12,
+        "dog": 46,
+        "girl": 1,
+        "holy_symbol": 22,
+        "madman": 11,
+        "mask": 22,
+        "medallion": 21,
+        "ring": 41,
+        "skull": 47,
+        "spear": 43,
+        "spirit_board": 48
+      }
+    },
+    {
+      "room_id": "junk_room",
+      "room_zh": "杂物房",
+      "room_en": "Junk Room",
+      "haunts_by_omen": {
+        "bite": 4,
+        "book": 33,
+        "crystal_ball": 27,
+        "dog": 46,
+        "girl": 1,
+        "holy_symbol": 9,
+        "madman": 11,
+        "mask": 25,
+        "medallion": 44,
+        "ring": 17,
+        "skull": 17,
+        "spear": 17,
+        "spirit_board": 40
+      }
+    },
+    {
+      "room_id": "kitchen",
+      "room_zh": "厨房",
+      "room_en": "Kitchen",
+      "haunts_by_omen": {
+        "bite": 18,
+        "book": 3,
+        "crystal_ball": 23,
+        "dog": 46,
+        "girl": 16,
+        "holy_symbol": 22,
+        "madman": 31,
+        "mask": 32,
+        "medallion": 36,
+        "ring": 41,
+        "skull": 37,
+        "spear": 39,
+        "spirit_board": 2
+      }
+    },
+    {
+      "room_id": "master_bedroom",
+      "room_zh": "主卧室",
+      "room_en": "Master Bedroom",
+      "haunts_by_omen": {
+        "bite": 35,
+        "book": 29,
+        "crystal_ball": 27,
+        "dog": 5,
+        "girl": 16,
+        "holy_symbol": 6,
+        "madman": 10,
+        "mask": 35,
+        "medallion": 44,
+        "ring": 20,
+        "skull": 47,
+        "spear": 43,
+        "spirit_board": 2
+      }
+    },
+    {
+      "room_id": "pentagram_chamber",
+      "room_zh": "五芒星密室",
+      "room_en": "Pentagram Chamber",
+      "haunts_by_omen": {
+        "bite": 26,
+        "book": 50,
+        "crystal_ball": 32,
+        "dog": 50,
+        "girl": 26,
+        "holy_symbol": 26,
+        "madman": 45,
+        "mask": 14,
+        "medallion": 14,
+        "ring": 26,
+        "skull": 14,
+        "spear": 50,
+        "spirit_board": 40
+      }
+    },
+    {
+      "room_id": "servants_quarters",
+      "room_zh": "仆人房",
+      "room_en": "Servants' Quarters",
+      "haunts_by_omen": {
+        "bite": 35,
+        "book": 29,
+        "crystal_ball": 12,
+        "dog": 5,
+        "girl": 30,
+        "holy_symbol": 9,
+        "madman": 31,
+        "mask": 42,
+        "medallion": 21,
+        "ring": 28,
+        "skull": 34,
+        "spear": 15,
+        "spirit_board": 8
+      }
+    }
+  ]
+}

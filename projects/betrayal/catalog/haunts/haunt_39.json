@@ -1,0 +1,175 @@
+{
+  "number": 39,
+  "id": "haunt_39",
+  "title_zh": "继承人",
+  "title_en": "The Heir",
+  "traitor_selector": {
+    "kind": "trait_extreme",
+    "trait": "speed",
+    "direction": "max",
+    "exclude_revealer": true
+  },
+  "traitor_rule_zh": "速度最高者（不含触发者）",
+  "initial_document_policy": "by_faction",
+  "initial_turn_anchor": "left_of_traitor",
+  "triggers": [
+    {
+      "room_id": "balcony",
+      "room_zh": "阳台",
+      "omen_id": "spear",
+      "omen_zh": "长矛"
+    },
+    {
+      "room_id": "dining_room",
+      "room_zh": "餐厅",
+      "omen_id": "spear",
+      "omen_zh": "长矛"
+    },
+    {
+      "room_id": "kitchen",
+      "room_zh": "厨房",
+      "omen_id": "spear",
+      "omen_zh": "长矛"
+    }
+  ],
+  "survivor_paragraphs": [
+    {
+      "kind": "paragraph",
+      "text": "探索这座房屋时，你们听说了一个有趣的故事。多年前，古老的罗曼内斯库王族就在这里进行了最后的抵抗。除一人外，他们全被自己的卫兵杀害。研究家谱后，你们发现自己当中有一人是罗曼内斯库家产的继承人。只要真正的继承人坐上这座房屋中的王座，家产就会归还给这位最后的王族后裔。你们惊讶地环顾四周，才发现一位朋友不见了。想起那个“朋友”曾嘀咕着要在屋里“斩草除根”，你不禁脸色煞白。快找到王座，让继承人坐上去！"
+    },
+    {
+      "kind": "heading",
+      "text": "立即设置"
+    },
+    {
+      "kind": "paragraph",
+      "text": "作祟揭示者秘密选择另一位英雄作为继承人，将该角色的名字写在纸上，并展示给其他所有英雄。如果继承人死亡，奸徒就会获胜，因此你们应当向奸徒隐瞒继承人的身份。"
+    },
+    {
+      "kind": "heading",
+      "text": "对敌方的了解"
+    },
+    {
+      "kind": "paragraph",
+      "text": "奸徒在房屋里埋伏了许多刺客。"
+    },
+    {
+      "kind": "heading",
+      "text": "获胜条件"
+    },
+    {
+      "kind": "paragraph",
+      "text": "……继承人携带长矛和戒指坐上王座。王座位于雕像走廊。继承人同时携带这两件物品进入该房间时，你们立即获胜。"
+    },
+    {
+      "kind": "heading",
+      "text": "胜利结局"
+    },
+    {
+      "kind": "paragraph",
+      "text": "继承人在王座上坐定，灯光先是暗了下去，随后变得前所未有地明亮。戒指逐渐变大，化为王冠；长矛则缩成了一把古老的钥匙。继承人微笑道：“我知道了……一切。来，让我带你们去看家族的宝藏。我要奖赏我的朋友和新任守护者。”"
+    }
+  ],
+  "traitor_paragraphs": [
+    {
+      "kind": "paragraph",
+      "text": "他们终于来了，正如你所料——这些人是古老的罗曼内斯库财富与权势仅有的潜在继承人。目前，你的家族掌控着这笔财富，但只要真正的继承人持有罗曼内斯库戒指和长矛，坐上这座房屋中的王座，就会从你手中夺走一切。绝不能让这种事发生。今晚，你埋伏的刺客将杀死继承人，让你的家族继续掌权。"
+    },
+    {
+      "kind": "heading",
+      "text": "立即设置"
+    },
+    {
+      "kind": "paragraph",
+      "text": "你的探索者仍留在游戏中，但已成为奸徒。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "如果雕像走廊尚未入场，从房间牌堆中找出它并放入房屋，尽可能让英雄难以抵达，然后洗混房间牌堆。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "设置回合／伤害轨道，将塑料夹夹在0处，用它记录时间。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "房屋中埋伏着数量等于玩家人数的刺客。秘密写下他们藏身的房间，并遵守以下限制。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "每名刺客必须藏在当前已入场的房间中。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "你不能在一个房间里放置超过一名刺客。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "不能将刺客放在有人的房间或雕像走廊。"
+    },
+    {
+      "kind": "heading",
+      "text": "对英雄的了解"
+    },
+    {
+      "kind": "paragraph",
+      "text": "其中一位是继承人，但你不知道是哪一位。"
+    },
+    {
+      "kind": "heading",
+      "text": "获胜条件"
+    },
+    {
+      "kind": "paragraph",
+      "text": "……继承人死亡。"
+    },
+    {
+      "kind": "heading",
+      "text": "刺客"
+    },
+    {
+      "kind": "stats",
+      "text": "力量2"
+    },
+    {
+      "kind": "heading",
+      "text": "使用你的刺客"
+    },
+    {
+      "kind": "paragraph",
+      "text": "英雄进入藏有刺客的房间时，你可以选择公开该刺客。若公开，立即用该刺客攻击该英雄，即使此时不是怪物回合。刺客发动偷袭：掷2颗骰子，对该英雄造成等于结果的身体伤害。英雄无法防御此次攻击。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "每名刺客攻击一次后便服毒身亡。在纸上划去该刺客。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "每当一名英雄死亡，你可以询问该英雄是否为继承人。该玩家必须如实回答。"
+    },
+    {
+      "kind": "heading",
+      "text": "你必须这样做……"
+    },
+    {
+      "kind": "paragraph",
+      "text": "……在你的回合结束时，将回合／伤害轨道推进至下一个数字，从1开始。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "第3回合结束时，数量等于游戏开始时玩家人数的新刺客进入房屋。秘密写下他们藏身的房间。可以将刺客放在任何无人且尚无刺客的房间。"
+    },
+    {
+      "kind": "paragraph",
+      "text": "第6回合结束时，按照第3回合的方式再放置一批刺客。"
+    },
+    {
+      "kind": "heading",
+      "text": "胜利结局"
+    },
+    {
+      "kind": "paragraph",
+      "text": "继承人死了。你的家族窃占的财富保住了。你走过蜷曲的尸体，将一顶纸王冠扔在旁边。继承人的鲜血渐渐染红王冠，你悄悄关上了门。"
+    }
+  ]
+}
