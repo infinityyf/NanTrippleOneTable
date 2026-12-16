@@ -191,6 +191,10 @@ CPU 含同进程的测试驱动，不含浏览器和游戏子进程。延时统�
 
 运行 `node --test tests/repository-policy.test.js tests/review.test.js tests/multi-game.test.js tests/delivery.test.js`。核验名单、撤销写权限、外仓、过期提交、敏感依赖、越权能力、伪造审批和双游戏隔离。分别验证两位可信作者的全仓库批准、三项能力首发和敏感升级。无权限的账号、外仓、缺项 CI 和无效批准不得通过可信路径。平台构建不触发部署。核对身份、构建摘要、能力标记或当前权限不匹配时签发失败。正式试运行逐项确认 PR 的机器人审批、自动合并、主线构建、签名清单、服务器版本和其他游戏摘要。
 
+#### ImgBot 图片优化
+
+在独立测试环境使用 Python 3.12 和 Pillow 12.2.0。Linux x86-64 的轮包哈希见 `.github/imgbot-requirements.txt`。运行 `python -B .github/test_imgbot.py` 和 `node --test tests/imgbot.test.js`。可用 `python -I .github/imgbot.py <主线完整提交号> <已同步的候选完整提交号>` 比较已有 Git 对象。核实改动像素、透明度、方向、色彩或混入脚本会被拒绝。GitHub 上还须确认身份、两端提交及独立检查均成功，并确认未签发游戏。
+
 #### 如何验收只有平台文件的 PR
 
 1. 用可信账号从本仓库分支发起正式 PR。核对最新提交的 Platform 任务中 `changes`、`verify`、`game-starter` 和 `gate` 均成功。未涉及游戏时允许跳过 `game`。

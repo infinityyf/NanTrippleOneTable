@@ -2,6 +2,7 @@ import { readFileSync, appendFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { readCodex, samePull, waitForCodex } from './codex-review.mjs'
+import { isImgBot, imageEligible } from './imgbot.mjs'
 import { classify } from './classify.mjs'
 import {
   repo,
@@ -61,7 +62,13 @@ async function run() {
   const trusted = await verified(pr)
   if (!reviewable(change, pr, trusted)) return 'manual: platform or stale base'
   const { games } = change
-  const result = await assessGames(pr, games, event.id, api, fetch, trusted)
+  const image = isImgBot(pr.user)
+  const imageCheck = async (p) =>
+    imageEligible(p, await api('actions/runs/' + event.id), change, repo, env.IMAGE_PROOF)
+  if (image && !(await imageCheck(pr))) return 'manual: missing ImgBot verification'
+  const result = image
+    ? { body: 'ImgBot 图片优化已逐张核验体积、格式、元数据和完整像素。仅合并图片，不签发游戏。' }
+    : await assessGames(pr, games, event.id, api, fetch, trusted)
   if (!result.body) return result.reason
   const { body } = result
   if (!current(await api(endpoint))) return 'changed'
@@ -69,7 +76,12 @@ async function run() {
   const ai = await waitForCodex(api, pr)
   if (ai !== 'passed') return 'manual: Codex ' + ai
   const latest = await api(endpoint)
-  if (!samePull(pr, latest) || (trusted && !(await verified(latest)))) return 'PR or permissions changed'
+  if (
+    !samePull(pr, latest) ||
+    (trusted && !(await verified(latest))) ||
+    (image && !(await imageCheck(latest)))
+  )
+    return 'PR or permissions changed'
   const reviews = await checks()
   if (reviewBlocked(reviews, head)) return 'manual: review pending or dismissed'
   const approved = (rs) =>
@@ -85,13 +97,15 @@ async function run() {
   for (let i = 0; i < 10; i++) {
     await sleep(2500)
     const p = await api(endpoint)
-    if (!current(p) || (trusted && !(await verified(p)))) return 'changed after review'
+    if (!current(p) || (trusted && !(await verified(p))) || (image && !(await imageCheck(p))))
+      return 'changed after review'
     if (p.mergeable_state !== 'clean') continue
     const rs = await checks()
     if (reviewBlocked(rs, head) || !approved(rs)) return 'manual: review changed'
     if ((await readCodex(api, pr)) !== 'passed') return 'manual: Codex review changed'
     const merged = await api(endpoint + '/merge', 'PUT', { sha: head, merge_method: 'squash' })
     if (!merged.merged) break
+    if (image) return 'merged verified images only #' + number + ' ' + head
     // GitHub token merges need an explicit main build.
     await requestBuild(games, change.platform)
     return 'merged #' + number + ' ' + head + ' and requested a main build'

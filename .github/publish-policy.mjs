@@ -1,6 +1,7 @@
 // Trusted policy. Read Git objects only. Never run the game's scripts or imports.
 import { execFileSync } from 'node:child_process'
 import { isDeepStrictEqual as same } from 'node:util'
+import { isImgBot } from './imgbot.mjs'
 import { classify } from './classify.mjs'
 import { trustedBuild, standardRelease, reviewProof } from './trusted-review.mjs'
 import { actionsBot, capabilities, requiresOwner } from '../tools/delivery/trust.js'
@@ -192,7 +193,7 @@ async function ballots(pr) {
   return { reviews, permissions }
 }
 export async function memberApproval(pr, change) {
-  if (!reviewable(change, pr) || pr.base.repo.full_name !== repo) return null
+  if (isImgBot(pr.user) || !reviewable(change, pr) || pr.base.repo.full_name !== repo) return null
   const { reviews, permissions } = await ballots(pr)
   return decide(pr, reviews, permissions, change.games.some(highRisk))
 }
@@ -206,6 +207,7 @@ export async function approval(pr, s, candidate) {
 }
 
 export async function resolveApproval({ pr, s, reviews, permissions, auto, candidate, api }) {
+  if (isImgBot(pr.user)) return null
   const restricted = s.platform || highRisk(s)
   // An ordinary member review cannot authorize new capabilities, even for a trusted author.
   const added = candidate && requiresOwner(capabilities(candidate.contract), capabilities(candidate.prior))

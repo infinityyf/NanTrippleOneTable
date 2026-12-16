@@ -3,6 +3,7 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { api, repo, git, str, scopes, highRisk, decide, reviewBlocked } from './publish-policy.mjs'
 import { runItems } from './run-evidence.mjs'
+import { imageEligible, isImgBot } from './imgbot.mjs'
 import { verifiedAuthor } from './trusted-review.mjs'
 import { readCodex, samePull, waitForCodex } from './codex-review.mjs'
 
@@ -15,7 +16,7 @@ export function completeChecks(change, jobs) {
   })
 }
 
-export function policyAllows({ pr, change, trusted, reviews }) {
+export function policyAllows({ pr, change, trusted, reviews, run, imageProof }) {
   if (
     pr.draft ||
     pr.state !== 'open' ||
@@ -25,6 +26,7 @@ export function policyAllows({ pr, change, trusted, reviews }) {
     reviewBlocked(reviews, pr.head.sha)
   )
     return false
+  if (isImgBot(pr.user)) return imageEligible(pr, run, change, repo, imageProof)
   if (trusted) return true
   // Never derive the owner's identity from a head repository, login or PR text.
   const owner = pr.base.repo.owner.id
@@ -108,6 +110,9 @@ async function evaluate(event) {
   const change = scopes(pr.base.sha, head)
   if (!completeChecks(change, await runItems(api, run.id, 'jobs')))
     return status('failure', 'Incomplete checks for the changed paths')
+  const imageProof = process.env.IMAGE_PROOF
+  if (isImgBot(pr.user) && !imageEligible(pr, run, change, repo, imageProof))
+    return status('failure', 'ImgBot requires verified lossless, image-only changes')
   const ai = await waitForCodex(api, pr)
   if (ai !== 'passed') return status('failure', 'Codex review: ' + ai)
   const current = await api(endpoint)
@@ -115,7 +120,7 @@ async function evaluate(event) {
   const trusted = await verifiedAuthor(current, run, repo, api)
   if ((await readCodex(api, current)) !== 'passed') return status('failure', 'Codex result changed')
   const reviews = await api(endpoint + '/reviews?per_page=100')
-  if (!policyAllows({ pr: current, change, trusted, reviews }))
+  if (!policyAllows({ pr: current, change, trusted, reviews, run, imageProof }))
     return status('failure', 'Owner approval required, review blocked or paused')
   return status('success', 'Codex and author policy verified')
 }
