@@ -1,0 +1,259 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { pullScope, repo, scopes } from '../.github/publish-policy.mjs'
+import { readCodex } from '../.github/codex-review.mjs'
+import { synchronize, targets } from '../.github/sync-main.mjs'
+import { verifiedAuthor } from '../.github/trusted-review.mjs'
+
+const base = '1'.repeat(40),
+  head = '2'.repeat(40),
+  merge = '3'.repeat(40)
+const updated = '4'.repeat(40),
+  tree = '5'.repeat(40)
+const codex = { type: 'Bot', login: 'chatgpt-codex-connector[bot]', id: 199175422 }
+const receipt = {
+  user: codex,
+  id: 8,
+  commit_id: head,
+  state: 'COMMENTED',
+  body: '<!-- codex-review-receipt:v1 -->',
+}
+const finding = (kind) => ({
+  user: codex,
+  pull_request_review_id: 8,
+  original_commit_id: head,
+  body:
+    '**<sub><sub>![' +
+    kind +
+    ' Badge](https://img.shields.io/badge/' +
+    kind +
+    '-lightgrey?style=flat)</sub></sub>  Test**\n\n<!-- codex-code-review-finding:v1 -->',
+})
+
+test('P3 only for official, complete code findings tied to the exact review and head', async () => {
+  const code = {
+    commit_sha: head,
+    status: 'completed',
+    has_any_findings: true,
+    has_unresolved_findings: true,
+  }
+  const check = (items, reviews = [receipt], security = { status: null }) => {
+    const state = JSON.stringify({ code_review: code, security_review: security })
+    const summary = {
+      user: codex,
+      body: '<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ' + state + ' -->',
+    }
+    const lookup = {
+      'issues/84/comments?per_page=100': [summary],
+      'pulls/84/reviews?per_page=100': reviews,
+      'pulls/84/reviews/8/comments?per_page=100': items,
+    }
+    return readCodex(async (url) => lookup[url], { number: 84, head: { sha: head } })
+  }
+  const p3 = finding('P3')
+  assert.equal(await check([p3, p3]), 'passed')
+  for (const level of ['P0', 'P1', 'P2', 'P4', 'unknown'])
+    assert.equal(await check([p3, finding(level)]), 'findings')
+  assert.equal(await check([p3], [receipt], code), 'findings')
+  for (const rows of [
+    [],
+    Array(100).fill(p3),
+    [{ ...p3, user: { ...codex, id: 1 } }],
+    [{ ...p3, original_commit_id: base }],
+    [{ ...p3, pull_request_review_id: 9 }],
+    [{ ...p3, in_reply_to_id: 6 }],
+    [{ ...p3, body: 'fake ' + p3.body }],
+    [{ ...p3, body: p3.body + '\n' + finding('P2').body }],
+  ])
+    assert.equal(await check(rows), 'findings')
+  for (const reviews of [
+    [],
+    [{ ...receipt, commit_id: base }],
+    [{ ...receipt, state: 'DISMISSED' }],
+    [{ ...receipt, body: 'not a receipt' }],
+    Array(100).fill(receipt),
+  ])
+    assert.equal(await check([p3], reviews), 'findings')
+})
+
+test('PR #82 regression: 45 platform changes, not 215 files and five games', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'nan-scope-'))
+  const previous = process.env.GIT_OBJECT_DIRECTORY
+  process.env.GIT_OBJECT_DIRECTORY = dir
+  t.after(() => {
+    if (previous === undefined) delete process.env.GIT_OBJECT_DIRECTORY
+    else process.env.GIT_OBJECT_DIRECTORY = previous
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const git = (command, input) => execFileSync('git', [command], { input, encoding: 'utf8' }).trim()
+  const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { input: 'ok', encoding: 'utf8' }).trim()
+  const treeOf = (files) =>
+    git(
+      'mktree',
+      files
+        .map(([key, id]) => (id ? '040000 tree ' + id : '100644 blob ' + blob) + '\t' + key + '\n')
+        .join(''),
+    )
+  const files = (n) => Array.from({ length: n }, (_, i) => ['file' + i])
+  const projects = treeOf([3, 3, 145, 17, 1].map((n, i) => ['game-' + i, treeOf(files(n))]))
+  const main = treeOf([['projects', projects], ['.imgbotconfig']])
+  const prHead = treeOf(files(45)),
+    common = treeOf([])
+  const wrong = scopes(main, prHead)
+  assert.equal(wrong.fileCount, 215)
+  assert.equal(wrong.games.length, 5)
+  const api = async (path) => {
+    assert.equal(path, 'compare/' + main + '...' + prHead + '?per_page=1')
+    return { base_commit: { sha: main }, merge_base_commit: { sha: common }, behind_by: 2 }
+  }
+  const { change, behind } = await pullScope(main, prHead, api, (...args) => {
+    if (args[0] === 'fetch') assert.equal(args.at(-1), common)
+    return common
+  })
+  assert(behind && change.platform)
+  assert.equal(change.fileCount, 45)
+  assert.deepEqual(change.games, [])
+  await assert.rejects(
+    pullScope(main, prHead, api, () => main),
+    /Merge base changed/,
+  )
+})
+
+const user = { type: 'User', id: 38678895, login: 'author' }
+const repository = { full_name: repo, owner: { id: 23354228 } }
+const pr = {
+  number: 82,
+  state: 'open',
+  draft: false,
+  labels: [],
+  user,
+  mergeable: true,
+  merge_commit_sha: merge,
+  head: { ref: 'work', sha: head, repo: repository },
+  base: { ref: 'main', sha: base, repo: repository },
+}
+const run = {
+  repository,
+  head_repository: repository,
+  head_sha: head,
+  head_branch: 'work',
+  event: 'pull_request',
+  path: '.github/workflows/verify.yml',
+  conclusion: 'success',
+  actor: user,
+  pull_requests: [{ number: 82 }],
+}
+const pair = (a, b) => ({ parents: [{ sha: a }, { sha: b }], tree: { sha: tree } })
+function simulation(changes = {}, state = {}) {
+  const values = {
+    ['compare/' + base + '...' + head + '?per_page=1']: { ahead_by: 1, behind_by: 4 },
+    'collaborators/author/permission': { user, permission: 'write' },
+    ['git/commits/' + merge]: pair(base, head),
+    ['git/commits/' + updated]: pair(head, base),
+    'pulls/82/reviews?per_page=100': [],
+    ['actions/workflows/verify.yml/runs?event=pull_request&head_sha=' + head]: { workflow_runs: [run] },
+    'git/ref/heads/main': { object: { sha: base } },
+    ...changes,
+  }
+  return async (path, method, body) => {
+    if (path === 'pulls/82/update-branch') {
+      assert.equal(method, 'PUT')
+      assert.deepEqual(body, { expected_head_sha: head })
+      assert(!state.written)
+      state.written = true
+      return {}
+    }
+    if (path === 'pulls/82' && state.written) return { ...pr, head: { ...pr.head, sha: updated } }
+    if (path === 'pulls/82' && !values[path]) return pr
+    assert(Object.hasOwn(values, path), path)
+    return values[path]
+  }
+}
+test('Sync only clean, active, same-repository PRs and attest the exact GitHub merge tree', async () => {
+  const skip = async () => {}
+  const blocked = [
+    { draft: true },
+    { state: 'closed' },
+    { labels: [{ name: 'manual-review' }] },
+    { head: { ...pr.head, ref: 'main' } },
+    { head: { ...pr.head, repo: { full_name: 'fork/other' } } },
+  ]
+  assert.deepEqual(
+    await targets(async () => [pr, ...blocked.map((b, i) => ({ ...pr, ...b, number: i + 1 }))]),
+    [82],
+  )
+  assert.equal(await synchronize(82, base, simulation(), skip), 'sync-82-' + updated)
+  const stale = simulation({
+    'pulls/82': { ...pr, base: { ...pr.base, sha: tree } },
+    ['git/commits/' + merge]: pair(tree, head),
+  })
+  let recomputed = false
+  assert.equal(
+    await synchronize(82, base, stale, skip, () => {
+      recomputed = true
+      return tree
+    }),
+    'sync-82-' + updated,
+  )
+  assert(recomputed)
+  for (const c of [...blocked, { mergeable: false }, { mergeable: null }]) {
+    const state = {}
+    await synchronize(82, base, simulation({ 'pulls/82': { ...pr, ...c } }, state), skip)
+    assert(!state.written)
+  }
+  for (const patch of [
+    { 'git/ref/heads/main': { object: { sha: head } } },
+    { 'pulls/82/reviews?per_page=100': [{ state: 'CHANGES_REQUESTED', user }] },
+    { ['git/commits/' + merge]: pair(head, base) },
+    { ['compare/' + base + '...' + head + '?per_page=1']: { behind_by: 0 } },
+    { 'collaborators/author/permission': { user, permission: 'read' } },
+  ]) {
+    const state = {}
+    await synchronize(82, base, simulation(patch, state), skip)
+    assert(!state.written)
+  }
+  for (const commit of [pair(base, head), { ...pair(head, base), tree: { sha: base } }]) {
+    const result = await synchronize(82, base, simulation({ ['git/commits/' + updated]: commit }), skip)
+    assert(!result.startsWith('sync-'))
+  }
+})
+test('An Actions actor cannot inherit trust without a protected sync for precisely this PR and head', async () => {
+  const bot = { id: 41898282, type: 'Bot', login: 'github-actions[bot]' }
+  const name = 'sync-82-' + updated
+  const check = (change = {}) =>
+    verifiedAuthor(
+      { ...pr, head: { ...pr.head, sha: updated } },
+      { ...run, head_sha: updated, actor: bot },
+      repo,
+      simulation({
+        ['actions/artifacts?name=' + name]: {
+          total_count: 1,
+          artifacts: [{ name, workflow_run: { id: 88 } }],
+        },
+        'actions/runs/88': {
+          repository,
+          head_repository: repository,
+          path: '.github/workflows/sync-main.yml',
+          head_branch: 'main',
+          head_sha: base,
+          event: 'workflow_run',
+          conclusion: 'success',
+          ...change,
+        },
+      }),
+    )
+  assert(await check())
+  for (const change of [
+    { head_branch: 'feature' },
+    { head_sha: head },
+    { path: 'different.yml' },
+    { event: 'pull_request' },
+    { conclusion: 'failure' },
+    { head_repository: { full_name: 'fork/other' } },
+  ])
+    assert(!(await check(change)))
+})
