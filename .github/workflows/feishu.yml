@@ -1,0 +1,70 @@
+name: 飞书开发通知
+on:
+  workflow_run:
+    workflows: [Platform, Game PR review, Publish approved game, 部署平台, Sync PRs with main]
+    types: [completed]
+  # A token-driven merge or a build waiting for approval may not emit another event.
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+  statuses: read
+
+jobs:
+  notify:
+    if: >-
+      github.repository == 'infinityyf/NanTrippleOneTable' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' ||
+       (github.event_name == 'workflow_dispatch' && github.actor_id == '23354228' && github.run_attempt == '1') ||
+       (github.event_name == 'workflow_run' &&
+        (github.event.workflow_run.name != 'Sync PRs with main' || github.event.workflow_run.event == 'push') &&
+        (github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.event == 'pull_request')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    environment:
+      name: nan-feishu-notify
+      deployment: false
+    concurrency:
+      group: feishu-${{ github.event_name == 'workflow_dispatch' && 'test' || 'monitor' }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/feishu.mjs
+            /.github/codex-review.mjs
+      - id: previous
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/feishu.mjs previous
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: steps.previous.outputs.run != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.previous.outputs.run }}
+          name: nan-feishu-v1
+          path: ${{ runner.temp }}/feishu
+      - name: 发送通知或测试卡片
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          FEISHU_SIGN_SECRET: ${{ secrets.FEISHU_SIGN_SECRET }}
+          PREVIOUS: ${{ steps.previous.outputs.run }}
+        run: node .github/feishu.mjs notify
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && github.event_name != 'workflow_dispatch' && steps.previous.outcome == 'success'
+        with:
+          name: nan-feishu-v1
+          path: ${{ runner.temp }}/feishu-next.json
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
