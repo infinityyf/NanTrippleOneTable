@@ -37,20 +37,24 @@ export function solveCharacterPose({
   const breath = alive ? Math.sin(time * 2.0 + seat * 1.7) : 0
   const idleSway = alive ? Math.sin(time * 0.9 + seat * 2.3) * 0.03 : 0
 
-  // Emote curves
+  // Emote curves (expressive 12-bone tavern body language!)
   let eLean = 0, eShake = 0, eNod = 0, eKnock = 0
   if (alive && emote && emoteAge >= 0 && emoteAge < 2.1) {
     const env = Math.sin(clamp(emoteAge / 2.1, 0, 1) * Math.PI)
-    if (emote === 'lean') eLean = 0.22 * env
-    else if (emote === 'shake') eShake = Math.sin(emoteAge * 15) * 0.36 * env
-    else if (emote === 'nod') eNod = Math.sin(emoteAge * 11) * 0.26 * env
-    else if (emote === 'knock') eKnock = Math.abs(Math.sin(emoteAge * 13)) * 0.35 * env
+    if (emote === 'lean') eLean = 0.34 * env
+    else if (emote === 'shake') eShake = Math.sin(emoteAge * 16) * 0.44 * env
+    else if (emote === 'nod') eNod = Math.sin(emoteAge * 12) * 0.34 * env
+    else if (emote === 'knock') {
+      const k1 = Math.exp(-Math.pow((emoteAge - 0.36) / 0.14, 2))
+      const k2 = Math.exp(-Math.pow((emoteAge - 0.86) / 0.14, 2))
+      eKnock = (k1 + k2) * 0.85
+    }
   }
 
   // Spine & Chest: slight menacing forward hunch over table; limp backward slump if eliminated!
   if (alive) {
-    rot[0] = [idleSway, 0.08 + eLean * 0.65, 0]
-    rot[1] = [idleSway * 0.5, 0.06 + breath * 0.025 + eLean * 0.45, 0]
+    rot[0] = [idleSway - eShake * 0.12, 0.08 + eLean * 0.72, 0]
+    rot[1] = [idleSway * 0.5 - eShake * 0.10, 0.06 + breath * 0.025 + eLean * 0.52, 0]
   } else {
     rot[0] = [0.06, -0.44, 0.14]
     rot[1] = [0.04, -0.22, 0.12]
@@ -58,7 +62,7 @@ export function solveCharacterPose({
 
   // Neck (35%) + Head (65%): zero-seam live gaze & eerie tilt!
   let hYaw = alive ? clamp(yaw + eShake, -1.35, 1.35) : 0.22
-  let hPitch = alive ? clamp(pitch + eNod, -0.55, 0.45) : -0.42
+  let hPitch = alive ? clamp(pitch + eNod + eLean * 0.22, -0.55, 0.48) : -0.42
   let hTilt = alive ? clamp(tilt, -0.48, 0.48) : 0.34
   if (alive && revealFocus) {
     hYaw *= 0.25
@@ -78,24 +82,24 @@ export function solveCharacterPose({
   rot[5] = [
     -0.56 - throwLift * 0.42,           // LArm forward toward table
     0.10 - throwLift * 0.38,            // slight raise on card throw
-    -1.02 + throwLift * 0.45 + eKnock * 0.22, // lower from horizontal T-pose down to armrest
+    -1.02 + throwLift * 0.45,           // lower from horizontal T-pose down to armrest
   ]
   rot[6] = [
     -0.88 + throwLift * 0.55,           // LForeArm bent inward holding cards
     0.0,
-    0.42 - throwLift * 0.22 - eKnock * 0.35,
+    0.42 - throwLift * 0.22,
   ]
   rot[7] = [-0.15, 0.12, 0.18]
 
   // RIGHT ARM (-X side in T-pose): lower down (+roll), swing forward (+yaw) resting on table near revolver
-  // Smoothly interpolates into dramatic Russian Roulette temple-aim or Chaos forward-point!
-  let rArmYaw = 0.52
-  let rArmPitch = 0.08
-  let rArmRoll = 1.04
-  let rForeYaw = 0.82
-  let rForePitch = 0.0
-  let rForeRoll = -0.42
-  let rHandRot = [0.15, 0.08, -0.18]
+  // Smoothly interpolates into dramatic Russian Roulette temple-aim, Chaos forward-point, or double table knock!
+  let rArmYaw = 0.52 + eKnock * 0.16
+  let rArmPitch = 0.08 - eKnock * 0.52
+  let rArmRoll = 1.04 - eKnock * 0.28
+  let rForeYaw = 0.82 - eKnock * 0.22
+  let rForePitch = -eKnock * 0.32
+  let rForeRoll = -0.42 + eKnock * 0.26
+  let rHandRot = [0.15, 0.08 + eKnock * 0.28, -0.18]
 
   let rShYaw = 0.08, rShRoll = 0.14
   if (aimProg > 0) {

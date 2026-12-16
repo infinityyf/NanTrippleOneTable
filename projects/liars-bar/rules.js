@@ -295,7 +295,7 @@ function applyChat(state, seat, act) {
   if (!p) return false
   const canSpeak = state.phase === 'setup' || state.phase === 'finished' || p.alive
   if (!canSpeak) return false
-  if (state.elapsed - p.lastChatAt < 500 && state.phase !== 'setup') return false
+  if (state.elapsed - p.lastChatAt < 450 && state.phase !== 'setup' && state.phase !== 'finished') return false
   let text = ''
   if (act.quick !== undefined) text = QUICK_LINES[act.quick]
   else text = (act.text ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80)
@@ -335,6 +335,11 @@ function updateBotGaze(state) {
       p.yaw = clamp(targetYaw + (randomInt(18) - 9) / 100, -1.25, 1.25)
       p.pitch = (randomInt(14) - 7) / 100
       p.tilt = randomInt(4) === 0 ? (randomInt(2) ? 0.24 : -0.24) : 0
+    }
+    if (state.phase === 'turn' && !p.emote && state.elapsed - p.emoteAt > 6500 && randomInt(7) === 0) {
+      const kinds = ['lean', 'nod', 'shake', 'knock']
+      p.emote = kinds[randomInt(kinds.length)]
+      p.emoteAt = state.elapsed
     }
   }
 }
@@ -382,7 +387,7 @@ function setup({ seats, bots = [] }) {
       pitch: 0,
       tilt: 0,
       emote: '',
-      emoteAt: 0,
+      emoteAt: -1000,
       lastChatAt: -1000,
       nextGazeAt: 800 + idx * 350,
     })),
@@ -451,7 +456,7 @@ function frame(state, batch) {
       p.pitch = Math.round(clamp(act.pitch, -0.55, 0.45) * 100) / 100
       p.tilt = Math.round(clamp(act.tilt, -0.45, 0.45) * 100) / 100
     } else if (act.type === 'emote') {
-      if (!p.alive || state.elapsed - p.emoteAt < 1800) continue
+      if (!p.alive || state.elapsed - p.emoteAt < 900) continue
       p.emote = act.kind
       p.emoteAt = state.elapsed
     } else if (act.type === 'chat') {
@@ -622,7 +627,7 @@ function project(state, seat) {
       pitch: p.pitch,
       tilt: p.tilt,
       emote: p.emote,
-      emoteAt: Math.floor(p.emoteAt),
+      emoteAt: Math.max(0, Math.floor(p.emoteAt)),
     })),
     // Strictly private: only current alive seat sees own hand; spectators & others see []
     myHand: me && me.alive ? [...me.hand] : [],

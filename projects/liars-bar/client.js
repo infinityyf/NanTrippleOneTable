@@ -47,7 +47,11 @@ let targetYaw = 0, targetPitch = 0, targetTilt = 0
 let dragging = false, dragMoved = false, downX = 0, downY = 0, dragX = 0, dragY = 0
 let lastLookSentAt = 0, lastSentYaw = 0, lastSentPitch = 0, lastSentTilt = 0
 let lastManualAt = 0, touchHintDone = false, touchHintTimer = null
-const buzz = (p) => { try { navigator.vibrate?.(p) } catch {} }
+let userInteracted = false, tiltResetTimer = null
+let selfEmote = { kind: '', startT: -10 }
+const seenEmoteAt = new Map()
+const buzz = (p) => { if (userInteracted) try { navigator.vibrate?.(p) } catch {} }
+const isCompactMobile = () => Math.min(window.innerWidth, window.innerHeight) <= 520
 
 // Event sound tracking
 let prevRound = 0, prevPlaySeq = 0, prevRevealSeq = 0, prevRouletteSeq = 0, lastHeartT = 0
@@ -82,17 +86,20 @@ function updateStatus() {
   pill.textContent = msg
 }
 
-async function sendAction(act, silent = false) {
-  if (!canAct()) return false
+async function sendAction(act, silent = false, showErr = false) {
+  if (!canAct()) {
+    if (showErr) flash('当前无法操作')
+    return false
+  }
   if (!silent) {
     if (busyAction) return false
     busyAction = true
     syncUi()
   }
   const cmdId = crypto.randomUUID()
-  const isSetupCmd = view?.phase === 'setup' || act.type === 'launch'
+  const useAct = view?.phase === 'setup' || view?.phase === 'finished' || act.type === 'launch' || session.game.realtime !== 1
   try {
-    if (isSetupCmd || session.game.realtime !== 1) {
+    if (useAct) {
       await sdk.act(act, session.window, cmdId)
     } else {
       await sdk.input(act, cmdId)
@@ -105,7 +112,8 @@ async function sendAction(act, silent = false) {
     }
     if (err.code === 'NETWORK' || err.code === 'TIMEOUT') {
       try { await sdk.receipt(cmdId) } catch {}
-    } else if (!silent) {
+      if (showErr) flash('网络波动，请重试')
+    } else if (!silent || showErr) {
       flash(err.message || '操作未生效')
     }
     if (!silent) {
@@ -118,6 +126,22 @@ async function sendAction(act, silent = false) {
       syncUi()
     }
   }
+}
+
+let lastChatSentAt = 0
+async function sendChat(payload) {
+  sound.unlock()
+  if (!view?.canChat) {
+    flash('已出局，本局仅可旁听')
+    return false
+  }
+  const now = performance.now()
+  if (now - lastChatSentAt < 480 && view.phase !== 'setup' && view.phase !== 'finished') {
+    flash('发言稍快，请稍候再试')
+    return false
+  }
+  lastChatSentAt = now
+  return sendAction({ type: 'chat', ...payload }, true, true)
 }
 
 async function loadProfile() {
@@ -226,6 +250,12 @@ function triggerEventSounds(v) {
     else if (v.roulette.outcome === 'click') { sound.dryClick(); buzz(35) }
     else if (v.roulette.outcome === 'bang') { sound.gunshot(); buzz([55, 30, 100]) }
   }
+  for (const p of v.players ?? []) {
+    if (p.emote && p.emoteAt > (seenEmoteAt.get(p.seat) ?? 0)) {
+      seenEmoteAt.set(p.seat, p.emoteAt)
+      if (p.emote === 'knock' && p.seat !== session?.me?.seat) sound.knock()
+    }
+  }
 }
 
 function glanceAtSeat(seat) {
@@ -245,7 +275,7 @@ function dismissTouchHint() {
 }
 
 function maybeShowTouchHint() {
-  if (touchHintDone || window.innerWidth > 720 || !view || view.phase !== 'turn') return
+  if (touchHintDone || !isCompactMobile() || !view || view.phase !== 'turn') return
   touchHintDone = true
   const h = $('#touch-hint')
   if (!h) return
@@ -272,8 +302,7 @@ function syncUi() {
   maybeShowTouchHint()
   renderVoiceButton(voiceState)
   renderChat(session, view, (quickIdx) => {
-    sound.unlock()
-    sendAction({ type: 'chat', quick: quickIdx }, true)
+    sendChat({ quick: quickIdx })
   })
   updateStatus()
 
@@ -422,36 +451,76 @@ $('#btn-emote-toggle').onclick = () => {
   $('#btn-emote-toggle').setAttribute('aria-expanded', String(open))
 }
 
-$('#chat-form').onsubmit = (e) => {
+$('#chat-drawer').addEventListener('pointerdown', (e) => e.stopPropagation())
+$('#chat-form').onsubmit = async (e) => {
   e.preventDefault()
   const inp = $('#chat-input')
   const txt = inp.value.trim()
   if (!txt) return
-  inp.value = ''
-  sendAction({ type: 'chat', text: txt }, true)
+  const ok = await sendChat({ text: txt })
+  if (ok) inp.value = ''
+}
+
+const triggerEmote = (kind) => {
+  userInteracted = true
+  sound.unlock()
+  closePopovers()
+  if (!view || view.phase === 'setup' || view.phase === 'finished') return
+  const me = view.players.find((p) => p.seat === session?.me?.seat)
+  if (!me?.alive) { flash('已出局，无法做姿态'); return }
+  selfEmote = { kind, startT: performance.now() / 1000 }
+  if (kind === 'knock') { sound.knock(); buzz([18, 80, 18]) } else buzz(10)
+  sendAction({ type: 'emote', kind }, true, true)
 }
 
 const holdTilt = (btn, val) => {
-  const release = () => { targetTilt = 0; btn.classList.remove('pressed') }
+  let downAt = 0
+  const clearAll = () => {
+    clearTimeout(tiltResetTimer)
+    targetTilt = 0
+    $('#btn-tilt-l').classList.remove('pressed')
+    $('#btn-tilt-r').classList.remove('pressed')
+  }
   btn.onpointerdown = (e) => {
+    userInteracted = true
     sound.unlock()
+    downAt = performance.now()
+    clearTimeout(tiltResetTimer)
+    if (isCompactMobile() && Math.abs(targetTilt - val) < 0.05) {
+      clearAll()
+      closePopovers()
+      return
+    }
+    $('#btn-tilt-l').classList.toggle('pressed', val < 0)
+    $('#btn-tilt-r').classList.toggle('pressed', val > 0)
     targetTilt = val
-    btn.classList.add('pressed')
     try { btn.setPointerCapture(e.pointerId) } catch {}
   }
-  btn.onpointerup = btn.onpointercancel = btn.onlostpointercapture = release
+  btn.onpointerup = () => {
+    if (isCompactMobile() && performance.now() - downAt < 380 && Math.abs(targetTilt - val) < 0.05) {
+      closePopovers()
+      tiltResetTimer = setTimeout(clearAll, 2400)
+    } else {
+      clearAll()
+    }
+  }
+  btn.onpointercancel = clearAll
 }
 holdTilt($('#btn-tilt-l'), -0.40)
 holdTilt($('#btn-tilt-r'), 0.40)
-$('#btn-emote-lean').onclick = () => { closePopovers(); sendAction({ type: 'emote', kind: 'lean' }, true) }
-$('#btn-emote-knock').onclick = () => { closePopovers(); sound.knock(); sendAction({ type: 'emote', kind: 'knock' }, true) }
-$('#btn-emote-shake').onclick = () => { closePopovers(); sendAction({ type: 'emote', kind: 'shake' }, true) }
+$('#btn-emote-lean').onclick = () => triggerEmote('lean')
+$('#btn-emote-nod').onclick = () => triggerEmote('nod')
+$('#btn-emote-shake').onclick = () => triggerEmote('shake')
+$('#btn-emote-knock').onclick = () => triggerEmote('knock')
 
 // Pointer look-around (8px deadzone prevents camera wobble when clicking 3D hand cards!)
 function canvasNdc(e) {
   const r = canvas.getBoundingClientRect()
   return [((e.clientX - r.left) / r.width) * 2 - 1, -(((e.clientY - r.top) / r.height) * 2 - 1)]
 }
+
+window.addEventListener('pointerdown', () => { userInteracted = true }, { passive: true })
+window.addEventListener('keydown', () => { userInteracted = true }, { passive: true })
 
 canvas.addEventListener('pointerdown', (e) => {
   sound.unlock()
@@ -567,9 +636,11 @@ createRenderer(canvas).then((r) => {
       time,
       dt,
       aspect: Math.max(0.4, canvas.clientWidth / Math.max(1, canvas.clientHeight)),
+      viewH: canvas.clientHeight,
       camYaw,
       camPitch,
       camTilt,
+      selfEmote,
       userIdle: !dragging && now - lastManualAt > 4000,
       selectedCards: selected,
       hoverCard,

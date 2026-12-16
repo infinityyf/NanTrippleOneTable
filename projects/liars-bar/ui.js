@@ -11,6 +11,9 @@ export const MODE_META = {
 }
 const TABLE_NAMES = { Q: '皇后桌', K: '国王桌', A: '王牌桌' }
 const SHORT_CARD = { Q: 'Q', K: 'K', A: 'A', J: '★', D: '魔', M: '师', C: '混' }
+const EMOTE_TAGS = { lean: '前倾', nod: '点头', shake: '摇头', knock: '敲桌' }
+let lastChatId = 0
+let chatToastTimer = null
 
 export const $ = (sel) => document.querySelector(sel)
 export function el(tag, cls, text) {
@@ -124,7 +127,7 @@ export function renderRoster(session, view, onGlance) {
     if (!r) continue
     r.wrap.classList.toggle('active', view.phase === 'turn' && view.turnSeat === p.seat)
     r.wrap.classList.toggle('dead', !p.alive)
-    const nm = seatDisplayName(session, p.seat)
+    const nm = seatDisplayName(session, p.seat) + (p.alive && p.emote && EMOTE_TAGS[p.emote] ? ` · ${EMOTE_TAGS[p.emote]}` : '')
     if (r.nameEl.textContent !== nm) r.nameEl.textContent = nm
     r.cardIc.style.display = p.alive ? '' : 'none'
     r.cntEl.hidden = !p.alive
@@ -179,7 +182,7 @@ export function renderRoster(session, view, onGlance) {
     r.row.classList.toggle('active', view.phase === 'turn' && view.turnSeat === p.seat)
     r.row.classList.toggle('dead', !p.alive)
     r.row.classList.toggle('me', mySeat === p.seat)
-    const nm = seatDisplayName(session, p.seat)
+    const nm = seatDisplayName(session, p.seat) + (p.alive && p.emote && EMOTE_TAGS[p.emote] ? ` · ${EMOTE_TAGS[p.emote]}` : '')
     if (r.nameEl.textContent !== nm) r.nameEl.textContent = nm
     r.cntEl.hidden = !p.alive
     r.ch.style.display = p.alive ? '' : 'none'
@@ -411,15 +414,23 @@ export function renderVoiceButton(voiceState) {
 
 export function renderChat(session, view, onQuick) {
   const log = $('#chat-log')
-  const prevLen = Number(log.dataset.len || 0)
+  const latest = view.chat.at(-1)
+  const latestId = latest?.id ?? 0
   const tTxt = view.chat.length ? `暗语 ${view.chat.length}` : '暗语'
   const tBtn = $('#btn-chat-toggle')
   if (tBtn.textContent !== tTxt) tBtn.textContent = tTxt
-  $('#chat-perm').textContent = view.canChat ? '可发言' : '仅旁听'
-  $('#chat-input').disabled = !view.canChat
-  $('#chat-send').disabled = !view.canChat
-  if (view.chat.length !== prevLen) {
-    log.dataset.len = String(view.chat.length)
+  const permTxt = view.canChat ? '可发言' : '仅旁听'
+  const permEl = $('#chat-perm')
+  if (permEl.textContent !== permTxt) permEl.textContent = permTxt
+  const inp = $('#chat-input')
+  const sendBtn = $('#chat-send')
+  const dis = !view.canChat
+  if (inp.disabled !== dis) inp.disabled = dis
+  if (sendBtn.disabled !== dis) sendBtn.disabled = dis
+
+  if (latestId !== lastChatId || (latestId === 0 && log.childElementCount > 0)) {
+    const prevId = lastChatId
+    lastChatId = latestId
     log.replaceChildren()
     for (const m of view.chat) {
       const row = el('div', 'chat-item')
@@ -427,6 +438,15 @@ export function renderChat(session, view, onQuick) {
       log.append(row)
     }
     log.scrollTop = log.scrollHeight
+    if (latest && latestId > prevId && view.phase !== 'setup') {
+      const toast = $('#chat-toast')
+      if (toast) {
+        toast.textContent = `${seatDisplayName(session, latest.seat)}：「${latest.text}」`
+        toast.hidden = false
+        clearTimeout(chatToastTimer)
+        chatToastTimer = setTimeout(() => { toast.hidden = true }, 3400)
+      }
+    }
   }
   const qBox = $('#quick-lines')
   if (!qBox.childElementCount) {
@@ -437,7 +457,7 @@ export function renderChat(session, view, onQuick) {
       qBox.append(b)
     })
   }
-  for (const b of qBox.children) b.disabled = !view.canChat
+  for (const b of qBox.children) if (b.disabled !== dis) b.disabled = dis
 }
 
 export function hideModal() {
@@ -474,9 +494,10 @@ export function renderSetupModal({ session, view, canAct, busy, onConfigure, onA
     setupRefs = { modes: new Map(), chars: new Map() }
     modal.replaceChildren()
     const card = el('div', 'dossier modal-card setup-ledger')
+    const leftCol = el('div', 'ledger-main')
     const head = el('div', 'ledger-head')
     head.append(el('div', 'ledger-sub', 'LIAR’S TAVERN · 入席契约'), el('h2', '', '骗子酒馆'))
-    card.append(head, el('div', 'sec-label', '牌桌规则'))
+    leftCol.append(head, el('div', 'sec-label', '牌桌规则'))
 
     const mGrid = el('div', 'opt-grid mode-grid')
     for (const mKey of ['classic', 'devil', 'chaos']) {
@@ -492,10 +513,11 @@ export function renderSetupModal({ session, view, canAct, busy, onConfigure, onA
       mGrid.append(oc)
       setupRefs.modes.set(mKey, oc)
     }
-    card.append(mGrid)
+    leftCol.append(mGrid)
 
+    const rightCol = el('div', 'ledger-side')
     if (myPlayer && canAct) {
-      card.append(el('div', 'sec-label', '选择面孔'))
+      rightCol.append(el('div', 'sec-label', '选择面孔'))
       const cGrid = el('div', 'opt-grid opt-grid-4 char-grid')
       CHAR_NAMES.forEach((nm, idx) => {
         const oc = el('button', 'opt-card char-card')
@@ -517,7 +539,7 @@ export function renderSetupModal({ session, view, canAct, busy, onConfigure, onA
         cGrid.append(oc)
         setupRefs.chars.set(idx, oc)
       })
-      card.append(cGrid)
+      rightCol.append(cGrid)
     }
 
     const actions = el('div', 'modal-actions ledger-foot')
@@ -532,7 +554,7 @@ export function renderSetupModal({ session, view, canAct, busy, onConfigure, onA
       actions.append(waitEl)
       setupRefs.waitEl = waitEl
     }
-    card.append(actions)
+    card.append(leftCol, rightCol, actions)
     modal.append(card)
   }
 
