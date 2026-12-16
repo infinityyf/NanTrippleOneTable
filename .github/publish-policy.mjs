@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { isDeepStrictEqual as same } from 'node:util'
 import { classify } from './classify.mjs'
-import { trustedBuild, standardRelease } from './trusted-review.mjs'
+import { trustedBuild, standardRelease, reviewProof } from './trusted-review.mjs'
 import { actionsBot, capabilities, requiresOwner } from '../tools/delivery/trust.js'
 export const repo = 'infinityyf/NanTrippleOneTable'
 export const git = (...args) => execFileSync('git', args, { maxBuffer: 20 * 1024 * 1024 })
@@ -21,28 +21,46 @@ export const api = async (path, method = 'GET', body) => {
   if (!r.ok) throw Error(method + ' ' + path + ' ' + r.status)
   return r.status === 204 ? null : r.json()
 }
-export function scope(base, head) {
+export function scopes(base, head) {
   const rows = git('diff', '--no-ext-diff', '--no-renames', '--raw', '-z', base, head).toString().split('\0')
-  const changes = []
-  let id
+  const byId = new Map()
+  let platform = false
   for (let i = 0; i < rows.length - 1; i += 2) {
     const [, previousMode, mode] = /^:(\d+) (\d+) /.exec(rows[i])
-    const full = rows[i + 1],
-      m = /^projects\/([a-z][a-z0-9-]{1,39})\/(.+)$/.exec(full)
-    if (!m || (id && id !== m[1]) || !['000000', '100644', '100755'].includes(mode)) return null
-    id = m[1]
-    changes.push({
+    const full = rows[i + 1]
+    if (!full.startsWith('projects/')) {
+      platform = true
+      continue
+    }
+    const m = /^projects\/([a-z][a-z0-9-]{1,39})\/(.+)$/s.exec(full)
+    if (!m || !['000000', '100644', '100755'].includes(mode)) throw Error('Invalid game path or mode')
+    const id = m[1]
+    if (!byId.has(id)) byId.set(id, [])
+    byId.get(id).push({
       path: m[2],
       previousMode,
       mode,
       read: (old) => git('cat-file', 'blob', (old ? base : head) + ':' + full),
     })
   }
-  if (!id) return null
-  const root = 'projects/' + id + '/'
-  const read = (sha, path) => JSON.parse(str('show', sha + ':' + root + path))
-  const before = str('ls-tree', base, '--', root + 'game.json') ? read(base, 'game.json') : null
-  return { id, changes, before, read, base, head }
+  const fileCount = (rows.length - 1) / 2
+  const ids = [...byId.keys()].sort()
+  const games = ids.map((id) => {
+    const root = 'projects/' + id + '/'
+    const read = (sha, path) => JSON.parse(str('show', sha + ':' + root + path))
+    const before = str('ls-tree', base, '--', root + 'game.json') ? read(base, 'game.json') : null
+    return { id, changes: byId.get(id), before, read, base, head, fileCount, platform, ids }
+  })
+  return { games, platform, fileCount }
+}
+
+// The approval and merge apply to the whole PR. Never approve a subset.
+export function reviewable(change, pr) {
+  return !change.platform && change.games.length > 0 && change.fileCount === pr.changed_files
+}
+export async function requestBuild(games) {
+  const game = games.map((s) => s.id).join(',')
+  await api('actions/workflows/verify.yml/dispatches', 'POST', { ref: 'main', inputs: { game } })
 }
 const withoutVersion = (x) => {
   const item = structuredClone(x)
@@ -136,8 +154,7 @@ export function decide(pr, reviews, permissions, ownerOnly, allowBot = false) {
   }
   return null
 }
-export async function approval(pr, s, candidate = null) {
-  if (!s || s.changes.length !== pr.changed_files || pr.base.repo.full_name !== repo) return null
+async function ballots(pr) {
   const reviews = await api('pulls/' + pr.number + '/reviews?per_page=100')
   const permissions = new Map()
   for (const r of reviews) {
@@ -152,6 +169,16 @@ export async function approval(pr, s, candidate = null) {
     const who = await api('collaborators/' + encodeURIComponent(user.login) + '/permission')
     if (who.user?.id === user.id) permissions.set(user.id, who.permission)
   }
+  return { reviews, permissions }
+}
+export async function memberApproval(pr, change) {
+  if (!reviewable(change, pr) || pr.base.repo.full_name !== repo) return null
+  const { reviews, permissions } = await ballots(pr)
+  return decide(pr, reviews, permissions, change.games.some(highRisk))
+}
+export async function approval(pr, s, candidate) {
+  if (!s || s.fileCount !== pr.changed_files || pr.base.repo.full_name !== repo) return null
+  const { reviews, permissions } = await ballots(pr)
   const authors = JSON.parse(str('show', s.base + ':.github/game-authors.json'))
   const assigned = pr.user.id === pr.base.repo.owner.id || authors[s.id]?.includes(pr.user.id)
   const auto = classify(s.changes, s.before, assigned) === 'auto'
@@ -159,7 +186,7 @@ export async function approval(pr, s, candidate = null) {
 }
 
 export async function resolveApproval({ pr, s, reviews, permissions, auto, candidate, api }) {
-  const restricted = highRisk(s)
+  const restricted = s.platform || highRisk(s)
   // An ordinary member review cannot authorize new capabilities, even for a trusted author.
   const added = candidate && requiresOwner(capabilities(candidate.contract), capabilities(candidate.prior))
   const ordinary = decide(pr, reviews, permissions, restricted || added, auto)
@@ -169,12 +196,15 @@ export async function resolveApproval({ pr, s, reviews, permissions, auto, candi
   const review = reviews.findLast(
     (r) => r.user.id === actionsBot && r.state === 'APPROVED' && r.commit_id === pr.head.sha,
   )
-  const [, runId, digest] =
-    /trusted-game-v1 ([1-9][0-9]{0,15}) ([a-f0-9]{64})$/.exec(review?.body?.trim() ?? '') ?? []
+  const { runId, digest } = reviewProof(review?.body, s) ?? {}
   if (!runId || digest !== candidate.digest) return null
   const run = await api('actions/runs/' + runId)
   const proof = await trustedBuild({ pr, s, run, api, repo, prior: candidate.prior })
-  if (run.id !== Number(runId) || proof?.digest !== digest || proof.flags !== capabilities(candidate.contract))
+  if (
+    run.id !== Number(runId) ||
+    proof?.digest !== digest ||
+    proof.flags !== capabilities(candidate.contract)
+  )
     return null
   return { reviewer: actionsBot, trustedAuthor: pr.user.id, proofRun: run.id }
 }

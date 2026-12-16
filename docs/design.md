@@ -30,7 +30,7 @@
 | 复用已安装公共桌规 | 普通网页走静态文件审核或固定 HTTPS 入口审核，只复用公开模板。外站需单独核验不可变入口、来源、可嵌入性和回退地址。 |
 | 修改平台接口或数据库 | 在平台单独评审、测试并部署。游戏更新无需改大厅路由、数据库结构或重启平台。 |
 
-**新增**　分配 ID，首次绑定项目公钥，验签暂存 `stage`，准备版本入口，执行 `verify`，读取 `plan`，获准后从 offline 执行 `promote`。静态或外站项目从 GitHub 单目录 PR 取得 CI 产物后用 stage-web 暂存。公开状态见 `GET /api/v1/games/status`。当前支持的模板和接口从 `/.well-known/nan-platform.json` 获取。
+**新增**　分配 ID，首次绑定项目公钥，验签暂存 `stage`，准备版本入口，执行 `verify`，读取 `plan`，获准后从 offline 执行 `promote`。静态或外站项目从 GitHub PR 取得 CI 产物后用 stage-web 暂存。公开状态见 `GET /api/v1/games/status`。当前支持的模板和接口从 `/.well-known/nan-platform.json` 获取。
 
 **手工维护升级**　候选检查时旧版仍在线。维护者通过 `maintain` 仅关闭该游戏的新准入。倒计时 draining 期间原参赛者可继续和重连。截止后进入 maintenance，平台分批中止未结束对局，不计分，清空选桌、席位、准备、待处理邀请和申请。保留原房号、房主、成员、聊天、已提交回执和个人存档。待 rooms 与 matches 均为 0，重新读取 revision，再 `promote`。目录更新后房主重新选桌，其他游戏保持运行。
 

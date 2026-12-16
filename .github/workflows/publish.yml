@@ -16,7 +16,7 @@ on:
         default: true
 permissions: {}
 jobs:
-  publish:
+  plan:
     if: >-
       github.repository == 'infinityyf/NanTrippleOneTable' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
@@ -24,12 +24,11 @@ jobs:
       github.event.workflow_run.path == '.github/workflows/verify.yml' &&
       github.event.workflow_run.event == 'push'))
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    environment: nan-game-publish
     permissions:
-      contents: write
+      contents: read
       actions: read
-      pull-requests: read
+    outputs:
+      games: ${{ steps.targets.outputs.games }}
     steps:
       # A dispatching build is still running until the handoff exits. Wait for
       # the final conclusion without signing secrets. The signer verifies it again.
@@ -49,6 +48,37 @@ jobs:
             esac
           done
           exit 1
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/
+            /tools/delivery/trust.js
+      - id: targets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run || github.event.workflow_run.id }}
+        run: node .github/plan-publish.mjs
+
+  publish:
+    needs: plan
+    if: needs.plan.outputs.games != '[]'
+    strategy:
+      fail-fast: false
+      # Separate runners and signatures. Serialize changes to the shared signed index.
+      max-parallel: 1
+      matrix:
+        game: ${{ fromJSON(needs.plan.outputs.games) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: nan-game-publish
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    steps:
       # Only protected platform code. Project files stay in the Git object database.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -71,6 +101,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.run || github.event.workflow_run.id }}
+          TARGET_GAME: ${{ matrix.game }}
           INSPECT: ${{ inputs.inspect }}
           NAN_GAME_SEED: ${{ secrets.NAN_GAME_SEED }}
           NAN_CHANNEL_SEED: ${{ secrets.NAN_CHANNEL_SEED }}

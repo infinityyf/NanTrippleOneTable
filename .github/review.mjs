@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { readCodex, samePull, waitForCodex } from './codex-review.mjs'
 import { classify } from './classify.mjs'
-import { repo, api, git, str, scope, highRisk } from './publish-policy.mjs'
+import { repo, api, git, str, scopes, reviewable, requestBuild, highRisk } from './publish-policy.mjs'
 import { standardRelease, supportingChange, trustedBuild } from './trusted-review.mjs'
 import { actionsBot, trustedAuthor } from '../tools/delivery/trust.js'
 export { classify }
@@ -46,39 +46,12 @@ async function run() {
     'refs/pull/' + number + '/head',
   )
   if (str('rev-parse', 'FETCH_HEAD') !== head) return 'head changed'
-  const s = scope(base, head)
-  if (!s || s.changes.length !== pr.changed_files) return 'manual: platform, multiple games or stale base'
-  const { id } = s
-  const assigned = JSON.parse(readFileSync('.github/game-authors.json'))
-  const known = pr.user.id === pr.base.repo.owner.id || assigned[id]?.includes(pr.user.id)
-  const narrow = classify(s.changes, s.before, known && s.before?.id === id) === 'auto'
-  let body = '限定的单游戏说明、样式或素材与作者检查通过，已通过 Platform CI。'
-  if (!narrow) {
-    if (
-      !trustedAuthor(pr.user.id) ||
-      !str('ls-tree', head, '--', 'projects/' + id + '/package.json') ||
-      highRisk(s) ||
-      (!standardRelease(s) && !supportingChange(s, pr.user.id))
-    )
-      return 'manual: requires review of author, dependencies, project type or version'
-    let prior = {}
-    if (s.before) {
-      if (!/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(s.before.version)) return 'manual: invalid base version'
-      const r = await fetch(
-        'https://table.2b81adad.nip.io/contracts/' + id + '/' + s.before.version + '.json',
-        { redirect: 'error', signal: AbortSignal.timeout(15000) },
-      )
-      if (!r.ok) return 'manual: previous game contract unavailable'
-      prior = await r.json()
-    }
-    const proof = await trustedBuild({ pr, s, run: await api('actions/runs/' + event.id), api, repo, prior })
-    if (!proof) return 'manual: author, run, permissions or artifact proof ineligible'
-    body =
-      '可信开发者的单游戏版本已通过作者、依赖、权限和 CI 检查。签发前将复核主线构建摘要。\n\ntrusted-game-v1 ' +
-      event.id +
-      ' ' +
-      proof.digest
-  }
+  const change = scopes(base, head)
+  if (!reviewable(change, pr)) return 'manual: platform or stale base'
+  const { games } = change
+  const result = await assessGames(pr, games, event.id)
+  if (!result.body) return result.reason
+  const { body } = result
   if (!current(await api(endpoint))) return 'changed'
   const checks = () => api(endpoint + '/reviews?per_page=100')
   const blocked = (rs) =>
@@ -110,11 +83,56 @@ async function run() {
     const merged = await api(endpoint + '/merge', 'PUT', { sha: head, merge_method: 'squash' })
     if (!merged.merged) break
     // GitHub token merges need an explicit main build.
-    await api('actions/workflows/verify.yml/dispatches', 'POST', { ref: 'main', inputs: { game: id } })
+    await requestBuild(games)
     return 'merged #' + number + ' ' + head + ' and requested a main build'
   }
   throw Error('Review complete, merge blocked. Inspect required branch checks.')
 }
+export async function assessGames(pr, games, runId, request = api, fetchContract = fetch) {
+  const head = pr.head.sha
+  const assigned = JSON.parse(readFileSync('.github/game-authors.json'))
+  const receipts = []
+  // Share only metadata from this exact run, never candidate bytes or PR code.
+  const cache = new Map()
+  const metadata = (path) => {
+    if (!cache.has(path)) cache.set(path, request(path))
+    return cache.get(path)
+  }
+  for (const s of games) {
+    const { id } = s
+    const known = pr.user.id === pr.base.repo.owner.id || assigned[id]?.includes(pr.user.id)
+    if (!str('ls-tree', head, '--', 'projects/' + id + '/package.json'))
+      return { reason: 'manual: web ' + id }
+    if (classify(s.changes, s.before, known && s.before?.id === id) === 'auto') continue
+    if (
+      !trustedAuthor(pr.user.id) ||
+      highRisk(s) ||
+      (!standardRelease(s) && !supportingChange(s, pr.user.id))
+    )
+      return { reason: 'manual: author, dependencies or version for ' + id }
+    let prior = {}
+    if (s.before) {
+      if (!/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(s.before.version))
+        return { reason: 'manual: invalid base version' }
+      const r = await fetchContract(
+        'https://table.2b81adad.nip.io/contracts/' + id + '/' + s.before.version + '.json',
+        { redirect: 'error', signal: AbortSignal.timeout(15000) },
+      )
+      if (!r.ok) return { reason: 'manual: previous game contract unavailable for ' + id }
+      prior = await r.json()
+    }
+    const run = await metadata('actions/runs/' + runId)
+    const proof = await trustedBuild({ pr, s, run, api: metadata, repo, prior })
+    if (!proof) return { reason: 'manual: ineligible build proof for ' + id }
+    const prefix = games.length === 1 ? 'trusted-game-v1 ' : 'trusted-game-v2 ' + id + ' '
+    receipts.push(prefix + runId + ' ' + proof.digest)
+  }
+  const body = ['已按游戏分别核对作者、变更范围与 CI 结果。签发前将复核各自的主线构建。', '', ...receipts]
+    .join('\n')
+    .trim()
+  return { body }
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const result = await run()
   console.log(result)

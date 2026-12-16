@@ -1,13 +1,11 @@
 import { readFileSync } from 'node:fs'
-import { api, scope, highRisk, decide, str } from './publish-policy.mjs'
+import { api, scopes, highRisk, decide, str } from './publish-policy.mjs'
 // No secrets or write permissions. A refused gate may be rerun after owner review.
 const p = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH)).pull_request
 if (p) {
-  const s = scope('HEAD^1', 'HEAD')
+  const { games } = scopes('HEAD^1', 'HEAD')
   if (
-    s &&
-    str('ls-tree', 'HEAD', '--', 'projects/' + s.id + '/package.json') &&
-    highRisk(s) &&
+    games.some((s) => str('ls-tree', 'HEAD', '--', 'projects/' + s.id + '/package.json') && highRisk(s)) &&
     p.user.id !== p.base.repo.owner.id
   ) {
     const reviews = await api('pulls/' + p.number + '/reviews?per_page=100')

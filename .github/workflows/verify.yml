@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       game:
-        description: 'Build one game candidate from main'
+        description: 'Build selected games from main (comma-separated IDs)'
         type: string
         required: true
   pull_request:
@@ -201,7 +201,7 @@ jobs:
       github.repository == 'infinityyf/NanTrippleOneTable' &&
       github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
       needs.gate.result == 'success' && needs.game.result == 'success' &&
-      needs.changes.outputs.web == '[]'
+      needs.changes.outputs.games != needs.changes.outputs.web
     permissions:
       actions: write
     runs-on: ubuntu-latest
