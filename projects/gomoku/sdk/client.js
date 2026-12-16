@@ -1,5 +1,5 @@
 // NanTrippleOne Browser SDK v1. Copy this file into a game's static bundle.
-export function connect({ host, onView, onStatus = () => {} }) {
+export function connect({ host, onView, onStatus = () => {}, onVoice = () => {} }) {
   if (new URL(host).origin !== host || window.parent === window) throw Error('请从平台进入游戏')
   let port,
     closed = false
@@ -31,6 +31,7 @@ export function connect({ host, onView, onStatus = () => {} }) {
     window.removeEventListener('message', receive)
     port.onmessage = ({ data }) => {
       if (data.type === 'view') onView(data.view)
+      if (data.type === 'voice') onVoice(data.state)
       if (data.type === 'status') onStatus(data.online)
       if (data.type === 'reply') {
         const task = waiting.get(data.id)
@@ -60,6 +61,10 @@ export function connect({ host, onView, onStatus = () => {} }) {
   }
   return {
     connected,
+    openPlayer: (seat) => request('openPlayer', { seat }),
+    getAvatar: (seat) => request('getAvatar', { seat }),
+    openVoice: () => request('openVoice'),
+    input: (action, commandId = crypto.randomUUID()) => request('input', { action, commandId }),
     act: (action, window, commandId = crypto.randomUUID()) => request('act', { action, window, commandId }),
     receipt: (commandId) => request('receipt', { commandId }),
     read: (slot) => request('read', { slot }),
