@@ -1,3 +1,4 @@
+import {auctionKey,bidEditor,quote} from './auction.js'
 import {board,groups} from './table.js'
 import {streetscape} from './buildings.js'
 import test from 'node:test'
@@ -212,4 +213,56 @@ test('低帧率、卡帧、追赶连续机器人和减弱动态时，每一格�
       assert.ok(progress>=12)
     }
   }
+})
+
+
+test('竞拍草稿只属于本局、本席和本次地块，其他人出价或退出不重置',()=>{
+  const v=table()
+  v.data={...v.data,phase:'auction',turns:5,players:v.players,auction:{at:0,price:0,passed:[]}}
+  const key=auctionKey(v)
+  assert.ok(key)
+  const next={...v,window:5,data:{...v.data,serial:4,auction:{at:0,price:80,leader:8,next:2,passed:[]}}}
+  assert.equal(auctionKey(next),key)
+  assert.equal(auctionKey({...next,data:{...next.data,auction:{...next.data.auction,passed:[8]}}}),key)
+  for(const patch of [{matchId:'another'}, {me:v.players[1]}, {me:{...v.me,id:'another'}},
+    {data:{...v.data,turns:6}}, {data:{...v.data,auction:{...v.data.auction,at:1}}}])
+    assert.notEqual(auctionKey({...v,...patch}),key)
+  for(const patch of [{canAct:false},{status:'aborted'},{me:{seat:null}},{data:{...v.data,phase:'end'}},
+    {data:{...v.data,auction:{...v.data.auction,passed:[2]}}}])
+    assert.equal(auctionKey({...v,...patch}),null)
+})
+
+test('竞价变化只重验手填金额，最低价和加价操作均需主动确认',()=>{
+  const v=table()
+  v.data={phase:'auction',turns:5,players:v.players.map(p=>({...p,cash:1500})),auction:{at:0,price:0,passed:[]}}
+  const sent=[]
+  // Track all writes to the amount field, including a rewrite to the same value.
+  const make=()=>({dataset:{},children:[],isConnected:true,setAttribute(){},append(...nodes){this.children.push(...nodes)}})
+  const button=(textContent,onclick)=>({...make(),textContent,onclick})
+  const editor=bidEditor(auctionKey(v),v,{make,button,act:a=>sent.push(a),can:()=>true})
+  const [row,steps]=editor.root.children
+  const [field,submit]=row.children
+  const [minimum,one,ten,fifty]=steps.children
+  editor.update(v.data)
+  assert.equal(field.value,'10')
+  for(const amount of ['50','200','']){
+    const input=Object.getOwnPropertyDescriptor(field,'value')
+    Object.defineProperty(field,'value',{...input,value:amount,writable:false})
+    v.data.auction.price=80
+    editor.update(v.data)
+    assert.equal(submit.disabled,amount!=='200')
+    submit.onclick()
+    Object.defineProperty(field,'value',{...input,value:amount,writable:true})
+  }
+  assert.deepEqual(sent,[{type:'bid',price:200}])
+  minimum.onclick()
+  assert.equal(field.value,'81')
+  for(const control of [one,ten,fifty])control.onclick()
+  assert.equal(field.value,'142')
+  assert.equal(sent.length,1)
+  submit.onclick()
+  assert.deepEqual(sent.at(-1),{type:'bid',price:142})
+  for(const amount of ['','80','1501','81.5','1e2','+100','-100'])
+    assert.equal(quote(amount,81,1500).price,undefined)
+  for(const amount of ['81','1500'])assert.equal(quote(amount,81,1500).price,Number(amount))
 })

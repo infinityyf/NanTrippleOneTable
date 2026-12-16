@@ -1,3 +1,4 @@
+import {auctionKey,bidEditor} from './auction.js'
 import {forecast,mayUse,harvest,supply,premium,winRule} from './maps.js'
 import {journey} from './atlas.js'
 import {targets} from './events.js'
@@ -59,11 +60,15 @@ function people(){
   }
   $('#turns').textContent=s.phase==='mode'?'开局设置':(s.limit?s.round+'/'+s.limit+'轮 · ':s.map!=='city'?s.round+'轮 · ':'')+s.turns+'回合'
 }
+let editor
 function prompt(){
   const s=v.data,who=activeSeat(s),you=who===me()&&v.canAct
   const map=mapOf(s),{board,cards,districts}=map
   const mover=player(s,s.turn),spot=mover.at,b=board[spot],box=$('#actions')
-  box.replaceChildren()
+  const key=auctionKey(v)
+  if(editor?.key!==key)editor=null
+  const bidder=!!key&&canBid(s,me())
+  if(!bidder)box.replaceChildren()
   const choice=(caption,handler,primary=false,disabled=false)=>{
     const control=button(caption,typeof handler==='function'?handler:()=>act({type:handler}),primary?'primary':'')
     if(disabled)control.dataset.blocked='1'
@@ -164,16 +169,13 @@ function prompt(){
     case 'auction':{
       const a=s.auction,min=Math.max(settings.openBid,a.price+1)
       title='竞拍 · '+board[a.at].name
-      const bidder=canBid(s,me())&&v.canAct
-      msg=(a.leader?name(a.leader)+' 领先 '+money(a.price):'起拍 '+money(min))
-      msg+='　'+name(bidder?me():who)+' 出价'
+      msg=a.leader?(a.leader===me()?'你暂时领先':name(a.leader)+' 领先')+' '+money(a.price):'尚无人出价'
       if(bidder){
-        const input=make('input')
-        input.type='number';input.inputMode='numeric';input.min=min;input.max=player(s,me()).cash
-        input.value=min;input.setAttribute('aria-label','竞拍金额')
-        box.append(input)
-        choice('出价',()=>input.value&&input.checkValidity()?act({type:'bid',price:Number(input.value)}):toast('请输入有效报价'),true)
-        choice('退出','pass')
+        msg+=' · 最低 '+money(min)+' · 现金 '+money(player(s,me()).cash)
+        editor??=bidEditor(key,v,{make,button,act,can})
+        // Removing and re-appending even the same node would blur the mobile keyboard.
+        if(editor.root.parentNode!==box)box.replaceChildren(editor.root)
+        editor.update(s)
       }
       break
     }
