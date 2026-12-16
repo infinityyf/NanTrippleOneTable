@@ -54,7 +54,7 @@ PR 检查记录候选 SHA-256 和语音、实时通道、机器人三项能力�
 
 普通登记作者的自动范围仍限既有项目的说明、受限样式与指定媒体。普通作者换封面或改规则须成员审核。每次换图都要验证来源、授权、格式、尺寸和裁剪，可信作者负责实际视觉验收。分支落后时更新分支，等待新一轮 Platform 和 Game PR review。上线以 games/status 为准。
 
-审核工作流需要仓库允许 GitHub Actions 审批 PR。写权限仅用于审核、按指定 head SHA 合并和触发单项目 main 构建。若审核没有合并，检查运行摘要、冲突与保护条件，更新分支后重新检查。如已合并但未触发候选构建，在 Platform 对 main 手动指定该 ID。合并本身没有签名权限，独立的签发任务按上文规则处理。
+审核工作流需要仓库允许 GitHub Actions 审批 PR。写权限仅用于审核、按指定 head SHA 合并和触发单项目 main 构建。若审核没有合并，检查运行摘要、冲突与保护条件，更新分支后重新检查。普通 push 由 workflow_run 启动签发。机器人合并后使用 workflow_dispatch 触发单游戏主线构建，gate 成功后独立任务 request-publish 只发送运行号。签发任务等待构建最终成功，重新验证所有条件，避免重复触发。如已合并但未触发候选构建，在 Platform 对 main 手动指定该 ID，成功后也会自动请求发布。仅需复核已有包时使用 Publish approved game 的 inspect。合并本身没有签名权限，独立的签发任务按上文规则处理。
 
 [Platform](../.github/workflows/verify.yml) 使用 Git 提交差异计算范围。一个游戏 PR 只能改 projects 下的一个 ID。游戏任务仅检出本游戏、独立检查器和候选收集脚本。签名游戏首发或版本变化要求 compatibility 及本项目封面。只换图也要递增版本。批准脚本将 Git 原图和签名对象逐一校验，拒绝缺图或不一致的候选。测试通过后 main 生成 `candidate-<id>-<commit>-<release.json SHA256>`，保留 30 天。仅含 candidate.json、release.json 和引用的 resources。静态和外站同样提交单目录 PR，成功合入 main 后生成 web-<id>-<commit>-<SHA256>，仅含 web.json。可从 Actions → Platform → Run workflow 选择 main 并输入一个 ID 重新构建。未增加版本的重建可供复核，不能覆盖发布版本。gate 检查所有适用任务。
 

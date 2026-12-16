@@ -22,7 +22,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.path == '.github/workflows/verify.yml' &&
-      contains(fromJSON('["push","workflow_dispatch"]'), github.event.workflow_run.event)))
+      github.event.workflow_run.event == 'push'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: nan-game-publish
@@ -31,6 +31,24 @@ jobs:
       actions: read
       pull-requests: read
     steps:
+      # A dispatching build is still running until the handoff exits. Wait for
+      # the final conclusion without signing secrets. The signer verifies it again.
+      - name: Confirm the requesting build finished successfully
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.run }}
+        run: |
+          [[ "$SOURCE_RUN" =~ ^[1-9][0-9]{0,15}$ ]] || exit 1
+          for attempt in {1..36}; do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" --jq '.conclusion // .status')
+            case "$state" in
+              success) exit 0 ;;
+              queued|in_progress|waiting|requested|pending) sleep 5 ;;
+              *) exit 1 ;;
+            esac
+          done
+          exit 1
       # Only protected platform code. Project files stay in the Git object database.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

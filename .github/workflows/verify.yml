@@ -191,3 +191,23 @@ jobs:
             test "$STARTER" = success
           fi
           if [[ "$GAMES" != '[]' ]]; then test "$GAME" = success; fi
+  # GitHub can suppress workflow_run after a bot dispatch. Hand off the run ID
+  # explicitly from a fresh runner, without a checkout or project-controlled data.
+  request-publish:
+    needs: [changes, gate, game]
+    if: >-
+      always() && !cancelled() &&
+      github.repository == 'infinityyf/NanTrippleOneTable' &&
+      github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
+      needs.gate.result == 'success' && needs.game.result == 'success' &&
+      needs.changes.outputs.web == '[]'
+    permissions:
+      actions: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Request independent verification of this main run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref main -f run="$GITHUB_RUN_ID" -f inspect=false
