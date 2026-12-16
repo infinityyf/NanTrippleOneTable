@@ -12,6 +12,7 @@ import { fileKey, verifyPack } from '../../sdk/resource-pack.mjs'
 import { coverPolicy, inspectCover } from '../../sdk/cover.mjs'
 import { hash } from '../../server/security.js'
 import { automaticBranch, automaticChannel, bundle, newer, readChannel } from './channel.js'
+import { verifyGameManifest } from './manifest.js'
 import { channelTree } from './channel-tree.js'
 const origin = 'https://table.2b81adad.nip.io'
 const { GH_TOKEN, RUN_ID, INSPECT, NAN_CHANNEL_SEED, NAN_GAME_SEED } = process.env
@@ -111,7 +112,7 @@ async function run(dir) {
     commit,
     sha256: expected,
   })
-  assert.deepEqual(data.manifest, next)
+  verifyGameManifest(data.manifest, next, () => s.read(merged, 'preview.json'))
   assert(data.compatibility && data.resources)
   const cover = data.resources.entries.find((e) => e.path === coverPolicy.path)
   assert(cover && cover.bytes <= coverPolicy.maxBytes)
