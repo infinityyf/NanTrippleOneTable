@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
+import { capabilityNames } from './delivery/trust.js'
 import { coverPolicy } from '../sdk/cover.mjs'
 import { z } from 'zod'
 import { api, errorBody, manifest, view } from '../server/schema.js'
@@ -106,7 +107,10 @@ output(
         intervalHours: 6,
         policy: 'when-idle',
         automatic: false,
-        trustedReview: { format: 1, scope: 'one-signed-game', proof: 'sha256', privilegedChanges: 'owner-only' },
+        trustedReview: {
+          format: 1, scope: 'one-signed-game', proof: 'sha256', privilegedChanges: 'owner-only',
+          capabilityGrants: { scope: 'per-author', requires: 'trusted-ci', capabilities: capabilityNames },
+        },
         scheduled: {channel: 'nan-automatic', noticeSeconds: 600, window: 'Asia/Hong_Kong 00,06,12,18', scope: 'approved-game-only', platform: 'owner-only'},
         enabled: false,
         status: '/api/v1/games/status',

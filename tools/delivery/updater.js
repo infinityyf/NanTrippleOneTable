@@ -8,7 +8,7 @@ import { installSigned, packet, bind } from '../../server/packages.js'
 import { verifyRelease } from '../../server/preflight.js'
 import { ensure, hash } from '../../server/security.js'
 import { bundle, newer } from './channel.js'
-import { actionsBot, trustedAuthor, capabilities, elevated } from './trust.js'
+import { actionsBot, trustedAuthor, capabilities, requiresOwner } from './trust.js'
 
 const minute = 60000
 function accept(db, { data, digest }, auto = false) {
@@ -98,9 +98,13 @@ async function stage(db, g, download) {
       g.previous && db.one('SELECT contract FROM engines WHERE game=? AND version=?', id, g.previous)
     ensure(!g.previous || old, 'NO_BASE', '缺少原版契约')
     ensure(
-      !elevated(capabilities(data.contract), capabilities(old ? JSON.parse(old.contract) : {})),
+      !requiresOwner(
+        capabilities(data.contract),
+        capabilities(old ? JSON.parse(old.contract) : {}),
+        g.trustedAuthor,
+      ),
       'BOT_SCOPE',
-      '自动审核不能提升权限',
+      '自动审核超出该作者获授权的游戏能力',
     )
   } else if (auto && g.reviewer === actionsBot) {
     const old = db.one(
