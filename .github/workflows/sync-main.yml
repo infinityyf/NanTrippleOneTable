@@ -1,0 +1,75 @@
+name: Sync PRs with main
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [Platform, Game PR review]
+    types: [completed]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  list:
+    if: >-
+      github.repository == 'infinityyf/NanTrippleOneTable' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main' ||
+      github.event.workflow_run.event == 'pull_request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pulls: ${{ steps.find.outputs.pulls }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/
+            /tools/delivery/trust.js
+      - id: find
+        run: node .github/sync-main.mjs list
+        env:
+          GH_TOKEN: ${{ github.token }}
+  sync:
+    needs: list
+    if: needs.list.outputs.pulls != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        number: ${{ fromJSON(needs.list.outputs.pulls) }}
+    concurrency:
+      group: sync-pr-${{ matrix.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/
+            /tools/delivery/trust.js
+      - id: update
+        run: |
+          node .github/sync-main.mjs
+          echo "$GITHUB_SHA" > "$RUNNER_TEMP/verified-base.txt"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ matrix.number }}
+      - if: steps.update.outputs.proof != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.update.outputs.proof }}
+          path: ${{ runner.temp }}/verified-base.txt
+          if-no-files-found: error
+          retention-days: 30

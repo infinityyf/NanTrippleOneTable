@@ -22,6 +22,25 @@ export const api = async (path, method = 'GET', body) => {
   if (!r.ok) throw Error(method + ' ' + path + ' ' + r.status)
   return r.status === 204 ? null : r.json()
 }
+// PRs are three-dot comparisons. A direct base..head diff also counts main-only
+// additions (for example an unrelated image batch) as changes by the PR author.
+// The protected runners are shallow. Ask GitHub for the immutable pair's merge
+// base and fetch only that Git object when necessary. Never check out PR code.
+export async function pullScope(base, head, request = api, read = str) {
+  const valid = (sha) => /^[a-f0-9]{40}$/.test(sha)
+  if (!valid(base) || !valid(head)) throw Error('Invalid PR revisions')
+  const comparison = await request('compare/' + base + '...' + head + '?per_page=1')
+  const ancestor = comparison.merge_base_commit?.sha
+  if (!valid(ancestor) || comparison.base_commit?.sha !== base ||
+      !Number.isSafeInteger(comparison.behind_by) || comparison.behind_by < 0 ||
+      (comparison.behind_by === 0) !== (ancestor === base)) throw Error('Invalid merge base')
+  if (ancestor !== base) {
+    read('fetch', '--no-tags', '--depth=1', 'https://github.com/' + repo + '.git', ancestor)
+    if (read('rev-parse', 'FETCH_HEAD') !== ancestor) throw Error('Merge base changed')
+  }
+  return { change: scopes(ancestor, head), behind: ancestor !== base }
+}
+
 export function scopes(base, head) {
   const rows = git('diff', '--no-ext-diff', '--no-renames', '--raw', '-z', base, head).toString().split('\0')
   const byId = new Map()

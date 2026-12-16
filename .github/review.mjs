@@ -9,7 +9,7 @@ import {
   api,
   git,
   str,
-  scopes,
+  pullScope,
   reviewable,
   requestBuild,
   reviewBlocked,
@@ -57,7 +57,8 @@ async function run() {
     'refs/pull/' + number + '/head',
   )
   if (str('rev-parse', 'FETCH_HEAD') !== head) return 'head changed'
-  const change = scopes(base, head)
+  const { change, behind } = await pullScope(base, head)
+  if (behind) return 'waiting for main sync'
   const verified = async (p) => verifiedAuthor(p, await api('actions/runs/' + event.id), repo, api)
   const trusted = await verified(pr)
   if (!reviewable(change, pr, trusted)) return 'manual: platform or stale base'

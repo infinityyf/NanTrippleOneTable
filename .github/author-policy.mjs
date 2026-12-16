@@ -1,7 +1,7 @@
 // workflow_run uses this file from protected main. Only inspect Git objects and repository APIs.
 import { appendFileSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { api, repo, git, str, scopes, highRisk, decide, reviewBlocked } from './publish-policy.mjs'
+import { api, repo, git, str, pullScope, highRisk, decide, reviewBlocked } from './publish-policy.mjs'
 import { runItems } from './run-evidence.mjs'
 import { imageEligible, isImgBot } from './imgbot.mjs'
 import { verifiedAuthor } from './trusted-review.mjs'
@@ -107,7 +107,9 @@ async function evaluate(event) {
     'refs/pull/' + pr.number + '/head',
   )
   if (str('rev-parse', 'FETCH_HEAD') !== head) return false
-  const change = scopes(pr.base.sha, head)
+  const { change, behind } = await pullScope(pr.base.sha, head)
+  console.log('PR scope', pr.number, change.fileCount, change.games.map((g) => g.id))
+  if (behind) return status('failure', 'Branch behind main. Sync the branch and check the new head.')
   if (!completeChecks(change, await runItems(api, run.id, 'jobs')))
     return status('failure', 'Incomplete checks for the changed paths')
   const imageProof = process.env.IMAGE_PROOF
@@ -116,7 +118,7 @@ async function evaluate(event) {
   const ai = await waitForCodex(api, pr)
   if (ai !== 'passed') return status('failure', 'Codex review: ' + ai)
   const current = await api(endpoint)
-  if (!samePull(pr, current)) return false
+  if (!samePull(pr, current)) return status('failure', 'Pull request changed during review')
   const trusted = await verifiedAuthor(current, run, repo, api)
   if ((await readCodex(api, current)) !== 'passed') return status('failure', 'Codex result changed')
   const reviews = await api(endpoint + '/reviews?per_page=100')

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { readCodex, samePull, waitForCodex } from './codex-review.mjs'
-import { api, repo, git, str, scopes, memberApproval, requestBuild } from './publish-policy.mjs'
+import { api, repo, git, str, pullScope, memberApproval, requestBuild } from './publish-policy.mjs'
 const e = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH)).workflow_run
 async function run() {
   if (
@@ -43,7 +43,8 @@ async function run() {
     'refs/pull/' + p.number + '/head',
   )
   if (str('rev-parse', 'FETCH_HEAD') !== head) return
-  const change = scopes(base, head)
+  const { change, behind } = await pullScope(base, head)
+  if (behind) return
   if (change.games.some((s) => !str('ls-tree', head, '--', 'projects/' + s.id + '/package.json'))) return
   if (!(await memberApproval(p, change))) return
   const checks = await api('actions/workflows/verify.yml/runs?event=pull_request&head_sha=' + head)

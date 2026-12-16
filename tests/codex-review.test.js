@@ -57,6 +57,7 @@ test('等待当前提交完成，两个游戏的检查隔离，合并前能发�
     calls.push(path)
     if (path === 'pulls/42') return pr
     if (path === 'issues/42/comments?per_page=100') return [queue.shift()]
+    if (path === 'pulls/42/reviews?per_page=100') return []
     if (path === 'issues/45/comments?per_page=100') return []
     throw Error('unexpected path')
   }
