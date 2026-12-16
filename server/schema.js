@@ -62,14 +62,17 @@ const room = obj({
   invites: z.array(obj({ id, target: maybeId, expires: int, remaining: int })),
   messages: z.array(obj({ id: int, uid: id, text: str, created: int })),
 })
+const presence = z.enum(['online', 'offline'])
+const visiblePlayer = player.extend({ online: bool, playing: obj({ id: gameId, name: str }).optional() })
 const lobby = obj({
-  me: player.nullable(),
+  me: visiblePlayer.extend({ presence }).nullable(),
   games: z.array(game),
+  gameCounts: z.array(obj({ id: gameId, rooms: int.nonnegative(), players: int.nonnegative() })),
   room: room.nullable(),
   expiredRoomId: id.optional(),
   resumable: z.array(obj({ matchId: id, code: str, name: str, seat: int })).optional(),
   pendingRoom: obj({ roomId: id, expires: int }).optional(),
-  friends: z.array(player.extend({ online: bool, status: z.enum(['accepted', 'incoming', 'outgoing']) })),
+  friends: z.array(visiblePlayer.extend({ status: z.enum(['accepted', 'incoming', 'outgoing']) })),
   invitations: z.array(obj({ id, roomId: id, code: str, sender: str, expires: int })),
   history: z.array(
     obj({ id, game: gameId, version, seat: int, score: int.nullable(), reason: str, ended: int, playedMs:int.nullable() }),
@@ -160,6 +163,7 @@ export const api = {
   register: spec('注册并签发当前浏览器会话', obj({ ...auth, name }), ok, 'public'),
   login: spec('登录并替换本浏览器会话', obj(auth), ok, 'public'),
   logout: spec('注销本次或全部登录', obj({ all: bool.optional() })),
+  'account/presence': spec('设置账号对外显示在线或离线', obj({ presence })),
   profile: spec('更新统一昵称与头像', obj({ name, avatar,photo:str.length(30976).regex(/^[A-Za-z0-9+/]+$/).nullable().optional() })),
   'friends/request': spec('通过账号、同房成员或当前对局席位申请好友', z.union([obj({ login: handle }),obj({roomId:id,userId:id}),tablePlayer])),
   'friends/accept': spec('接受好友申请', contact),

@@ -6,10 +6,11 @@
 |---|---|---|---|---|---|
 | POST | games/sync | publisher | 项目签名请求 check/status，独立审批签名 notify 仅唤醒单游戏队列 | gameId, action, issuedAt, signature | gameId, pending, state, target, updated, detail |
 | GET | games/status | optional | 已发布游戏的运行状态与维护截止时间 | 无 | games |
-| GET | state | optional | 当前用户、目录、好友、房间和历史的统一快照 | 无 | me, games, room, expiredRoomId?, resumable?, pendingRoom?, friends, invitations, history |
+| GET | state | optional | 当前用户、目录、好友、房间和历史的统一快照 | 无 | me, games, gameCounts, room, expiredRoomId?, resumable?, pendingRoom?, friends, invitations, history |
 | POST | register | public | 注册并签发当前浏览器会话 | login, password, name | ok |
 | POST | login | public | 登录并替换本浏览器会话 | login, password | ok |
 | POST | logout | member | 注销本次或全部登录 | all? | ok |
+| POST | account/presence | member | 设置账号对外显示在线或离线 | presence | ok |
 | POST | profile | member | 更新统一昵称与头像 | name, avatar, photo? | ok |
 | POST | friends/request | member | 通过账号、同房成员或当前对局席位申请好友 | login 或 roomId, userId 或 matchId, seat, playerId | ok |
 | POST | friends/accept | member | 接受好友申请 | userId 或 matchId, seat, playerId | ok |

@@ -13,6 +13,8 @@ const ops = {
   remove: 'saves/delete',
 }
 const withController = new Set(['act', 'view', 'write', 'remove'])
+// After settlement only participants retain access to the table's roster.
+const canSeePeople = (view) => view?.status === 'active' || (view?.status === 'finished' && !!view.me.seat)
 export function Play({ matchId }) {
   const [view, setView] = useState(),
     [enabled, setEnabled] = useState(false),
@@ -20,7 +22,7 @@ export function Play({ matchId }) {
     [status, setStatus] = useState('正在恢复对局…'),
     [notice, setNotice] = useState(''),
     [online, setOnline] = useState(false)
-  const table=useTable(matchId,Boolean(view))
+  const table = useTable(matchId, canSeePeople(view))
   const peopleRef=useRef()
   peopleRef.current=table
   const bridge = useRef(),
@@ -43,7 +45,11 @@ export function Play({ matchId }) {
     if(!activeController)return
     let running=false
     const send=event=>call('matches/time',{matchId,controller:activeController,event},{keepalive:event==='stop'}).catch(()=>{})
-    const pause=()=>{if(running)send('stop'); running=false}
+    const pause = () => {
+      // Finishing or losing control already stops the server-side clock.
+      if (running && latest.current?.canAct && navigator.onLine) send('stop')
+      running = false
+    }
     const resume=()=>{
       if(document.hidden||!navigator.onLine)return pause()
       if(!running){running=true;send('start')}
@@ -212,10 +218,12 @@ export function Play({ matchId }) {
     const stop = subscribe(
       (e) => {
         if (closed) return
-        if(e?.type==='people'){peopleRef.current.reload(true);return}
+        if (e?.type === 'people' || e?.type === 'resume') {
+          if (canSeePeople(latest.current)) peopleRef.current.reload(true)
+          if (e.type === 'people') return
+        }
         if(e?.type==='resume'){
           recoveryAbort?.abort()
-          peopleRef.current.reload(true)
           // A healthy push channel still needs one authoritative catch-up:
           // a frozen tab might have missed the last round or a seat takeover.
           e=undefined

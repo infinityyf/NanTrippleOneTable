@@ -5,7 +5,10 @@ import { mkdtempDisposableSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { platform } from '../server/app.js'
-import { seed, createRoom } from './voice-lab.js'
+import { WebSocket } from 'ws'
+import { once } from 'node:events'
+import { seed, createRoom, until, game } from './voice-lab.js'
+import { IDLE_MS } from '../server/rooms.js'
 import { playPulse } from '../server/people.js'
 import { sessionKey } from '../server/security.js'
 import { finish } from '../server/matches.js'
@@ -26,6 +29,113 @@ async function lab(t, port) {
   } = await createRoom(app, 2, 'together', 1)
   return { app, db: app.db, a, b, c, match, roomId }
 }
+
+async function lobbySocket(t, app, user) {
+  const ws = new WebSocket(app.origin.replace('http', 'ws') + '/api/v1/live', 'nan.live.v2', {
+    origin: app.origin, headers: { cookie: user.cookie },
+  })
+  t.after(() => ws.close())
+  const messages = []
+  ws.on('message', (raw) => messages.push(JSON.parse(raw)))
+  await until(() => messages.length)
+  assert.deepEqual(messages[0], { type: 'sync', push: 1 })
+  return { ws, messages }
+}
+
+test('只有在线好友能分享当前游戏，离线偏好跨连接保存，控制权与房主不受影响', async (t) => {
+  const { app, a, b, c, match, db, roomId } = await lab(t, 15950)
+  const id = (await a.call('state')).me.id
+  const peer = async () => (await b.call('state')).friends[0]
+  const hidden = (p) => {
+    assert.equal(p.online, false)
+    assert(!('playing' in p))
+    assert(!('presence' in p))
+  }
+  const playing = { id: game.id, name: '隔离测试' }
+  await a.call('friends/request', { login: b.login })
+  const { ws } = await lobbySocket(t, app, a)
+  hidden(await peer())
+  await b.call('friends/accept', { userId: id })
+  assert.deepEqual((await peer()).playing, playing)
+  assert.deepEqual((await a.call('state')).me.playing, playing)
+  const { ws: other } = await lobbySocket(t, app, a)
+  await lobbySocket(t, app, b)
+  const stamp = () => db.one('SELECT last_activity,host,updated FROM rooms WHERE id=?', roomId)
+  const before = stamp()
+  await a.call('account/presence', { presence: 'away' }, 400)
+  await b.call('account/presence', { presence: 'offline', userId: id }, 400)
+  await a.call('account/presence', { presence: 'offline' })
+  hidden(await peer())
+  assert.equal((await a.call('state')).me.presence, 'offline')
+  assert.equal((await a.call('state')).me.playing, undefined)
+  hidden((await c.call('state')).room.members.find((p) => p.id === id))
+  hidden((await b.call('matches/people', match)).players[0])
+  assert((await a.call('matches/view', { ...match, controller: a.controller })).canAct)
+  assert.deepEqual(stamp(), before)
+  const close = async (s) => {
+    const closed = once(s, 'close')
+    s.close()
+    await closed
+  }
+  await close(ws)
+  await close(other)
+  const next = await lobbySocket(t, app, a)
+  hidden(await peer())
+  await a.call('account/presence', { presence: 'online' })
+  assert.deepEqual((await peer()).playing, playing)
+  await close(next.ws)
+  await until(async () => !(await peer()).online)
+  hidden(await peer())
+})
+
+test('大厅好友跨房收到开局和结算通知，旁观与暂离没有游戏名，计数排除留座和过期房', async (t) => {
+  const { app, db, a, b, c, roomId, match } = await lab(t, 15952)
+  const id = (await a.call('state')).me.id
+  const counts = async (rooms, players) => {
+    const state = await (await fetch(app.origin + '/api/v1/state')).json()
+    assert.equal(state.me, null)
+    assert.deepEqual(state.friends, [])
+    assert.deepEqual(state.gameCounts, rooms ? [{ id: game.id, rooms, players }] : [])
+  }
+  await lobbySocket(t, app, a)
+  const { messages } = await lobbySocket(t, app, c)
+  await a.call('friends/request', { login: c.login })
+  await c.call('friends/accept', { userId: id })
+  const peer = async () => (await c.call('state')).friends[0]
+  assert.equal((await a.call('state')).friends[0].playing, undefined)
+  await counts(1, 2)
+  const second = await c.call('rooms/create', { fromRoomId: roomId, game })
+  await counts(2, 3)
+  await until(() => messages.some((m) => m.type === 'counts' && m.gameCounts[0]?.rooms === 2))
+  assert.deepEqual(messages.findLast((m) => m.type === 'counts'), {
+    type: 'counts', gameCounts: [{ id: game.id, rooms: 2, players: 3 }],
+  })
+  await b.call('rooms/create', { fromRoomId: roomId })
+  await counts(2, 2)
+  await b.call('rooms/resume', { ...match, fromRoomId: (await b.call('state')).room.id })
+  await counts(2, 3)
+  const change = async (op, body, expected) => {
+    messages.length = 0
+    const out = await a.call(op, body)
+    await until(() => messages.some((m) => m.type === 'sync'))
+    const p = await peer()
+    assert.equal(p.online, true)
+    assert.equal(p.playing?.id, expected)
+    return out
+  }
+  await change('matches/abort', match, undefined)
+  const round = await change('rooms/start', await a.guard(), game.id)
+  await change('rooms/leave', await a.guard(), undefined)
+  await counts(2, 2)
+  await change('rooms/resume', round, game.id)
+  await counts(2, 3)
+  await c.call('rooms/close', { roomId: second.roomId, revision: (await c.call('state')).room.revision })
+  await counts(1, 2)
+  db.run('UPDATE rooms SET last_activity=? WHERE id=?', Date.now() - IDLE_MS, roomId)
+  await counts(0, 0)
+  assert.equal((await peer()).playing, undefined)
+})
+
 test('同桌身份与账号隔离，重复、串座、拒绝、接受与结算', async (t) => {
   const { a, b, c, match, roomId } = await lab(t, 15940)
   const me = (await a.call('state')).me

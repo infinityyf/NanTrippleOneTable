@@ -1,6 +1,6 @@
 import { crc32, deflateSync } from 'node:zlib'
 import { ensure, subject, uid } from './security.js'
-import { currentRoom } from './rooms.js'
+import { currentRoom, IDLE_MS } from './rooms.js'
 
 // Only fixed-size RGB pixels cross the upload boundary. Construct a new PNG
 // with no user-controlled headers, metadata, animation, links or encoded payload.
@@ -34,18 +34,36 @@ export function setPortrait(db, user, photo) {
   ])
   db.run('INSERT OR REPLACE INTO portraits VALUES(?,?,?)', user, uid(), png)
 }
-export function profilePhotos(db, state) {
+export function lobbyPeople({ db, online, now }, state) {
   if (!state.me) return state
   const people = [state.me, ...state.friends, ...(state.room?.members ?? []), ...(state.room?.requests ?? [])]
-  const photos = new Map(
+  // Resolve once per account. A reserved seat in another room is not a current game.
+  const profiles = new Map(
     db
       .all(
-        'SELECT uid,token FROM portraits WHERE uid IN (SELECT value FROM json_each(?))',
-        JSON.stringify(people.map((p) => p.id)),
+        `SELECT j.value uid,a.token,o.uid hidden,m.game,json_extract(g.manifest,'$.name') title
+         FROM json_each(?) j
+         LEFT JOIN portraits a ON a.uid=j.value
+         LEFT JOIN offline_users o ON o.uid=j.value
+         LEFT JOIN members s ON s.uid=j.value AND s.seat IS NOT NULL AND o.uid IS NULL
+         LEFT JOIN rooms r ON r.id=s.room AND r.closed IS NULL AND r.last_activity>?
+         LEFT JOIN matches m ON m.room=r.id AND m.ended IS NULL
+         LEFT JOIN releases g ON g.game=m.game AND g.version=m.version`,
+        JSON.stringify([...new Set(people.map((p) => p.id))]),
+        now - IDLE_MS,
       )
-      .map((p) => [p.uid, p.token]),
+      .map((p) => [p.uid, p]),
   )
-  for (const p of people) if (photos.has(p.id)) p.portrait = photos.get(p.id)
+  for (const p of people) {
+    const profile = profiles.get(p.id)
+    if (profile.token) p.portrait = profile.token
+    if (p === state.me) p.presence = profile.hidden ? 'offline' : 'online'
+    const share = p === state.me || p.status === 'accepted'
+    if (share || 'seat' in p) {
+      p.online = !p.away && !profile.hidden && online(p.id)
+      if (share && p.online && profile.game) p.playing = { id: profile.game, name: profile.title }
+    } else if (p.status) p.online = false
+  }
   return state
 }
 function table(c) {
@@ -66,8 +84,9 @@ export function matchPeople(c) {
   const { db, b, user, online } = c
   const m = table(c)
   const rows = db.all(
-    `SELECT p.uid,p.seat,u.name,u.avatar,a.token,f.sender,f.accepted FROM participants p
+    `SELECT p.uid,p.seat,u.name,u.avatar,a.token,o.uid hidden,f.sender,f.accepted FROM participants p
  JOIN users u ON u.id=p.uid LEFT JOIN portraits a ON a.uid=p.uid
+ LEFT JOIN offline_users o ON o.uid=p.uid
  LEFT JOIN friends f ON (f.sender=p.uid AND f.recipient=?) OR (f.recipient=p.uid AND f.sender=?)
  WHERE p.match=? ORDER BY p.seat`,
     user,
@@ -80,7 +99,7 @@ export function matchPeople(c) {
       seat: p.seat,
       name: p.name,
       avatar: p.avatar,
-      online: online(p.uid),
+      online: !p.hidden && online(p.uid),
       ...(p.token ? { portrait: p.token } : {}),
       status:
         p.uid === user

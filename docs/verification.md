@@ -1,5 +1,11 @@
 # 本地验收
 
+## 在线状态、好友游戏和封面人数
+
+构建并生成契约后运行 `npm test`。其中 `tests/people.test.js` 使用隔离库与真实连接检查好友权限、账户离线偏好、多连接、断开、跨房、开局结束、统计推送和过期房间。`tests/room-switch.test.js` 检查换桌后的分组、旁观者和机器人计数。
+
+按下文浏览器路径启动使用全新 `NAN_DB` 的 `tests/preview.js`，打开 14310 后执行 `playwright-cli run-code --filename tests/browser-presence.js`。隔离的两个浏览器账号互加好友，检查开局、离线、刷新、恢复在线、关房后另一端卡片更新，以及 320 到 1250 像素宽度下的封面角标。截图保存在 `output/playwright/presence-*.png`。
+
 ## 换房与跨局留座
 
 构建后运行 `node --test tests/room-hop.test.js`，再执行 `node tests/room-hop-browser.js`。使用内存数据库和隔离测试游戏。检查邀请、好友定位及审批、撤回、并发换房、满房留座、全部暂离、过期控制权、语音断开、计时停止和原位返回操作。浏览器使用两个桌面窗口与一个手机尺寸窗口，验证局内和大厅换房、跨端审批通知及重复返回。

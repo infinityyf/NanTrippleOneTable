@@ -12,7 +12,7 @@ import { ZodError } from 'zod'
 import { root, openStore } from './db.js'
 import { api } from './schema.js'
 import { signIn, ensure, Problem, principal, sessionKey, duration } from './security.js'
-import { dispatch, sweep } from './lobby.js'
+import { dispatch, gameCounts, sweep } from './lobby.js'
 import { SWEEP_MS } from './rooms.js'
 import { templates } from './catalog.js'
 import { createRuntime } from './runtime.js'
@@ -150,8 +150,11 @@ export function platform({
   const audio = voiceRelay(db, voice, limit)
   const clients = new Map()
   const online = (u) => !!clients.get(u)?.size
+  let roomsChanged = false, lastCounts
   const batch = () => {
-    const people=new Set()
+    let checkCounts = false
+    const people = new Set()
+    const lobby = new Set()
     const users = new Set()
     const changed = new Set()
     const released = new Set()
@@ -160,27 +163,47 @@ export function platform({
       voice: (id) => changed.add(id),
       release: (id) => released.add(id),
       user: (id) => users.add(id),
-      room: (id) => db.all('SELECT uid FROM members WHERE room=?', id).forEach((p) => users.add(p.uid)),
-      related(u) {
+      room(id) {
+        checkCounts = true
+        for (const p of db.all('SELECT uid FROM members WHERE room=?', id)) users.add(p.uid)
+      },
+      // A match transition changes friends' lobby displays, not their game views.
+      playing(u) {
+        if (!online(u) || db.one('SELECT 1 FROM offline_users WHERE uid=?', u)) return
+        for (const f of db.all('SELECT sender,recipient FROM friends WHERE accepted=1 AND (sender=? OR recipient=?)', u, u))
+          lobby.add(f.sender === u ? f.recipient : f.sender)
+      },
+      related(u, connection = false) {
         users.add(u)
-        const m = db.one('SELECT room FROM members WHERE uid=?', u)
-        if (m) this.room(m.room)
+        if (connection && db.one('SELECT 1 FROM offline_users WHERE uid=?', u)) return
+        // The first live message must remain the capability handshake.
+        if (!connection) people.add(u)
+        for (const p of db.all('SELECT uid FROM members WHERE room=(SELECT room FROM members WHERE uid=?)', u)) {
+          users.add(p.uid)
+          if (p.uid !== u) people.add(p.uid)
+        }
         for (const f of db.all('SELECT sender,recipient FROM friends WHERE sender=? OR recipient=?', u, u))
           users.add(f.sender === u ? f.recipient : f.sender)
       },
       flush() {
+        if (checkCounts) roomsChanged = true
         for (const match of released) {
           live.release(match)
           changed.add(match)
         }
         for (const match of changed) audio.sync(match)
+        for (const id of lobby) {
+          if (users.has(id)) continue
+          for (const s of clients.get(id) ?? [])
+            if (!s.match && s.readyState === 1 && principal(db, s.key)) live.sync(s)
+        }
         for (const id of users)
           for (const s of clients.get(id) ?? []) {
             if (!principal(db, s.key)) s.close(4001, 'signed out')
             else if (s.readyState === 1) {
- if(people.has(id) && s.match && s.protocol==='nan.live.v2')s.send(JSON.stringify({type:'people'}))
- live.sync(s)
-}
+              if (people.has(id) && s.match && s.protocol === 'nan.live.v2') s.send(JSON.stringify({ type: 'people' }))
+              live.sync(s)
+            }
           }
       },
     }
@@ -386,13 +409,13 @@ export function platform({
           if (!closing) {
             db.run('UPDATE members SET seen=? WHERE uid=?', Date.now(), user)
             const n = batch()
-            n.related(user)
+            n.related(user, true)
             n.flush()
           }
         }
       })
       const n = batch()
-      if (first) n.related(user)
+      if (first) n.related(user, true)
       else n.user(user)
       n.flush()
     })
@@ -495,6 +518,20 @@ export function platform({
       for (const event of events) {
         cursor = event.seq
         if (!['stage', 'verify'].includes(event.kind)) dirty.set(event.game, event.revision)
+      }
+      // Coalesce room notifications. Other lobbies only need the public totals,
+      // never a site-wide refetch of every member's private state.
+      if (roomsChanged || dirty.size) {
+        const payload = JSON.stringify({ type: 'counts', gameCounts: gameCounts(db, Date.now()) })
+        if (payload !== lastCounts) {
+          for (const ws of sockets.clients) {
+            if (ws.match || ws.protocol !== 'nan.live.v2' || ws.readyState !== 1) continue
+            if (ws.bufferedAmount > 262144) ws.terminate()
+            else ws.send(payload)
+          }
+          lastCounts = payload
+        }
+        roomsChanged = false
       }
       for (const [gameId, revision] of dirty) {
         const payload = JSON.stringify({ type: 'catalog', gameId, revision })

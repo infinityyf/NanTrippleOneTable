@@ -48,7 +48,10 @@ function expireRoom(db, id, now, notify) {
   )
   if (match) {
     notify.release?.(match.id)
-    for (const { uid } of db.all('SELECT uid FROM participants WHERE match=?', match.id)) notify.user(uid)
+    for (const { uid } of db.all('SELECT uid FROM participants WHERE match=?', match.id)) {
+      notify.user(uid)
+      notify.playing?.(uid)
+    }
   }
   db.run('INSERT OR REPLACE INTO room_expirations(uid,room) SELECT uid,room FROM members WHERE room=?', id)
   closeRoom(db, id, now, notify)
