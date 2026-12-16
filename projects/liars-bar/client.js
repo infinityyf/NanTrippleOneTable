@@ -112,7 +112,17 @@ async function sendAction(act, silent = false, showErr = false) {
       return false
     }
     if (err.code === 'NETWORK' || err.code === 'TIMEOUT') {
-      try { await sdk.receipt(cmdId) } catch {}
+      let confirmed = false
+      if (!silent || showErr) {
+        try {
+          const rc = await sdk.receipt(cmdId)
+          confirmed = rc?.commandId === cmdId
+        } catch {}
+      }
+      if (confirmed) {
+        try { acceptView(await sdk.refresh()) } catch {}
+        return true
+      }
       if (showErr) flash('网络波动，请重试')
     } else if (!silent || showErr) {
       flash(err.message || '操作未生效')
