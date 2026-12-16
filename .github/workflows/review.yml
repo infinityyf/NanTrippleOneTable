@@ -8,7 +8,7 @@ jobs:
   review:
     if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 18
     permissions:
       contents: write
       pull-requests: write
@@ -31,7 +31,7 @@ jobs:
   member:
     if: contains(fromJSON('["pull_request","pull_request_review"]'),github.event.workflow_run.event) && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 18
     permissions:
       contents: write
       pull-requests: write

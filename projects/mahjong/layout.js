@@ -87,8 +87,10 @@ export function arrange(v, w, h) {
     hands = [],
     rivers = [],
     melds = [],
+    wins = [],
     targets = []
-  const last = q.events.findLast((e) => e.kind === '出牌')
+  // A claim may expose an older, identical discard. Never light that tile.
+  const last = q.events.findLast((e) => ['出牌', '吃', '碰', '明杠', '胡', '开局'].includes(e.kind))
   const longest = Math.max(1, ...q.players.map((p) => Math.ceil(p.river.length / 6)))
   const river = Math.min(pitch, (unit * (portrait ? 0.229 : 0.203)) / (1.42 * longest - 0.48))
   const rackDistance = portrait
@@ -112,14 +114,22 @@ export function arrange(v, w, h) {
         river,
         t,
       )
-      if (last?.seat === p.seat && last.tile === t && k === p.river.length - 1) x.light = 0.84
+      if (last?.kind === '出牌' && last.seat === p.seat && last.tile === t && k === p.river.length - 1)
+        x.light = 0.84
       rivers.push(x)
     })
     const local = v.me.seat === p.seat
     const groups = p.melds.map((m) => (m.tiles.length ? m.tiles : [-1, -1, -1, -1]))
     const span = groups.reduce((n, g) => n + g.length + 0.3, 0)
     const n = local ? q.hand.length : p.count
-    let handAt, callAt
+    // Winning tiles are public, never playable. Reserve a separate strip
+    // between the hand and melds, scaling repeated wins in 血流 to fit.
+    const count = p.wins.length
+    const winSize = Math.min(local ? 0.87 : 1, 5 / Math.max(1, count))
+    const winGap = local ? 0.78 : 0.38
+    const winSpan = count ? winGap + count * winSize * 1.07 + 0.2 : 0
+    const winOffset = (k) => winGap + (k + 0.5) * winSize * 1.07
+    let handAt, callAt, winAt
     if (!local) {
       const dist =
         j % 2
@@ -130,15 +140,23 @@ export function arrange(v, w, h) {
               : j === 2 && w <= 1.6 * h
                 ? 0.433
                 : 0.478)
-      const first = (-(n + span - 1) * step) / 2
-      handAt = (k) => place('h' + p.seat + '-' + k, first + k * step, dist, pitch)
-      callAt = (i, t) => place('m' + p.seat + '-' + i, first + (n + 0.35 + i) * step, dist, pitch, t)
+      const length = n + winSpan + span
+      const stride = count ? Math.min(step, (unit * 0.75) / length) : step
+      const size = stride / 1.022
+      const first = (-(length - 1) * stride) / 2
+      handAt = (k) => place('h' + p.seat + '-' + k, first + k * stride, dist, size)
+      winAt = (k, t) =>
+        place('v' + p.seat + '-' + k, first + (n - 0.5 + winOffset(k)) * stride, dist, size * winSize, t)
+      callAt = (i, t) =>
+        place('m' + p.seat + '-' + i, first + (n + winSpan + 0.35 + i) * stride, dist, size, t)
     } else {
       const width = w * (portrait ? 0.966 : 0.92)
       const callWidth = span ? step * (span + 0.62) : 0
-      const a = Math.min((width - callWidth) / (n * 1.025 + 0.36), width / (14 * 1.025 + 0.36), h * 0.112)
+      const handSpan = n * 1.025 + 0.36
+      const a = Math.min((width - callWidth) / (handSpan + winSpan), width / (14 * 1.025 + 0.36), h * 0.112)
       const y = h - Math.max(h * 0.106, a * 0.93)
-      const center = cx - callWidth / 2,
+      const center = cx - (callWidth + winSpan * a) / 2,
+        end = center + (handSpan * a) / 2,
         gap = q.drawn !== null ? 0.28 : 0
       handAt = (k) => {
         const x = center + ((k - (n - 1) / 2) * 1.025 + (k === n - 1 ? gap : 0) - gap / 2) * a
@@ -146,13 +164,20 @@ export function arrange(v, w, h) {
         targets.push({ x: x - a * 0.51, y: y - a * 0.75, w: a * 1.02, h: a * 1.53, k, t })
         return { ...blank('h' + p.seat + '-' + k, x, y, a), seat: p.seat, t, tilt: 0.228, local: true }
       }
+      winAt = (k, t) => ({
+        ...blank('v' + p.seat + '-' + k, end + winOffset(k) * a, y, winSize * a),
+        seat: p.seat,
+        t,
+        tilt: 0.228,
+      })
       callAt = (i, t) => ({
-        ...blank('m' + p.seat + '-' + i, center + ((n * 1.025 + 0.36) * a) / 2 + (i + 1) * step, y, pitch),
+        ...blank('m' + p.seat + '-' + i, end + winSpan * a + (i + 1) * step, y, pitch),
         seat: p.seat,
         t,
       })
     }
     for (let k = 0; k < n; k++) hands.push({ ...handAt(k), k })
+    p.wins.forEach((t, k) => wins.push({ ...winAt(k, t), light: 1 }))
     let i = 0
     groups.forEach((g, m) => {
       g.forEach((t, k) =>
@@ -161,6 +186,6 @@ export function arrange(v, w, h) {
       i += 0.3
     })
   }
-  tiles.push(...rivers, ...hands, ...melds)
-  return { ...frame, full, wall, head, tail, tiles, hands, rivers, melds, targets }
+  tiles.push(...rivers, ...hands, ...wins, ...melds)
+  return { ...frame, full, wall, head, tail, tiles, hands, rivers, wins, melds, targets, offer: q.offer }
 }

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { arrange } from './layout.js'
 import { opening, timing, turn } from './motion.js'
 import { setup, project } from './rules.js'
-import { reduce } from './actions.js'
+import { legal, reduce } from './actions.js'
+import { nineWan, riverSequence } from './scripts/win-case.mjs'
+import { conserve } from './simulation.js'
 
 const start = (mode, seats = [1, 2, 3, 4]) => {
   const s = setup({ seats })
@@ -13,6 +15,80 @@ const start = (mode, seats = [1, 2, 3, 4]) => {
   return s
 }
 const view = (s, seat) => ({ data: project(s, seat), me: { seat } })
+test('六六九九听牌 · 接炮裁决后只移走最后的九万，旧牌不亮，和张独立且不可点击', () => {
+  const s = nineWan('battle', true)
+  const before = arrange(view(s, 1), 1360, 720)
+  assert.deepEqual(project(s, 1).waits, [5, 8])
+  assert.equal(before.wins.length, 0)
+  const source = before.rivers.findLast((t) => t.seat === 3)
+  assert.ok(source.light)
+  const last = s.serial
+  reduce(s, { seat: 1, action: { type: 'hu', tile: 8 } })
+  conserve(s)
+  assert.equal(s.turn, 2)
+  assert.equal(s.wall.length, 16)
+  assert.deepEqual(s.players[1].hand, [5, 5, 8, 8])
+  assert.deepEqual(s.aside, [8])
+  const after = arrange(view(s, 1), 1360, 720)
+  const [win] = after.wins
+  assert.equal(after.targets.length, 4)
+  assert.equal(after.tiles.length, 108)
+  assert.equal(after.rivers.length, before.rivers.length - 1)
+  assert.equal(after.rivers.findLast((t) => t.seat === 3).t, 8)
+  assert.ok(after.rivers.every((t) => !t.light))
+  assert.ok(after.targets.at(-1).x + after.targets.at(-1).w < win.x - win.a / 2)
+  assert.ok(win.x + win.a / 2 < after.melds[0].x - after.melds[0].a / 2)
+  const plan = turn(before, after, s.events.filter((e) => e.id > last))
+  const start = plan.sample(1).find((t) => t.id === win.id)
+  assert.ok(Math.hypot(start.x - source.x, start.y - source.y) < 1)
+  assert.deepEqual(plan.sample(plan.duration), after.tiles)
+  s.events = [] // Reconnection after the public log has rolled over.
+  for (const i of [...s.seats, null]) {
+    const f = arrange(view(s, i), 390, 844)
+    assert.deepEqual(f.wins.map((t) => [t.seat, t.t]), [[1, 8]])
+    assert.ok(f.hands.every((t) => t.seat === i || t.t === -1))
+    assert.ok(f.tiles.includes(f.wins[0]))
+  }
+})
+
+test('血流再自摸 · 保留之前的和张，摸牌移出后锁手继续', () => {
+  const { before: prev, after: s, done } = riverSequence()
+  assert.deepEqual(legal(prev, 1).filter((a) => a.type === 'discard'), [{ type: 'discard', tile: 8 }])
+  const before = arrange(view(prev, 1), 844, 390)
+  assert.deepEqual(s.players[1].wins, [8, 8])
+  const after = arrange(view(s, 1), 844, 390)
+  assert.equal(after.targets.length, 4)
+  assert.deepEqual(after.wins.map((t) => t.t), [8, 8])
+  const plan = turn(before, after, s.events.filter((e) => e.id > prev.serial))
+  const source = before.hands.findLast((t) => t.seat === 1)
+  assert.ok(Math.abs(plan.sample(1).find((t) => t.id === after.wins[1].id).x - source.x) < 1)
+  assert.equal(s.turn, 2)
+  assert.deepEqual(done.players[1].wins, [8, 8, 5])
+  assert.deepEqual(done.aside, [8, 8, 5])
+})
+
+test('血流多次和牌 · 四席与旁观视角在窄屏上保留每张，手牌、和张、副露互不重叠', () => {
+  const v = view(nineWan('river'), 1)
+  for (const p of v.data.players) p.wins = [8, 5, 8, 2, 5, 2, 6, 4]
+  for (const seat of [1, null]) {
+    v.me.seat = seat
+    for (const [w, h] of [[360, 640], [844, 390], [1024, 768], [1440, 810]]) {
+      const f = arrange(v, w, h)
+      for (const p of v.data.players) {
+        const row = [...f.hands, ...f.wins, ...f.melds].filter((t) => t.seat === p.seat)
+        assert.deepEqual(f.wins.filter((t) => t.seat === p.seat).map((t) => t.t), p.wins)
+        let edge = -Infinity
+        for (const t of row) {
+          const x = t.x * Math.cos(t.rot) + (t.y / 0.82) * Math.sin(t.rot)
+          assert.ok(x - t.a / 2 >= edge, t.id)
+          assert.ok(t.x > t.a / 2 && t.x < w - t.a / 2 && t.y > t.a / 2 && t.y < h - t.a / 2)
+          edge = x + t.a / 2
+        }
+      }
+    }
+  }
+})
+
 const pack = {
   classic: 136,
   gd: 136,

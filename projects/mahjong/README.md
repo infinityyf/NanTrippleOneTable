@@ -1,6 +1,6 @@
 # 月汀麻将
 
-`mahjong` · 1.2.0 · SDK 1 · [登记 #22](https://github.com/infinityyf/NanTrippleOneTable/issues/22)
+`mahjong` · 1.2.1 · SDK 1 · [登记 #22](https://github.com/infinityyf/NanTrippleOneTable/issues/22)
 
 好友房可坐 2–4 席。房主可在开始前添加机器人。二人打条子清一色，三人打山西无风，四人有九种选择。第一位真人选择玩法和单局或四局，确认开局。点牌选中，再点同一张打出。吃、碰、杠、听、胡、过只在当前可做时出现。换三张需先点三张同门牌。点击头像查看局内 ID、亮牌与和牌。结算可核对各笔收付。
 
@@ -10,6 +10,8 @@
 - 服务端通过 SDK 的 seat 与局内 id 关联玩家，头像 0 有效。由网站签发控制权、回执及新窗口。旧设备失去控制时只读，回房后重新进桌并接管。真人离线不自动变成机器人，未完成的应答会等待重连或宿主按房间策略终止。本游戏没有个人存档。1.2.0 已在本机独立验收库验证回退至 1.1.0。
 
 ## 牌面和操作
+
+判胡后，金边和牌单独排在胡家手牌右侧、吃碰杠之前。自己的和牌旁有红色「胡」字，不能点选打出。四川血战胡后离场，四川血流可继续摸切，之后胡的牌依次追加。结算时可在各席得分旁核对牌面。
 
 开局可看洗牌、双层码牌、分批发牌和翻牌，也可点「跳过开局」。摸牌时从牌墙移到对应席位。打出后，原来的手牌补位，新摸的牌插入手牌。其他席位和旁观者只看到暗牌的牌背。长时间断线或切换设备后直接恢复最新局面。系统启用减少动态效果时直接就位。
 
@@ -23,7 +25,7 @@ Node.js 24.13 或更新版本。在本目录运行。
 npm ci
 npm test
 npm run build
-node scripts/check.mjs . mahjong release --require-compatibility
+node ../../.agents/skills/nan-tabletop-integration/scripts/check.mjs . mahjong release --require-compatibility --require-cover
 node simulation.js 300
 npm start
 ```
