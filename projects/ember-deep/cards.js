@@ -7,6 +7,7 @@ export const tools = {lantern:'灯', pickaxe:'镐子', cart:'矿车'}
 export const cards = Object.fromEntries(spec.cards.map(c=>[Number(c.id.slice(0,2)),c]))
 export const card = id => cards[Math.abs(id)]
 export const art = id => 'play/'+String(Math.abs(id)).padStart(2,'0')+'.png'
+export const thumbnail = id => 'play/thumbs/'+String(Math.abs(id)).padStart(2,'0')+'.webp'
 export const copies = id => Array(card(id).count).fill(id)
 export const deck = Object.keys(cards).map(Number).filter(n=>n>=7 && n<=33).flatMap(copies)
 export const bullion = [34,35,36].flatMap(copies)
