@@ -60,6 +60,138 @@ def archive(path, kind=tarfile.REGTYPE, data=b'ok', checksum=None):
     return raw.getvalue()
 
 
+class RuntimeComparisonTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        current = Path(tmp.name)
+        self.inventory = current / 'SHA256SUMS'
+        shipped = ['dist/app.js', 'server/app.js', 'web/index.html', 'tools/admin.js',
+                   'tools/delivery/trust.js', 'docs/discovery.json', 'docs/integration.md']
+        self.inventory.write_text(''.join(f'{SUM}  {name}\n' for name in shipped))
+        self.enter_patch(gate, 'CURRENT', current)
+        self.data = api()
+        self.data['git/ref/heads/main']['object']['sha'] = OTHER
+        self.data['actions/runs/123']['head_sha'] = OTHER
+        self.args = (dict(claims(), sha=OTHER, workflow_sha=OTHER), '99', 'preview', SHA, SUM)
+        self.enter_patch(gate, 'github', self.data.__getitem__)
+        self.left, self.right = [], []
+        self.data['git/trees/' + SHA] = dict(truncated=False, tree=self.left)
+        self.data['git/trees/' + OTHER] = dict(truncated=False, tree=self.right)
+        for root in ('web', 'server', 'migrations', 'sdk', 'tools', '.github', 'docs', 'projects'):
+            self.pair(root, '040000')
+        for path in ('package-lock.json', 'package.json', '.gitattributes'):
+            self.pair(path)
+
+    def enter_patch(self, obj, name, value):
+        context = patch.object(obj, name, value)
+        context.start()
+        self.addCleanup(context.stop)
+
+    def pair(self, path, mode='100644'):
+        item = dict(path=path, mode=mode, sha=rel.digest(path.encode())[:40])
+        self.left.append(item)
+        self.right.append(item.copy())
+
+    def change(self, name):
+        old = next(item for item in self.left if item['path'] == name)
+        new = next(item for item in self.right if item['path'] == name)
+        new['sha'] = rel.digest(('new ' + name).encode())[:40]
+        return old, new
+
+    def mixed(self, root, names):
+        old, new = self.change(root)
+        trees = []
+        for item in (old, new):
+            entries = [dict(path=name, mode='100644', sha=SHA) for name in names]
+            self.data['git/trees/' + item['sha'] + '?recursive=1'] = dict(truncated=False, tree=entries)
+            trees.append(entries)
+        return trees
+
+    def test_review_docs_tests_and_games_do_not_expire_successful_build(self):
+        self.change('projects')
+        for path in ('tests', 'deploy', '.agents'):
+            self.pair(path, '040000')
+            self.change(path)
+        self.right.append(dict(path='README.md', mode='100644', sha=OTHER))
+        for root, names in [
+                ('.github', ['workflows/verify.yml', 'workflows/review.yml', 'codex-review.mjs']),
+                ('docs', ['discovery.json', 'integration.md', 'delivery.md']),
+                ('tools', ['build.js', 'production.js', 'admin.js', 'delivery/trust.js', 'delivery/publish.js'])]:
+            _, new = self.mixed(root, names)
+            new[-1]['sha'] = OTHER
+        gate.verify_build(*self.args)
+        # Equality of inputs never authorizes a different archive or expired artifact.
+        with self.assertRaisesRegex(ValueError, 'artifact'):
+            gate.verify_build(*self.args[:-1], '0' * 64)
+        self.data[f'actions/runs/99/artifacts?name=platform-{SHA}']['artifacts'][0]['expired'] = True
+        with self.assertRaisesRegex(ValueError, 'artifact'):
+            gate.verify_build(*self.args)
+
+    def test_runtime_and_dependencies_invalidate(self):
+        for name in ('web', 'server', 'sdk', 'migrations', 'package.json', 'package-lock.json', '.gitattributes'):
+            old, new = self.change(name)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'stale platform'):
+                gate.verify_build(*self.args)
+            new.update(old)
+        self.right.append(dict(path='.npmrc', mode='100644', sha=OTHER))
+        with self.assertRaisesRegex(ValueError, 'stale platform'):
+            gate.verify_build(*self.args)
+
+    def test_packaged_docs_tools_and_build_inputs_invalidate(self):
+        for root, names in [
+                ('.github', ['workflows/verify.yml']),
+                ('docs', ['discovery.json', 'integration.md']),
+                ('tools', ['build.js', 'production.js', 'admin.js', 'delivery/trust.js'])]:
+            old, new = self.mixed(root, names)
+            for entry in new:
+                with self.subTest(path=entry['path']), self.assertRaisesRegex(ValueError, 'stale platform'):
+                    entry['sha'] = OTHER
+                    gate.verify_build(*self.args)
+                entry['sha'] = SHA
+            new[-1]['mode'] = '120000'
+            with self.assertRaisesRegex(ValueError, 'stale platform'):
+                gate.verify_build(*self.args)
+            new.pop()
+            with self.assertRaisesRegex(ValueError, 'stale platform'):
+                gate.verify_build(*self.args)
+            new.append(old[-1].copy())
+
+    def test_incomplete_trees_or_inventory_stop_deployment(self):
+        _, new = self.mixed('docs', ['discovery.json', 'integration.md'])
+        nested = next(x for x in self.data.values() if x.get('tree') is new)
+        for item in (nested, self.data['git/trees/' + OTHER]):
+            item['truncated'] = True
+            with self.assertRaisesRegex(ValueError, 'incomplete tree'):
+                gate.verify_build(*self.args)
+            item['truncated'] = False
+        self.inventory.write_text('')
+        with self.assertRaisesRegex(ValueError, 'inventory'):
+            gate.verify_build(*self.args)
+
+    def test_main_advances_during_dispatch(self):
+        self.data['actions/runs/123']['head_sha'] = SHA
+        _, new = self.mixed('.github', ['workflows/verify.yml', 'workflows/deploy-platform.yml', 'review.mjs'])
+        new[-1]['sha'] = OTHER
+        gate.check_main(claims())
+        responses = iter([OTHER, '3' * 40])
+
+        def moving_head(route):
+            if route == 'git/ref/heads/main':
+                return {'object': {'sha': next(responses)}}
+            return self.data[route]
+
+        with patch.object(gate, 'github', moving_head), self.assertRaisesRegex(ValueError, 'main moved'):
+            gate.check_main(claims())
+        new[1]['sha'] = OTHER
+        with self.assertRaisesRegex(ValueError, 'main moved'):
+            gate.check_main(claims())
+        new[1]['sha'] = SHA
+        self.change('web')
+        with self.assertRaisesRegex(ValueError, 'main moved'):
+            gate.check_main(claims())
+
+
 class DeploymentTest(unittest.TestCase):
     def test_identity_and_payload_are_bound(self):
         c = claims()
@@ -80,8 +212,7 @@ class DeploymentTest(unittest.TestCase):
                 gate.verify_build(c, '99', 'reconnect', SHA, SUM)
             with self.assertRaises(ValueError):
                 gate.verify_build(c, '99', 'preview', SHA, '0' * 64)
-        for route, changes in [('git/ref/heads/main', dict(object={'sha': OTHER})),
-                               ('actions/runs/123', dict(triggering_actor={'id': 0})),
+        for route, changes in [('actions/runs/123', dict(triggering_actor={'id': 0})),
                                ('actions/runs/123', dict(status='completed')),
                                ('actions/runs/99', dict(conclusion='failure')),
                                ('actions/runs/99', dict(event='pull_request')),
@@ -90,20 +221,6 @@ class DeploymentTest(unittest.TestCase):
             data[route].update(changes)
             with patch.object(gate, 'github', side_effect=data.__getitem__), self.assertRaises(ValueError):
                 gate.verify_build(c, *args)
-
-    def test_newer_game_only_commits(self):
-        data = api()
-        data['git/ref/heads/main']['object']['sha'] = OTHER
-        data['actions/runs/123']['head_sha'] = OTHER
-        for sha in (SHA, OTHER):
-            data['git/trees/' + sha] = dict(truncated=False, tree=[
-                dict(path='projects', mode='040000', sha=sha), dict(path='web', mode='040000', sha=SHA)])
-        with patch.object(gate, 'github', side_effect=data.__getitem__):
-            args = (dict(claims(), sha=OTHER), '99', 'preview', SHA, SUM)
-            gate.verify_build(*args)
-            data['git/trees/' + OTHER]['tree'][1]['sha'] = OTHER
-            with self.assertRaises(ValueError):
-                gate.verify_build(*args)
 
     def test_no_unsafe_files_or_checksum_drift(self):
         self.assertEqual(rel.unpack(archive('web/index.html'))['web/index.html'], b'ok')
