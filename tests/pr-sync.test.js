@@ -4,9 +4,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { pullScope, repo, scopes } from '../.github/publish-policy.mjs'
+import { decide, pullScope, repo, scopes } from '../.github/publish-policy.mjs'
 import { readCodex } from '../.github/codex-review.mjs'
-import { synchronize, targets } from '../.github/sync-main.mjs'
+import { syncClient, synchronize, targets } from '../.github/sync-main.mjs'
 import { syncBuild } from '../.github/review-event.mjs'
 import { authorForSync, verifiedAuthor } from '../.github/trusted-review.mjs'
 
@@ -174,6 +174,36 @@ function simulation(changes = {}, state = {}) {
     return values[path]
   }
 }
+const syncBot = { type: 'Bot', id: 370150436, login: 'nan-table-pr-sync[bot]' }
+test('Only the selected branch update can use the installation token', async () => {
+  const env = {
+    SYNC_TOKEN: 'installation',
+    GH_TOKEN: 'read-only',
+    SYNC_APP: 'nan-table-pr-sync',
+    SYNC_INSTALLATION: '193938195',
+  }
+  const mock = simulation()
+  const writes = []
+  const client = syncClient(82, env, (path, method, body, token) => {
+    if (method === 'PUT') writes.push([path, token])
+    else assert.equal(token, undefined)
+    return mock(path, method, body)
+  })
+  assert.equal(await synchronize(82, base, client, async () => {}), 'sync-82-' + updated)
+  assert.deepEqual(writes, [['pulls/82/update-branch', env.SYNC_TOKEN]])
+  const body = { expected_head_sha: head }
+  for (const path of ['pulls/82/merge', 'pulls/83/update-branch', 'pulls/82/reviews'])
+    assert.throws(() => client(path, 'PUT', body), /Unexpected sync/)
+  assert.throws(() => client('pulls/82/update-branch', 'POST', body), /Unexpected sync/)
+  assert.throws(() => client('pulls/82/update-branch', 'PUT', {}), /Unexpected sync/)
+  for (const patch of [
+    { SYNC_TOKEN: '' },
+    { SYNC_TOKEN: env.GH_TOKEN },
+    { SYNC_APP: 'other' },
+    { SYNC_INSTALLATION: '1' },
+  ])
+    assert.throws(() => syncClient(82, { ...env, ...patch }), /Invalid nan-pr-sync/)
+})
 test('Sync only clean, active, same-repository PRs and attest the exact GitHub merge tree', async () => {
   const skip = async () => {}
   const blocked = [
@@ -222,13 +252,13 @@ test('Sync only clean, active, same-repository PRs and attest the exact GitHub m
     assert(!result.startsWith('sync-'))
   }
 })
-test('An Actions actor cannot inherit trust without a protected sync for precisely this PR and head', async () => {
+test('Both sync bots require protected main evidence for this exact PR and head', async () => {
   const bot = { id: 41898282, type: 'Bot', login: 'github-actions[bot]' }
   const name = 'sync-82-' + updated
-  const check = (change = {}, currentBase = base, ancestor = null) =>
+  const check = (change = {}, currentBase = base, ancestor = null, actor = syncBot) =>
     (ancestor ? authorForSync : verifiedAuthor)(
       { ...pr, base: { ...pr.base, sha: currentBase }, head: { ...pr.head, sha: updated } },
-      { ...run, head_sha: updated, actor: bot },
+      { ...run, head_sha: updated, actor },
       repo,
       simulation({
         ['actions/artifacts?name=' + name]: {
@@ -249,6 +279,25 @@ test('An Actions actor cannot inherit trust without a protected sync for precise
       ancestor,
     )
   assert(await check())
+  assert(await check({}, base, null, bot), 'legacy sync can still prove its origin')
+  for (const actor of [
+    { ...syncBot, id: bot.id },
+    { ...syncBot, login: bot.login },
+    { ...syncBot, type: 'User' },
+    { ...syncBot, id: 123 },
+  ])
+    assert(!(await check({}, base, null, actor)))
+  const empty = simulation({ ['actions/artifacts?name=' + name]: { total_count: 0, artifacts: [] } })
+  assert(
+    !(await verifiedAuthor(
+      { ...pr, head: { ...pr.head, sha: updated } },
+      { ...run, head_sha: updated, actor: syncBot },
+      repo,
+      empty,
+    )),
+  )
+  const vote = { user: syncBot, state: 'APPROVED', commit_id: head }
+  assert.equal(decide(pr, [vote], new Map(), false, true), null, 'sync cannot approve')
   const newerMain = '6'.repeat(40)
   assert(!(await check({}, newerMain)), 'old receipt cannot approve a stale branch')
   assert(await check({}, newerMain, base), 'next sync can verify the previous main parent')
@@ -283,6 +332,8 @@ test('Resuming waits for approved CI and rejects replayed, changed or non-PR bui
   const waiting = { ...ok, conclusion: 'action_required' }
   const skip = async () => {}
   assert.equal(await syncBuild(selector, base, simulate([waiting, ok]), skip, 2), ok)
+  const appBuild = { ...ok, actor: syncBot }
+  assert.equal(await syncBuild(selector, base, simulate([appBuild])), appBuild)
   await assert.rejects(syncBuild(selector, base, simulate([waiting])), /Missing successful/)
   await assert.rejects(syncBuild('82:main', base, simulate([ok])), /Invalid/)
   assert.equal(await syncBuild(selector, head, simulate([ok])), undefined)

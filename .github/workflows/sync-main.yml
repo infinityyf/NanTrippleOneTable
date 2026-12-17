@@ -44,10 +44,13 @@ jobs:
     if: needs.list.outputs.pulls != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 4
+    environment:
+      name: nan-pr-sync
+      deployment: false
     permissions:
-      contents: write
-      pull-requests: write
-      actions: write
+      contents: read
+      pull-requests: read
+      actions: read
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -65,6 +68,17 @@ jobs:
           sparse-checkout: |
             /.github/
             /tools/delivery/trust.js
+      # Only this protected main job receives the private key. The action revokes
+      # its single-repository installation token in its post-job step.
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: Iv23lijL3JbXcXeM89E5
+          private-key: ${{ secrets.NAN_PR_SYNC_PRIVATE_KEY }}
+          owner: infinityyf
+          repositories: NanTrippleOneTable
+          permission-contents: write
+          permission-pull-requests: write
       - id: update
         run: |
           node .github/sync-main.mjs
@@ -72,20 +86,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ matrix.number }}
+          SYNC_TOKEN: ${{ steps.app.outputs.token }}
+          SYNC_APP: ${{ steps.app.outputs.app-slug }}
+          SYNC_INSTALLATION: ${{ steps.app.outputs.installation-id }}
       - if: steps.update.outputs.proof != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ steps.update.outputs.proof }}
           path: ${{ runner.temp }}/verified-base.txt
           if-no-files-found: error
           retention-days: 30
-      # A bot-triggered CI can finish without a downstream workflow_run event.
-      # Dispatch only an immutable selector, never a verdict or a CI result.
-      - if: steps.update.outputs.updated != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ steps.update.outputs.updated }}
-          PR_NUMBER: ${{ matrix.number }}
-        run: |
-          gh workflow run review.yml --repo "$GITHUB_REPOSITORY" --ref main \
-            -f sync="$PR_NUMBER:$HEAD_SHA"
