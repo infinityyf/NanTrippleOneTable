@@ -196,6 +196,30 @@ test('滚动 JSONL 存储、自动清理、敏感字段脱敏与多源分页查�
     mCur = res.nextCursor
   }
   assert.equal(seenMulti.size, 21, '跨源截断分页必须完整覆盖 site(16) 与 delivery(5) 全部 21 条日志')
+
+  // Large entries (>4 KiB each) in a single oversized file + another source must paginate completely without losing entries
+  const largeDir = makeTemp(t, 'nan-logs-large-entry-')
+  const lSite = createLogger({ source: 'site', dir: largeDir, maxBytes: 20 * 1024 * 1024, maxFiles: 5, stdout: false })
+  const lDel = createLogger({ source: 'delivery', dir: largeDir, maxBytes: 20 * 1024 * 1024, maxFiles: 5, stdout: false })
+  const lBase = Date.now() - 80000
+  const bigMeta = { a: 'a'.repeat(950), b: 'b'.repeat(950), c: 'c'.repeat(950), d: 'd'.repeat(950) }
+  for (let i = 0; i < 40; i++) {
+    lSite.info('http', 'large_row', { ts: lBase + i * 100, msg: 'm'.repeat(290), meta: bigMeta })
+  }
+  lDel.info('delivery', 'large_del', { ts: lBase + 1500, msg: 'delivery-row' })
+  const seenLarge = new Set()
+  let lCur
+  for (let step = 0; step < 30; step++) {
+    const res = queryLogDir(largeDir, { order: 'desc', limit: 20, cursor: lCur, maxScanBytes: 80000 })
+    for (const e of res.entries) {
+      assert.equal(seenLarge.has(e.id), false, '大条目分页不应重复')
+      seenLarge.add(e.id)
+    }
+    if (!res.hasMore) break
+    assert.ok(res.nextCursor && res.nextCursor !== lCur)
+    lCur = res.nextCursor
+  }
+  assert.equal(seenLarge.size, 41, '超过 4 KiB 的大日志条目在超出扫描预算时仍应完整分页返回全部 41 条')
 })
 
 test('规则子进程 NAN_LOG 结构化通道、崩溃保留、限流与慢规则告警', async () => {

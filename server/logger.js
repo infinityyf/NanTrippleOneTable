@@ -193,49 +193,76 @@ function parseLineCursor(line) {
   return null
 }
 
+const PROBE_CHUNK = 16384
+const MAX_PROBE_BYTES = 65536
+
+function readLineAfter(fd, size, offset) {
+  let pos = offset
+  let text = ''
+  let skippedPartial = offset === 0
+  let readTotal = 0
+  while (pos < size && readTotal < MAX_PROBE_BYTES) {
+    const len = Math.min(size - pos, PROBE_CHUNK, MAX_PROBE_BYTES - readTotal)
+    const buf = Buffer.allocUnsafe(len)
+    const n = readSync(fd, buf, 0, len, pos)
+    if (n <= 0) break
+    pos += n
+    readTotal += n
+    text += buf.toString('utf8', 0, n)
+    if (!skippedPartial) {
+      const nl = text.indexOf('\n')
+      if (nl === -1) continue
+      text = text.slice(nl + 1)
+      skippedPartial = true
+    }
+    let idx
+    while ((idx = text.indexOf('\n')) !== -1) {
+      const line = text.slice(0, idx)
+      text = text.slice(idx + 1)
+      const parsed = parseLineCursor(line)
+      if (parsed) return parsed
+    }
+  }
+  if (skippedPartial && pos >= size && text) {
+    const parsed = parseLineCursor(text)
+    if (parsed) return parsed
+  }
+  return null
+}
+
+function readLastLine(fd, size) {
+  let tailLen = Math.min(size, PROBE_CHUNK)
+  while (tailLen <= Math.min(size, MAX_PROBE_BYTES)) {
+    const pos = size - tailLen
+    const buf = Buffer.allocUnsafe(tailLen)
+    const n = readSync(fd, buf, 0, tailLen, pos)
+    let text = buf.toString('utf8', 0, n)
+    if (pos > 0) {
+      const nl = text.indexOf('\n')
+      text = nl === -1 ? '' : text.slice(nl + 1)
+    }
+    const lines = text.split('\n')
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const parsed = parseLineCursor(lines[i])
+      if (parsed) return parsed
+    }
+    if (tailLen >= size || tailLen >= MAX_PROBE_BYTES) break
+    tailLen = Math.min(size, MAX_PROBE_BYTES, tailLen * 2)
+  }
+  return null
+}
+
 function fileBounds(filePath, size) {
   if (!size) return null
   const fd = openSync(filePath, 'r')
   try {
-    const headLen = Math.min(size, 8192)
-    const headBuf = Buffer.allocUnsafe(headLen)
-    readSync(fd, headBuf, 0, headLen, 0)
-    let first = null
-    for (const line of headBuf.toString('utf8').split('\n')) {
-      first = parseLineCursor(line)
-      if (first) break
-    }
-    const tailLen = Math.min(size, 8192)
-    const tailPos = Math.max(0, size - tailLen)
-    const tailBuf = tailPos === 0 ? headBuf.subarray(0, headLen) : Buffer.allocUnsafe(tailLen)
-    if (tailPos > 0) readSync(fd, tailBuf, 0, tailLen, tailPos)
-    const tailLines = tailBuf.toString('utf8').split('\n')
-    let last = null
-    for (let i = tailLines.length - 1; i >= 0; i--) {
-      last = parseLineCursor(tailLines[i])
-      if (last) break
-    }
+    const first = readLineAfter(fd, size, 0)
+    const last = readLastLine(fd, size)
     if (!first && !last) return null
     return { first: first ?? last, last: last ?? first }
   } finally {
     closeSync(fd)
   }
-}
-
-function readLineAfter(fd, size, offset) {
-  const len = Math.min(size - offset, 8192)
-  if (len <= 0) return null
-  const buf = Buffer.allocUnsafe(len)
-  readSync(fd, buf, 0, len, offset)
-  const text = buf.toString('utf8')
-  const start = offset === 0 ? 0 : text.indexOf('\n') + 1
-  if (offset > 0 && start === 0) return null
-  const lines = text.slice(start).split('\n')
-  for (const line of lines) {
-    const parsed = parseLineCursor(line)
-    if (parsed) return parsed
-  }
-  return null
 }
 
 function findCursorOffsets(fd, size, cursor) {
@@ -262,7 +289,7 @@ function readBoundedFile(filePath, size, budget, order, cursor) {
       const n = readSync(fd, buf, 0, size, 0)
       return { text: buf.toString('utf8', 0, n), bytesRead: n, partial: false }
     }
-    const slack = Math.min(4096, Math.floor(budget / 4))
+    const slack = Math.min(16384, Math.floor(budget / 4))
     let start, end
     if (cursor) {
       const { lo, hi } = findCursorOffsets(fd, size, cursor)
