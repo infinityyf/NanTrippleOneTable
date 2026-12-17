@@ -28,6 +28,8 @@ const api = (path) =>
 
 // A same-named artifact from a contributor is not a receipt. Only restore our own main runs.
 export async function previous(request) {
+  // Neither list position nor artifact ID indicates when the receipt was written.
+  const candidates = []
   for (let page = 1; ; page++) {
     const { artifacts } = await request('actions/artifacts?name=nan-feishu-v1&per_page=100&page=' + page)
     for (const a of artifacts) {
@@ -40,17 +42,23 @@ export async function previous(request) {
         !validId(source.id)
       )
         continue
-      const run = await request('actions/runs/' + source.id)
-      if (
-        run.path === '.github/workflows/feishu.yml' &&
-        run.head_branch === 'main' &&
-        run.head_repository?.id === 1495223160 &&
-        ['schedule', 'workflow_run'].includes(run.event)
-      )
-        return source.id
+      const created = Date.parse(a.created_at)
+      if (Number.isFinite(created)) candidates.push({ id: source.id, created })
     }
-    if (artifacts.length < 100) return null
+    if (artifacts.length < 100) break
   }
+  candidates.sort((a, b) => b.created - a.created || b.id - a.id)
+  for (const { id } of candidates) {
+    const run = await request('actions/runs/' + id)
+    if (
+      run.path === '.github/workflows/feishu.yml' &&
+      run.head_branch === 'main' &&
+      run.head_repository?.id === 1495223160 &&
+      ['schedule', 'workflow_run'].includes(run.event)
+    )
+      return id
+  }
+  return null
 }
 
 export function signedCard(notice, secret, now) {
