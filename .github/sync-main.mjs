@@ -3,7 +3,7 @@ import { appendFileSync } from 'node:fs'
 import { setTimeout as pause } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { api, repo, reviewBlocked, str } from './publish-policy.mjs'
-import { authorForSync } from './trusted-review.mjs'
+import { authorForSync, syncApp } from './trusted-review.mjs'
 
 const sha = (s) => /^[a-f0-9]{40}$/.test(s)
 const eligible = (p) =>
@@ -69,6 +69,27 @@ export function mergeTree(base, head, ancestor, number) {
   const result = str('merge-tree', '--write-tree', '--merge-base=' + ancestor, head, base)
   if (!sha(result)) throw Error('No clean merge tree')
   return result
+}
+
+// Use the read-only workflow token for every lookup. Only the atomic update
+// of the selected pull request may use the App installation token.
+export function syncClient(number, env, request = api) {
+  const { SYNC_TOKEN: token, SYNC_APP: slug, SYNC_INSTALLATION: installation } = env
+  if (
+    !Number.isSafeInteger(number) ||
+    number < 1 ||
+    slug !== syncApp ||
+    installation !== '193938195' ||
+    !token?.trim() ||
+    token === env.GH_TOKEN
+  )
+    throw Error('Invalid nan-pr-sync installation or token')
+  return (path, method = 'GET', body) => {
+    if (method === 'GET') return request(path)
+    if (method !== 'PUT' || path !== 'pulls/' + number + '/update-branch' || !sha(body?.expected_head_sha))
+      throw Error('Unexpected sync operation')
+    return request(path, method, { expected_head_sha: body.expected_head_sha }, token)
+  }
 }
 
 export async function synchronize(number, base, request = api, sleep = pause, recompute = mergeTree) {
@@ -147,10 +168,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const ids = await targets(api, env.GITHUB_SHA, env.FINISHED_PR)
     appendFileSync(env.GITHUB_OUTPUT, 'pulls=' + JSON.stringify(ids) + '\n')
   } else {
-    const result = await synchronize(Number(env.PR_NUMBER), env.GITHUB_SHA)
+    const number = Number(env.PR_NUMBER)
+    const client = syncClient(number, env)
+    delete env.SYNC_TOKEN
+    const result = await synchronize(number, env.GITHUB_SHA, client)
     console.log('#' + env.PR_NUMBER, result)
-    const synced = /^(?:sync|unverified)-[1-9][0-9]*-([a-f0-9]{40})$/.exec(result)
-    if (synced) appendFileSync(env.GITHUB_OUTPUT, 'updated=' + synced[1] + '\n')
     if (result.startsWith('sync-')) appendFileSync(env.GITHUB_OUTPUT, 'proof=' + result + '\n')
   }
 }

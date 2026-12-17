@@ -11,10 +11,10 @@ export const str = (...args) =>
   git(...args)
     .toString()
     .trim()
-export const api = async (path, method = 'GET', body) => {
+export const api = async (path, method = 'GET', body, token = process.env.GH_TOKEN) => {
   const r = await fetch('https://api.github.com/repos/' + repo + '/' + path, {
     method,
-    headers: { Authorization: 'Bearer ' + process.env.GH_TOKEN, 'Content-Type': 'application/json' },
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     redirect: 'error',
     signal: AbortSignal.timeout(25000),

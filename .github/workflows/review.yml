@@ -7,7 +7,7 @@ on:
     inputs:
       sync:
         type: string
-        description: 'Resume a synchronized PR after CI approval (PR number:full head SHA)'
+        description: 'Recheck a synchronized PR against its actual CI (PR number:full head SHA)'
         required: true
   workflow_run:
     workflows: [Platform, Member review]
