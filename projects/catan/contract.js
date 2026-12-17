@@ -1,0 +1,77 @@
+import { z } from 'zod'
+const n = z.int().min(0),
+  seat = z.int().min(1).max(12),
+  res = n.max(4)
+const stack = z.array(n.max(24)).length(5)
+const act = (type, fields = {}) => z.strictObject({ type: z.literal(type), ...fields })
+export const action = z.discriminatedUnion('type', [
+  act('start', { mode: z.enum(['random', 'fixed']), first: seat.optional() }),
+  act('roll'),
+  act('end'),
+  act('buy'),
+  act('build', { kind: z.enum(['road', 'city', 'settlement']), at: n.max(108) }),
+  act('bank', { give: res, take: res }),
+  act('offer', { to: n.max(12), give: stack, take: stack }),
+  act('answer', { id: n, accept: z.boolean() }),
+  act('discard', { cards: stack }),
+  act('robber', { at: n.max(29) }),
+  act('steal', { from: seat }),
+  act('knight'),
+  act('roads'),
+  act('finishRoads'),
+  act('monopoly', { resource: res }),
+  act('plenty', { cards: stack }),
+])
+const list = z.array(n)
+const offer = z.strictObject({ from: seat, to: n, id: n, give: stack, take: stack, declined: list })
+const publicPlayer = z.strictObject({
+  seat,
+  color: n,
+  army: n,
+  length: n,
+  count: n,
+  backs: n,
+  points: n,
+  revealed: list.optional(),
+})
+const mine = z.strictObject({
+  hand: stack,
+  dev: list,
+  fresh: list,
+  points: n,
+  discard: n,
+  notice: z.string(),
+})
+export const view = z.strictObject({
+  players: z.array(publicPlayer).min(3).max(6),
+  turn: n,
+  main: n,
+  second: n,
+  round: n,
+  mode: z.enum(['fixed', 'random']),
+  winner: n,
+  phase: z.enum(['map', 'village', 'link', 'roll', 'action', 'discard', 'robber', 'steal', 'free', 'done']),
+  land: list,
+  numbers: list,
+  robber: n,
+  ports: z.array(z.strictObject({ edge: n, kind: n })),
+  houses: z.array(z.int()),
+  cities: z.array(z.boolean()),
+  roads: list,
+  inactive: z.int(),
+  bank: stack,
+  deck: n,
+  army: n,
+  longest: n,
+  roll: list,
+  played: z.boolean(),
+  free: n,
+  mayStop: z.boolean(),
+  anchor: z.int(),
+  remaining: n,
+  history: z.array(z.string()).max(36),
+  offers: z.array(offer),
+  payouts: z.array(z.strictObject({ seat, cards: stack })),
+  event: n,
+  mine: mine.nullable(),
+})
