@@ -31,7 +31,8 @@ function canonical(data) {
 
 export function startMatch({ db, room, now, compute, notify }) {
   ensure(room.game, 'NO_GAME', '请先选择游戏')
-  const game = release(db, room.game, room.version, true)
+  const version = db.one('SELECT version FROM releases WHERE game=? AND active=1', room.game)?.version
+  const game = release(db, room.game, version ?? room.version, true)
   const players = db.all(
     'SELECT uid,seat FROM members WHERE room=? AND seat IS NOT NULL ORDER BY seat',
     room.id,
@@ -46,6 +47,13 @@ export function startMatch({ db, room, now, compute, notify }) {
     'PLAYER_COUNT',
     '请检查入座人数',
   )
+  if (game.version !== room.version) {
+    ensure(seats.every(seat => seat <= game.maxPlayers), 'BAD_SEAT', '新版本需要重新选座')
+    // Only touch the room when its next match actually starts. Trigger 007
+    // clears room_bots on version writes, so restore compatible seats atomically.
+    db.run('UPDATE rooms SET version=? WHERE id=?', game.version, room.id)
+    for (const seat of bots) db.run('INSERT INTO room_bots(room,seat) VALUES(?,?)', room.id, seat)
+  }
   const id = uid()
   const hostSeat = players.find((p) => p.uid === room.host)?.seat ?? null
   const { state, views, voice } = compute(game, { op: 'setup', seats, hostSeat, ...(game.bot ? { bots } : {}) })

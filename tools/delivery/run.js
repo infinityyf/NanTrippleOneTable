@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { availableParallelism, loadavg } from 'node:os'
 import { bundlePrefix } from '../../server/catalog.js'
 import { openStore } from '../../server/db.js'
 import { createLogger } from '../../server/logger.js'
@@ -47,6 +48,10 @@ async function get(url, limit = 1048576) {
     })
     throw Object.assign(Error('Download failed'), { code: 'NETWORK' })
   }
+}
+// Only the delivery worker samples load, never an active match or socket.
+function overloaded() {
+  return loadavg()[0] > availableParallelism() * 1.25 || process.availableMemory() < 128 * 1024 * 1024
 }
 async function healthy(id, version, bundleId) {
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -98,6 +103,7 @@ try {
       manual.snapshot,
       {
         healthy,
+        overloaded,
         certificate: NAN_CERT_QUEUE ? certificate : null,
         download: manual.download,
         automatic: auto?.snapshot,

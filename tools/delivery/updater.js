@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, mkdtempSync, existsSync, rmSync, copyFileS
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileKey, validatePack } from '../../sdk/resource-pack.mjs'
-import { plan, switchIdle, scheduleGame, siteMaintenance, cancelGamePlan } from '../../server/operations.js'
+import { plan, switchApproved, siteMaintenance, cancelGamePlan } from '../../server/operations.js'
 import { installSigned, packet, bind } from '../../server/packages.js'
 import { verifyRelease } from '../../server/preflight.js'
 import { ensure, hash } from '../../server/security.js'
@@ -67,10 +67,10 @@ export function due(db, now = Date.now()) {
       )
       .map((x) => x.game),
   )
-  for (const { game, state } of db.all('SELECT game,state FROM delivery_jobs WHERE retry<=?', now)) {
+  for (const { game, state, detail } of db.all('SELECT game,state,detail FROM delivery_jobs WHERE retry<=?', now)) {
     if (state === 'waiting') {
       const p = plan(db, game)
-      if (p.rooms || p.matches) continue
+      if (p.matches || (detail !== 'SAVE_OVERLAP' && p.rooms)) continue
     }
     ids.add(game)
   }
@@ -180,17 +180,7 @@ async function finish(db, g, io, result) {
   if (g.previous) {
     try {
       const old = await io.verify(db, g.id, g.previous)
-      switchIdle(
-        db,
-        g.id,
-        {
-          version: g.previous,
-          revision: result.revision,
-          request: 'auto-' + g.generation + '-back',
-          rollback: true,
-        },
-        () => job(db, g, 'rolled-back', 'POST_CHECK'),
-      )
+      switchApproved(db, g, result.revision, () => job(db, g, 'rolled-back', 'POST_CHECK'))
       if (!(await io.healthy(g.id, g.previous, old.bundleId))) job(db, g, 'manual', 'ROLLBACK_HEALTH')
       return
     } catch (e) {
@@ -235,11 +225,11 @@ async function one(db, g, io) {
     'STALE_DEPLOYMENT',
     '需重新审批',
   )
+  if (io.overloaded?.()) return job(db, g, 'retry', 'LOCAL_LOAD', minute)
   job(db, g, 'staging', '', 5 * minute)
   await stage(db, g, io.download)
   const p = plan(db, id)
   const busy = p.rooms || p.matches
-  const canDrain = io.poll === true && g.policy === 'scheduled' && g.previous
   if (busy && g.policy !== 'scheduled') return job(db, g, 'waiting', 'ROOMS_PENDING', minute)
   try {
     await io.verify(db, id, g.version)
@@ -250,13 +240,8 @@ async function one(db, g, io) {
   }
   ensure(!g.previous || (await io.healthy(id, g.previous)), 'PRE_CHECK', '现网健康检查失败')
   ensure(g.expires > Date.now(), 'EXPIRED', '授权过期')
-  if (busy && !canDrain) return job(db, g, 'waiting', 'ROOMS_PENDING', minute)
-  const still = busy && plan(db, id)
-  if (still && (still.rooms || still.matches) && canDrain) {
-    scheduleGame(db, g)
-    return job(db, g, 'draining', 'NOTICE_600S', 10 * minute)
-  }
-  const result = switchIdle(db, id, { version: g.version, revision: g.revision, request }, () =>
+  if (io.overloaded?.()) return job(db, g, 'retry', 'LOCAL_LOAD', minute)
+  const result = switchApproved(db, g, null, () =>
     job(db, g, 'checking', '', minute),
   )
   return finish(db, g, io, result)
@@ -307,7 +292,7 @@ async function runSynchronize(db, snapshot, io, only = null) {
       const code = String(e.code || 'INVALID')
         .replace(/[^A-Z0-9_]/g, '')
         .slice(0, 50)
-      if (code === 'ROOMS_PENDING') job(db, g, 'waiting', code, minute)
+      if (code === 'ROOMS_PENDING' || code === 'SAVE_OVERLAP') job(db, g, 'waiting', code, minute)
       else if (code !== 'OLD_TARGET')
         job(
           db,
