@@ -79,9 +79,19 @@ function arrow(c,W,H,cx,cy,to,label,color){
   box(c,x-57,y-13,114,26,ink)
   text(c,x,y+4,label,12,color,'center')
 }
+function bearing(c,x,y,from,to,label,color){
+  const a=Math.atan2(to[1]-from.z,to[0]-from.x)
+  box(c,x-66,y-12,132,24,ink)
+  text(c,x+9,y+4,label,12,color,'center')
+  c.save();c.translate(x-53,y);c.rotate(a)
+  c.fillStyle=color;c.beginPath();c.moveTo(7,0);c.lineTo(-5,-6);c.lineTo(-2,0);c.lineTo(-5,6);c.fill()
+  c.restore()
+}
 import {paintEffects} from './effects.js'
-export function hud(c,v,projection,p,me,target,dialog,fx){
+export function hud(c,v,projection,p,me,target,dialog,fx,insets){
   const d=v.data,{screen,unit}=projection,W=innerWidth,H=innerHeight
+  const compact=!!insets,narrow=W<560
+  const left=insets?.left||0,top=insets?.top||0,right=insets?.right||0
   c.clearRect(0,0,W,H)
   const region=d.map,map=getMap(region),{huts,exits,landmarks,radio}=map
   const seconds=Math.ceil(d.left/1000)
@@ -99,22 +109,47 @@ export function hud(c,v,projection,p,me,target,dialog,fx){
     const a=(d.me.sound-4)*Math.PI/4
     text(c,W/2+Math.sin(a)*131,H/2-Math.cos(a)*131,'脚步',13,gold,'center')
   }
-  box(c,15,15,210,53,ink,7)
-  text(c,29,39,zones[region][2],17);text(c,210,41,time,20,seconds<90?red:gold,'right')
-  text(c,29,57,d.online.includes(region)?map.danger[2][2]+'已解锁 · 可撤离':'接通 '+zones[region][6]+' 或前往撤离点',11,mint)
+  if(compact){
+    const x=left+8,y=top+8,live=me?.mode==='live'
+    box(c,x,y,158,live?70:27,ink,8)
+    text(c,x+10,y+18,zones[region][2],13)
+    text(c,x+148,y+18,time,14,seconds<90?red:gold,'right')
+    if(live){
+      const bar=(dy,name,value,max,color)=>{
+        text(c,x+10,y+dy,name,11,color)
+        box(c,x+39,y+dy-8,75,6,'#41524c')
+        box(c,x+39,y+dy-8,75*value/max,6,color)
+        text(c,x+148,y+dy,Math.ceil(value),12,color,'right')
+      }
+      bar(39,'生命',me.hp,me.max,me.hp<40?red:mint)
+      bar(59,'体力',d.me.stamina,100,gold)
+    }
+  }else{
+    box(c,15,15,210,53,ink,7)
+    text(c,29,39,zones[region][2],17);text(c,210,41,time,20,seconds<90?red:gold,'right')
+    text(c,29,57,d.online.includes(region)?map.danger[2][2]+'已解锁 · 可撤离':'接通 '+zones[region][6]+' 或前往撤离点',11,mint)
+  }
   let row=0
   for(const t of d.people){
     if(t.seat===me?.seat)continue
-    const y=78+row++*29
-    box(c,15,y,175,25,ink)
-    text(c,25,y+17,v.players.find(a=>a.seat===t.seat)?.name?.slice(0,9)||'队员',13)
-    text(c,180,y+17,({down:'待救援',out:'已撤离',lost:'已失联'})[t.mode]||t.hp+' HP',12,t.mode==='down'?red:mint,'right')
+    const y=compact?top+(narrow?131:82)+row*21:78+row*29
+    const x=compact?left+8:15
+    row++
+    box(c,x,y,compact?140:175,compact?19:25,ink)
+    text(c,x+8,y+(compact?14:17),v.players.find(a=>a.seat===t.seat)?.name?.slice(0,compact?6:9)||'队员',compact?11:13)
+    text(c,x+(compact?132:165),y+(compact?14:17),({down:'待救援',out:'已撤离',lost:'已失联'})[t.mode]||t.hp+' HP',12,t.mode==='down'?red:mint,'right')
     if(t.mode==='live'||t.mode==='down'){
       const [x,z]=screen(t.x,t.z,2.34)
       text(c,x,z,'▼ '+t.seat+'P',15,mint,'center')
     }
   }
   const X=W-99,Y=99
+  if(compact){
+    c.save()
+    const radius=narrow?Math.min(52,W*.14):Math.min(56,H*.135)
+    c.translate(W-right-radius-10,top+radius+10)
+    c.scale(radius/78,radius/78);c.translate(-X,-Y)
+  }
   c.save();c.beginPath();c.arc(X,Y,78,0,Math.PI*2);c.clip()
   box(c,X-80,Y-80,160,160,'#243631e8')
   const radar=(x,z)=>[X+(x-p.x)*2.46,Y+(z-p.z)*2.46]
@@ -127,12 +162,20 @@ export function hud(c,v,projection,p,me,target,dialog,fx){
   for(const e of d.enemies)dot(c,...radar(e.x,e.z),e.boss>=0?5:3,e.boss>=0?gold:red)
   for(const t of d.people)if(t.mode==='live')dot(c,...radar(t.x,t.z),4,t.seat===me?.seat?'#fff':mint)
   if(target)dot(c,...radar(...target),4,gold)
-  c.restore();c.strokeStyle='#e2d29e';c.lineWidth=2;c.stroke()
+  c.restore();c.beginPath();c.arc(X,Y,78,0,Math.PI*2);c.strokeStyle='#e2d29e';c.lineWidth=2;c.stroke()
   text(c,X,Y-60,'N',13,warm,'center')
+  if(compact)c.restore()
   const closest=exits.reduce((a,b)=>near(p,a)<near(p,b)?a:b)
   const goal=exits.includes(target)?target:closest
-  arrow(c,W,H,W/2,H/2,screen(goal[0],goal[1]),goal[2]+' · '+Math.round(near(p,goal))+' m',mint)
-  if(target&&target!==goal)arrow(c,W,H,W/2,H/2,screen(target[0],target[1]),'标记 · '+Math.round(near(p,target))+' m',gold)
+  const marked=target&&target!==goal
+  function route(to,name,color,second){
+    const label=name+' · '+Math.round(near(p,to))+' m'
+    if(!compact)return arrow(c,W,H,W/2,H/2,screen(to[0],to[1]),label,color)
+    const x=narrow?W-right-74:W/2+(marked?(second?68:-68):0)
+    bearing(c,x,top+(narrow?(second?169:142):69),p,to,label,color)
+  }
+  route(goal,goal[2],mint,false)
+  if(marked)route(target,'标记',gold,true)
   for(const [x,z,title] of landmarks)if(near(p,[x,z])<12){
     const [a,b]=screen(x,z,2.8)
     if(Math.abs(a-W/2)>75||Math.abs(b-H/2)>85){box(c,a-47,b-15,94,22,'#2d3326bd');text(c,a,b,title,12,warm,'center')}
@@ -156,7 +199,12 @@ export function hud(c,v,projection,p,me,target,dialog,fx){
     }
   }
   const hot=map.risk(p.x,p.z)
-  if(W>685&&(seenBoss||hot>=0)){
+  if(compact&&(seenBoss||hot>=0)){
+    const e=seenBoss,y=top+(narrow?199:84)
+    const title=e?leaders[e.boss].name+' · '+(e.move?moves[e.move][0]:e.hp+' / '+e.max):'高危 · '+map.danger[hot][2]
+    box(c,W/2-86,y,172,25,ink)
+    text(c,W/2,y+17,title,12,gold,'center')
+  }else if(W>685&&(seenBoss||hot>=0)){
     const e=seenBoss,b=e&&leaders[e.boss],x=W/2
     box(c,x-157,16,314,e?65:37,ink)
     const title=e?crews[e.crew].name+'  /  '+b.name+'　'+(e.phase===2?'第二阶段':'首领'):'高危区域　/　'+map.danger[hot][2]
@@ -167,8 +215,9 @@ export function hud(c,v,projection,p,me,target,dialog,fx){
       text(c,x+140,71,e.hp+' / '+e.max,11,warm,'right')
     }
   }
-  const a=interaction(d,me)
-  if(me?.mode==='live'){
+  if(me?.mode==='live'&&v.canAct){
+    if(compact)return
+    const a=interaction(d,me)
     const k=d.me.kit
     box(c,16,H-117,260,101,ink,8)
     text(c,31,H-91,me.hp+' / '+me.max+'　生命',16)

@@ -1,9 +1,24 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>雾汀行动</title><link rel="stylesheet" href="./game.css"></head>
 <body><canvas id="scene"></canvas><canvas id="hud"></canvas>
 <canvas id="sight" aria-hidden="true" hidden></canvas>
-<main id="ui"></main><div id="dialog"></div>
+<main id="ui"></main>
+<div id="controls" hidden>
+  <div id="walk" class="stick" aria-label="移动，推远奔跑"><b>移动</b></div>
+  <div id="shoot" class="stick" aria-label="拖动瞄准射击"><b>开火</b></div>
+  <button id="use" data-action="interact" hidden></button>
+  <div class="belt">
+    <button data-action="primary">主</button>
+    <button data-action="secondary">副</button>
+    <button data-action="refill"><span></span><strong></strong></button>
+    <button data-action="heal">急救 <strong></strong></button>
+    <button data-action="cell">弹药 <strong></strong></button>
+    <button data-action="gel">凝胶 <strong></strong></button>
+    <button data-action="dash">闪避</button>
+  </div>
+</div>
+<div id="dialog"></div>
 <output id="toast" role="status"></output><div id="network"></div>
 <aside id="tip"></aside><div id="loading"><img src="nan-asset:boot/cover.webp" width="360" height="216" alt="雾汀行动"><span>正在连接南桌游社…</span></div>
 <script type="module" src="./client.js"></script></body></html>

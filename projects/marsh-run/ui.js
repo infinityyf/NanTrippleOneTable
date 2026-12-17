@@ -137,6 +137,7 @@ export function paintIcons(node){
 export function tooltip(){
   const tip=$('#tip')
   window.addEventListener('pointermove',e=>{
+    if(e.pointerType==='touch'){tip.textContent='';return}
     const el=e.target.closest('[data-item]')
     if(!el){tip.textContent='';return}
     const id=+el.dataset.item,[name,type,value,w,desc]=items[id],r=rarity(id)
@@ -147,7 +148,7 @@ export function tooltip(){
     tip.style.top=Math.max(0,Math.min(innerHeight-tip.offsetHeight-5,rect.top))+'px'
   })
 }
-export function dockUI(v,profile,tab,mode,sell,filter,busy){
+export function dockUI(v,profile,tab,mode,sell,filter,busy,touch=false){
   const k=profile.kit,ready=mode==='ready',allow=v.canAct&&!ready&&!busy
   const tabs=['配装','仓库','商店','工坊','委托','选图']
   const map=v.data.map,area=region(map),leader=v.data.people[0],captain=leader.seat===v.me.seat,locked=leader.mode==='ready'
@@ -162,7 +163,7 @@ export function dockUI(v,profile,tab,mode,sell,filter,busy){
       area.bosses.map(b=>list(130+b.id,b.name+' · '+b.site+'<br>'+moves[b.first][0]+' / 半血后增加'+moves[b.second][0],'map','路线')).join(''))
   }
   if(tab===0){
-    sections.push('<div class="line label"><b>出发装备</b><small>点选卸下 · 仓库右键装副武器</small></div><div class="grid gear">'+
+    sections.push('<div class="line label"><b>出发装备</b><small>点选卸下 · '+(touch?'点仓库武器选主副位':'仓库右键装副武器')+'</small></div><div class="grid gear">'+
       gear.map((id,j)=>cell(id,'unequip:'+['tool','second','helmet','vest','visor','headset','pack','badge'][j],id==null?['主武器','副武器','头部','身体','眼部','耳机','背包','配饰'][j]:items[id][0],allow)).join('')+'</div>')
   }
   if(tab<=1){
