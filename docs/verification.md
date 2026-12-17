@@ -1,5 +1,11 @@
 # 本地验收
 
+## 大厅和对局重连
+
+运行 `npm run build` 后执行 `node --test tests/connection.test.js` 和 `node tests/reconnect-browser.js`。前者模拟延迟、补发、冻结、静默断线、握手无响应及浏览器离线。后者在独立内存库启动大厅与双人回合制测试游戏，用本机 Chrome 给心跳回复增加 4.1 秒延迟，确认切回前台保留原连接。模拟大厅断网及状态请求失败，核对顶栏提示、自动重试和内容位置。随后中断对局推送，确认 HTTP 补读持续同步。再中断补读，检查 SDK 离线通知和手机棋盘位置，恢复后原席操作一次只生效一次。
+
+运行 `node tests/latency-browser.js 250 turn 3 --stall` 和 `node tests/latency-browser.js 250 clock 3 --stall`，分别检查回合制与实时对局的四席和旁观者。运行 `node tests/visibility-browser.js` 检查正常切换标签和浏览器冻结后的恢复。
+
 ## 手机浏览器启动
 
 运行 `npm run build` 后执行 `node --test tests/mobile-loading.test.js` 和 `node tests/mobile-loading-browser.js`。前者覆盖缺少取消接口、响应体超时和取消旧请求。后者使用本机 Chrome、390 × 844 视口和内存数据库，分别模拟网络方法缺失、会话存储被禁用和空间不足，检查能进入大厅、打开登录框、重试和手动接管座位。实际手机仍需在对应系统浏览器复测。

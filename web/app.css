@@ -486,6 +486,12 @@ em {
 .presence.is-online {
   color: var(--lime);
 }
+.network-hint {
+  color: #ffca8a;
+}
+.match-title .network-hint {
+  display: none;
+}
 .presence::before {
   content: '';
   display: inline-block;
@@ -938,6 +944,8 @@ iframe {
  .play header{gap:6px;padding:6px 8px}
  .play header button {font-size:12px;padding:7px}
  .play header>span {display:none}
+ .match-title .network-hint {display:inline}
+ .match-title .network-hint + .game-version {display:none}
  .play .table-people svg {display:none}
  .play article {padding:18px}
  .play .person{gap:8px}
