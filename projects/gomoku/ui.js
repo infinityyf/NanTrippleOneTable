@@ -16,7 +16,6 @@ const symbols = {
   draw: 'M4 5h16v14H4zM8 10h8M8 14h8',
   resign: 'M5 22V4c5-5 9 5 15 0v10c-6 5-10-5-15 0',
   record: 'M3 4q5-2 9 1 4-3 9-1v16q-5-2-9 1-4-3-9-1zM12 5v16',
-  chat: 'M8 19H6l-3 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H8M8 9h8M8 13h5',
   options: 'M3 6h4m4 0h10M3 18h10m4 0h4M9 3v6m6 6v6M3 12h18',
   bot: 'M12 2v4M4 6h16v13H4zM8 11v1m8-1v1M10 16h4M2 10v5m20-5v5',
   planet: 'M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M5 12C-2 17-1 21 13 14S24 3 18 6',

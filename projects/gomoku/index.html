@@ -30,18 +30,19 @@
         <button id="next" aria-label="下一手">下一手</button>
         <button id="live" class="primary">返回</button>
       </div>
+      <aside id="talk" aria-labelledby="topic">
+        <h2 id="topic">棋桌聊天<small>本局公开</small></h2>
+        <div id="messages" role="log" aria-label="最近 30 条公开消息"></div>
+        <div class="send">
+          <input placeholder="说点什么…" aria-label="聊天内容" maxlength="120" autocomplete="off" enterkeyhint="send" disabled>
+          <button class="primary" disabled>发送</button>
+        </div>
+      </aside>
     </section>
   </main>
   <dialog id="panel" aria-labelledby="title">
     <div class="top"><h2 id="title"></h2><button aria-label="关闭" class="close">×</button></div>
     <section id="content"></section>
-  </dialog>
-  <dialog id="talk" aria-labelledby="topic">
-    <div class="top"><h2 id="topic">棋桌聊天</h2><button aria-label="关闭" class="close">×</button></div>
-    <p>本局公开，旁观者可见最近 30 条。</p>
-    <div id="messages" role="log"></div>
-    <div class="send"><input placeholder="说点什么…" aria-label="聊天内容" maxlength="120" autocomplete="off" required><button class="primary">发送</button></div>
-    <output id="chat-note"></output>
   </dialog>
   <output id="toast" hidden></output>
   <script type="module" src="./client.js"></script>
