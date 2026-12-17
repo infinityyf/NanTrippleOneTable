@@ -33,8 +33,8 @@ const names = (s) =>
       : Object.keys(s.properties ?? {})
           .map((k) => k + (s.required?.includes(k) ? '' : '?'))
           .join(', ') || '无'
-const content = (ref) => ({ 'application/json': { schema: { $ref: '#/components/schemas/' + ref } } })
-for (const [op, { summary, input, output, access, method }] of Object.entries(api)) {
+const content = (ref, media = 'application/json') => ({ [media]: { schema: { $ref: '#/components/schemas/' + ref } } })
+for (const [op, { summary, input, output, access, method, media }] of Object.entries(api)) {
   const name = op.replaceAll('/', '_')
   schemas[name + 'Request'] = input
   schemas[name + 'Response'] = output
@@ -49,7 +49,7 @@ for (const [op, { summary, input, output, access, method }] of Object.entries(ap
         : access === 'optional'
           ? [{ session: [] }, {}]
           : [{ session: [] }],
-      ...(method === 'POST' ? { requestBody: { required: true, content: content(name + 'Request') } } : {}),
+      ...(method === 'POST' ? { requestBody: { required: true, content: content(name + 'Request', media) } } : {}),
       responses: {
         200: { description: '成功', content: content(name + 'Response') },
         default: { description: '请求失败，参见 error.code', content: content('Error') },

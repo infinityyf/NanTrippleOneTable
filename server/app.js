@@ -21,6 +21,7 @@ import { SWEEP_MS } from './rooms.js'
 import { bundlePrefix, templates } from './catalog.js'
 import { createRuntime } from './runtime.js'
 import { realtime } from './realtime.js'
+import { feedbackInbox } from './feedback.js'
 import { voiceRelay } from './voice.js'
 import { scheduleBots } from './bots.js'
 
@@ -212,6 +213,7 @@ export function platform({
   delivery = process.env.NAN_DELIVERY === '1',
   runtime,
   logger: injectedLogger,
+  feedback,
   logs = {},
   voice = {
     daily: Number(process.env.NAN_VOICE_DAY_MIB ?? 100),
@@ -282,6 +284,7 @@ export function platform({
     },
   })
   const audio = voiceRelay(db, voice, limit, logger)
+  const inbox = feedback?.path ? feedbackInbox(db, feedback) : null
   const clients = new Map()
   const online = (u) => !!clients.get(u)?.size
   let roomsChanged = false, lastCounts
@@ -418,7 +421,8 @@ export function platform({
     const assets = shell.active
     if (pathname === '/' || isPlay){
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'})
-      return res.end(isPlay ? logic.page(pathname.slice(6)) : lobbyDocument(db, assets.html, logic.latest.onlineGames))
+      const html = isPlay ? logic.page(pathname.slice(6)) : lobbyDocument(db, assets.html, logic.latest.onlineGames)
+      return res.end(inbox ? html.replace('</head>', '<meta name="nan-feedback" content="1"></head>') : html)
     }
     const file = assets.files.get(pathname) ?? (pathname.startsWith('/static/') && await shell.old(pathname))
     if(file){
@@ -566,6 +570,16 @@ export function platform({
       ensure(principal(db, key), 'UNAUTHORIZED', '请先登录', 401)
     limit('network:' + ip, 6000)
     if (['login', 'register'].includes(op)) limit('auth:' + ip, 30)
+    if (op === 'feedback' || op === 'feedback/images') {
+      const user = principal(db, key)
+      ensure(user, 'UNAUTHORIZED', '请先登录', 401)
+      ctx.user = user
+      ensure(inbox, 'FEEDBACK_DISABLED', '本站暂未开放反馈', 503)
+      limit('feedback:network:' + ip, 90)
+      limit('feedback:user:' + user, 8)
+      const result = await inbox.accept(req, user, key, op)
+      return json(res, 200, spec.output.parse(result))
+    }
     const b = spec.input.parse(mutation ? await readBody(req, op === 'logs/client' ? 8192 : 32768) : {})
     const user = principal(db, key)
     ctx.user = user
@@ -908,6 +922,7 @@ export function platform({
       )
       await stopBots()
       await live.close()
+      await inbox?.close()
       logger.close()
       db.db.close()
     },

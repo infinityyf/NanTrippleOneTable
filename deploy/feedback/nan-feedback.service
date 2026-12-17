@@ -1,0 +1,31 @@
+[Unit]
+Description=NanTrippleOne private feedback archiver
+After=network-online.target
+ConditionPathExists=/etc/nan-feedback/feishu.env
+
+[Service]
+Type=simple
+User=nanfeedback
+Group=nanfeedback
+WorkingDirectory=/opt/nan-feedback
+EnvironmentFile=/etc/nan-feedback/feishu.env
+EnvironmentFile=/etc/nan-feedback/budget.env
+ExecStart=/usr/bin/node deploy/feedback/service.mjs
+Restart=on-failure
+RestartSec=30
+UMask=0007
+CPUQuota=25%
+Nice=10
+MemoryMax=192M
+TasksMax=32
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/nan-feedback
+InaccessiblePaths=-/var/lib/nan-table -/var/backups/nan-table -/opt/nan-table -/etc/nan-feishu-deploy -/etc/nan-feedback
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

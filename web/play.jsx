@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import {useTable} from './people.jsx'
+import { Feedback } from './feedback.jsx'
 import { Voice } from './voice.jsx'
 import { call, fetchData, subscribe } from './api.js'
 import { tabStore } from './tab-store.js'
@@ -549,6 +550,7 @@ export function Play({ matchId }) {
           src={src}
         />
       )}
+      <Feedback matchId={matchId} game={view?.game} version={view?.version} />
     </main>
   )
 }

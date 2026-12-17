@@ -186,7 +186,22 @@ const clientLogItem = obj({
     .refine((v) => Object.keys(v).length <= 8, '最多 8 个附加字段')
     .optional(),
 })
+const feedback = obj({
+  commandId: z.uuidv4(),
+  category: z.enum(['bug', 'performance', 'idea', 'other']),
+  text: str.trim().min(1).max(500).regex(/^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]+$/u),
+  matchId: id.optional(),
+  roomId: id.optional(),
+})
+const feedbackAck = obj({ number: str })
 export const api = {
+  feedback: spec('提交文字反馈，重复提交沿用原编号', feedback, feedbackAck),
+  'feedback/images': {
+    ...spec('提交反馈与一至两张 JPEG，每张不超过 256 KiB', feedback.extend({
+      pictures: z.array(str.meta({ format: 'binary', contentMediaType: 'image/jpeg' })).min(1).max(2),
+    }), feedbackAck),
+    media: 'multipart/form-data',
+  },
   'logs/query': spec(
     '按运维或游戏只读 Ed25519 签名分页查询脱敏服务日志',
     obj({

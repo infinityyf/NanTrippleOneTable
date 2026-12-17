@@ -7,6 +7,7 @@ import { seatChanges } from '../server/seating.js'
 import { Art } from './art.jsx'
 import { Play } from './play.jsx'
 import './app.css'
+import { Feedback } from './feedback.jsx'
 
 const legacyCovers = new Map(__COVER_URLS__)
 function GameCover({ game, counts, firstRow }) {
@@ -500,6 +501,8 @@ function App() {
           <Room key={roomId} {...common} />
         )}
       </main>
+      <Feedback key={me?.id || 'guest'} login={!me ? () => open('login') : null}
+        roomId={tab === 'room' ? roomId : undefined} game={tab === 'room' ? r?.game : undefined} />
       {modal && (
         <Modal
           close={close}

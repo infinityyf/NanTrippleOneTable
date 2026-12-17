@@ -20,7 +20,7 @@ export async function fetchData(url, read, { timeout = 6000, cancel, ...init } =
   }
 }
 
-async function readJSON(res) {
+export async function readJSON(res) {
   const value = await res.json()
   if (!res.ok) throw Object.assign(new Error(value.error.message), value.error)
   return value
