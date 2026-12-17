@@ -81,6 +81,10 @@ function buildQuery(opts, defaultOrder) {
   return query
 }
 
+export function buildTailQuery(baseQuery, cursor) {
+  return { ...baseQuery, order: 'asc', ...(cursor ? { cursor } : {}) }
+}
+
 function formatLine(entry, format) {
   if (format === 'jsonl') return JSON.stringify(entry)
   const time = new Date(entry.ts).toISOString().replace('T', ' ').replace('Z', '')
@@ -201,13 +205,13 @@ async function main() {
     const interval = Math.max(1000, Math.min(60000, Number(opts.interval) || 3000))
     let cursor = opts.cursor
     const baseQuery = buildQuery(opts, 'asc')
+    delete baseQuery.cursor
     if (role === 'game') delete baseQuery.gameId
     if (!cursor && baseQuery.since === undefined) baseQuery.since = Date.now() - 60000
     let stopped = false
     for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => (stopped = true))
     while (!stopped) {
-      const q = { ...baseQuery, order: 'asc', ...(cursor ? { cursor } : {}) }
-      if (cursor) delete q.since
+      const q = buildTailQuery(baseQuery, cursor)
       try {
         const result = await remoteQuery({ origin, keyPem, role, gameId, query: q })
         if (result.entries.length) emitEntries(result.entries, format, outPath)

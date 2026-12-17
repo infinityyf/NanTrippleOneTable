@@ -22,7 +22,7 @@ import { bind, installSigned, packet } from '../server/packages.js'
 import { transition } from '../server/operations.js'
 import { verifyRelease } from '../server/preflight.js'
 import { createGameLogger, createRuleLogger } from '../sdk/log.js'
-import { remoteQuery } from '../tools/logs.js'
+import { buildTailQuery, remoteQuery } from '../tools/logs.js'
 
 const pair = () => generateKeyPairSync('ed25519')
 const pubPem = (k) => k.publicKey.export({ format: 'pem', type: 'spki' })
@@ -678,6 +678,33 @@ test('分层 Ed25519 远程拉取、跨游戏隔离、客户端上报、动态 i
   )
   assert.equal(cliLocal.status, 0, cliLocal.stderr)
   assert.match(cliLocal.stdout, /beta_crash/)
+
+  // Tail loop preserves `since` across scan-budget catch-up cursors older than `since`
+  const tailDir = join(dir, 'tail-since')
+  const tailLogger = createLogger({ source: 'site', dir: tailDir, stdout: false })
+  for (let i = 0; i < 6; i++) {
+    tailLogger.info('system', 'old_evt_' + i, { ts: 1_700_000_000_000 + i * 1000 })
+  }
+  const sinceTs = 1_700_000_010_000
+  for (let i = 0; i < 3; i++) {
+    tailLogger.info('system', 'new_evt_' + i, { ts: sinceTs + i * 1000 })
+  }
+  const tailBase = { since: sinceTs, limit: 10 }
+  let tailCursor
+  const tailSeen = []
+  for (let round = 0; round < 6; round++) {
+    const q = buildTailQuery(tailBase, tailCursor)
+    assert.equal(q.since, sinceTs, 'tail 推进游标时必须保留 since 起始时间过滤')
+    const page = queryLogDir(tailDir, { ...q, maxScanLines: 2 })
+    tailSeen.push(...page.entries)
+    if (page.nextCursor && (page.entries.length || page.hasMore)) tailCursor = page.nextCursor
+    if (!page.hasMore) break
+  }
+  assert.deepEqual(
+    tailSeen.map((e) => e.event),
+    ['new_evt_0', 'new_evt_1', 'new_evt_2'],
+    '超过扫描预算分批追赶时不得输出早于 since 的历史日志',
+  )
 })
 
 test('子游戏通用 SDK（sdk/log.js）行为、去重限流、动态级别及 Starter 同步一致性', async (t) => {
