@@ -22,6 +22,16 @@ export function repositoryAuthor(pr, repo, permission) {
     !pr.labels.some((l) => l.name === 'manual-review')
   )
 }
+// A sync identity is never a trusted author or an independent reviewer.
+// Existing github-actions sync receipts remain verifiable after migration.
+export const syncApp = 'nan-table-pr-sync'
+export function isSyncActor(actor) {
+  return (
+    actor?.type === 'Bot' &&
+    ((actor.id === 370150436 && actor.login === syncApp + '[bot]') ||
+      (actor.id === actionsBot && actor.login === 'github-actions[bot]'))
+  )
+}
 export function verifiedAuthor(pr, run, repo, api) {
   return checkAuthor(pr, run, repo, api, pr.base.sha)
 }
@@ -35,13 +45,7 @@ async function checkAuthor(pr, run, repo, api, expectedParent) {
   if (!trustedAuthor(pr.user.id)) return false
   const permission = await api('collaborators/' + encodeURIComponent(pr.user.login) + '/permission')
   if (eligible(pr, run, repo, permission)) return true
-  if (
-    !matchingBuild(pr, run, repo, permission) ||
-    run.actor?.type !== 'Bot' ||
-    run.actor.id !== actionsBot ||
-    run.actor.login !== 'github-actions[bot]'
-  )
-    return false
+  if (!matchingBuild(pr, run, repo, permission) || !isSyncActor(run.actor)) return false
   // Never trust a bot by identity alone. Only our protected main sync can
   // certify that a reviewed author's head was updated with GitHub's exact merge tree.
   const name = 'sync-' + pr.number + '-' + pr.head.sha

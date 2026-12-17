@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { api, git, pullScope, repo, str } from './publish-policy.mjs'
 import { codexSignal } from './codex-review.mjs'
-import { actionsBot } from '../tools/delivery/trust.js'
+import { isSyncActor } from './trusted-review.mjs'
 
 export async function syncBuild(selector, base, request, pause = delay, attempts = 1) {
   const [, number, head] = /^([1-9][0-9]{0,9}):([a-f0-9]{40})$/.exec(selector || '') ?? []
@@ -34,9 +34,7 @@ export async function syncBuild(selector, base, request, pause = delay, attempts
         r.head_branch === pr.head.ref &&
         r.repository?.full_name === repo &&
         r.head_repository?.full_name === repo &&
-        r.actor?.id === actionsBot &&
-        r.actor.type === 'Bot' &&
-        r.actor.login === 'github-actions[bot]' &&
+        isSyncActor(r.actor) &&
         r.pull_requests?.length === 1 &&
         r.pull_requests[0].number === pr.number,
     )
