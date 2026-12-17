@@ -262,6 +262,17 @@ test('主线机器人同步先等待结果，同一阻塞不重发，新问题�
   assert.match(messages[5].title, /等待批准/)
   await scan('2', { ...run, actor: { ...app, id: 42 } }, 'Quota')
   assert.equal(messages.length, 7)
+  const failed = { ...run, actor: app, conclusion: 'failure', id: 101 }
+  await scan('3', failed, 'Quota')
+  await scan('4', { ...failed, id: 102 }, 'Quota')
+  await scan('4', { ...failed, id: 102 }, 'Quota')
+  await scan('4', { ...failed, id: 102, run_attempt: 2 }, 'Quota')
+  await scan('4', { ...failed, id: 103 }, 'Quota')
+  assert.equal(messages.length, 11)
+  assert.deepEqual(
+    messages.slice(7).map((item) => item.actions.at(-1)[1].split('/').at(-1)),
+    ['101', '102', '102', '103'],
+  )
   assert.doesNotMatch(JSON.stringify(state), /Quota|Redact tokens|demo\.js/)
 })
 test('开放 PR 的 CI 和审查接口独立降级，明细恢复后补发同一提交的完整结果', async () => {

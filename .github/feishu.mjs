@@ -281,11 +281,13 @@ export async function pullNotices(p, request, now) {
       ['查看审查', review.anchor ? url + review.anchor : url + '/files'],
     ]
     if (run) item.actions.push(['查看 CI', runLink(run.id)])
+    // Failed runs and rerun attempts are actionable even when the review did not change.
+    if (failed) item.key += '/failed/' + run.id + '/' + (run.run_attempt ?? 1)
     if (review.fingerprint) item.key += '/' + review.fingerprint
     if (review.blocked || review.passed) {
       item.group = digest('pr/' + p.number)
       item.syncKey = digest('pr/' + p.number + '/' + type + '/' + (review.fingerprint ?? 'clean'))
-      item.synced = synced && ((review.blocked && !!review.fingerprint) || type === 'passed')
+      item.synced = synced && !failed && ((type === 'review' && !!review.fingerprint) || type === 'passed')
     }
     if (review.passed)
       item.passKey = digest(
