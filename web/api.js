@@ -49,7 +49,7 @@ export function subscribe(refresh, connection, matchId) {
     backoff = 400,
     seq = 0
   let opened = 0,
-    ping = 0,
+    probe,
     lastProbe = 0,
     rtt = 0,
     lastPoll = Date.now(),
@@ -65,23 +65,28 @@ export function subscribe(refresh, connection, matchId) {
     lastPoll = Date.now()
     refresh(resume ? { type: 'resume' } : undefined)
   }
-  let probeTimer,
-    lastResume = -Infinity
+  let lastResume = -Infinity
+  function ping(now, resume = false) {
+    if (!send({ type: 'ping', seq: ++seq })) return false
+    probe = { seq, sent: now, resume, retry: 0 }
+    lastProbe = now
+    return true
+  }
   function drop(socket, immediate = false) {
     if (gone || socket !== ws) return
-    clearTimeout(probeTimer)
+    const established = greeted
     ws = null
     socket?.close()
     push = false
-    ping = 0
+    probe = null
     connection(false)
     if (navigator.onLine) {
+      if ((established && matchId) || Date.now() - lastPoll >= 1500) pull()
       if (immediate && !document.hidden) {
         backoff = 400
         start()
         return
       }
-      if (Date.now() - lastPoll >= 1500) pull()
       retry = setTimeout(start, Math.min(8000, Math.round(backoff * (0.8 + Math.random() * 0.4))))
       backoff = Math.min(8000, backoff * 2)
     }
@@ -91,25 +96,25 @@ export function subscribe(refresh, connection, matchId) {
     if (gone || ws || !navigator.onLine) return
     const socket = (ws = new WebSocket(url, 'nan.live.v2'))
     opened = lastReceive = Date.now()
-    ping = lastProbe = 0
+    probe = null
+    lastProbe = 0
     greeted = false
-    socket.onopen = () => {
-      if (socket !== ws || gone) return
-      lastReceive = Date.now()
-      connection(true)
-    }
     socket.onmessage = (e) => {
       if (socket !== ws || gone) return
       const message = JSON.parse(e.data)
-      greeted = true
+      if (!greeted) {
+        greeted = true
+        connection(true)
+      }
       lastReceive = Date.now()
       if (lastReceive - opened >= 4000) backoff = 400
       if (message.type === 'pong') {
-        if (ping && seq === message.seq) {
-          clearTimeout(probeTimer)
-          const sample = Math.max(1, lastReceive - ping)
+        // A delayed reply to the first ping still proves this socket is alive.
+        if (probe && (message.seq === probe.seq || (probe.retry && message.seq === seq))) {
+          const sent = message.seq === probe.seq ? probe.sent : probe.retry
+          const sample = Math.max(1, lastReceive - sent)
           rtt = rtt ? rtt * 0.75 + sample * 0.25 : sample
-          ping = 0
+          probe = null
         }
         return
       }
@@ -128,41 +133,35 @@ export function subscribe(refresh, connection, matchId) {
     backoff = 400
     if (!ws) start()
     else if (ws.readyState === WebSocket.OPEN && push) {
-      const socket = ws
-      clearTimeout(probeTimer)
-      if (send({ type: 'ping', seq: ++seq })) {
-        ping = lastProbe = now
-        // Only a matching pong proves the connection survived a freeze.
-        // Buffered snapshots may predate the wake-up.
-        probeTimer = setTimeout(
-          () => drop(socket, true),
-          Math.max(750, Math.min(2200, (rtt || 180) * 3 + 200)),
-        )
-      } else drop(socket, true)
-    } else if (ws.readyState > WebSocket.OPEN || (!greeted && now - opened > 2000)) drop(ws, true)
+      if (!probe?.resume && !ping(now, true)) drop(ws, true)
+    } else if (ws.readyState > WebSocket.OPEN || (!greeted && now - opened > 8000)) drop(ws, true)
     pull(true)
   }
   const offline = () => {
     clearTimeout(retry)
     if (ws) drop(ws)
+    else connection(false)
   }
   const timer = setInterval(() => {
     if (document.hidden || !navigator.onLine) return
     const now = Date.now()
-    const grace = rtt ? Math.min(5500, Math.max(1500, 4 * rtt + 500)) : 3500
-    if (
-      ws &&
-      ((!greeted && now - opened > 8000) || (ping && now - ping > grace && now - lastReceive > grace))
-    )
-      return drop(ws, !!ping)
-    if (
-      push &&
-      (!ping || now - ping > 6000) &&
-      (!rtt || now - lastReceive > (matchId ? 1500 : 2500) || now - lastProbe > 15000) &&
-      send({ type: 'ping', seq: ++seq })
-    )
-      ping = lastProbe = now
-    if (now - lastPoll >= (ws?.readyState === WebSocket.OPEN ? 30000 : matchId ? 2000 : 5000)) pull()
+    if (ws && !greeted && now - opened > 8000) return drop(ws)
+    const grace = Math.min(5000, Math.max(2500, 4 * rtt + 500))
+    if (probe && now - (probe.retry || probe.sent) >= grace) {
+      // After a freeze, buffered snapshots may predate the wake-up. Only
+      // a matching pong can confirm that the resumed socket still works.
+      if (!probe.resume && lastReceive > probe.sent) probe = null
+      else if (probe.retry || !send({ type: 'ping', seq: ++seq })) return drop(ws, true)
+      else {
+        probe.retry = now
+        // Catch up while the second ping is in flight, before replacing
+        // the socket. This only refreshes state, never replays actions.
+        if (now - lastPoll >= 1500) pull()
+      }
+    }
+    if (push && !probe && (!rtt || now - lastReceive > (matchId ? 1500 : 2500) || now - lastProbe > 15000))
+      ping(now)
+    if (now - lastPoll >= (ws && greeted ? 30000 : matchId ? 2000 : 5000)) pull()
   }, 1000)
   start()
   window.addEventListener('focus', resume)
@@ -171,8 +170,7 @@ export function subscribe(refresh, connection, matchId) {
   window.addEventListener('offline', offline)
   const visibility = (event) => {
     if (document.hidden) {
-      clearTimeout(probeTimer)
-      ping = 0
+      probe = null
       lastResume = -Infinity
     } else resume(event)
   }
@@ -181,7 +179,6 @@ export function subscribe(refresh, connection, matchId) {
   const close = () => {
     gone = true
     clearInterval(timer)
-    clearTimeout(probeTimer)
     window.removeEventListener('focus', resume)
     clearTimeout(retry)
     ws?.close()

@@ -42,8 +42,9 @@ function GameCover({ game, counts, firstRow }) {
   )
 }
 
-function Presence({ person, connected = true }) {
-  const online = connected && person.online
+function Presence({ person, hint }) {
+  if (hint) return <span class="presence network-hint" role="status">{hint}</span>
+  const online = person.online
   const playing = online && person.playing
   return (
     <span class={'presence' + (online ? ' is-online' : '')} title={playing ? playing.name : undefined}>
@@ -98,7 +99,8 @@ function App() {
     [modal, setModal] = useState(null)
   const [error, setError] = useState(''),
     [toast, setToast] = useState(''),
-    [online, setOnline] = useState(false)
+    [link, setLink] = useState('connecting'),
+    [readFailed, setReadFailed] = useState(false)
   const request = useRef(0),
     waiting = useRef(false),
     afterAuth = useRef(),
@@ -199,6 +201,8 @@ function App() {
       const catalog=a.catalog
       const state = await pending
       if (n !== request.current) return
+      setReadFailed(false)
+      if (navigator.onLine) setLink(old => old === 'offline' ? 'retrying' : old)
       setError(old=>old==='连接失败，请检查网络后重试'?'':old)
       const previous = tabStore.get('nanRoomId')
       if (state.room) {
@@ -223,7 +227,9 @@ function App() {
         if (info && n === request.current) setData((prev) => ({ ...prev, catalog: info.games }))
       })
     } catch {
-      if (n === request.current) setError('连接失败，请检查网络后重试')
+      if (n !== request.current) return
+      if (me) setReadFailed(true)
+      else setError('连接失败，请检查网络后重试')
     }
   }
   useEffect(() => {
@@ -243,12 +249,21 @@ function App() {
     return () => window.removeEventListener('hashchange', change)
   }, [])
   useEffect(() => {
-    if (me) return subscribe(refresh, setOnline)
+    setLink(navigator.onLine ? 'connecting' : 'offline')
+    if (me) return subscribe(refresh, up => setLink(up ? 'live' : navigator.onLine ? 'retrying' : 'offline'))
     const poll = setInterval(() => {
       if (!document.hidden) refresh()
     }, 10000)
     return () => clearInterval(poll)
   }, [me?.id])
+  useEffect(() => {
+    // An open socket cannot repair a failed lobby read without another event.
+    if (!me || !readFailed || link !== 'live') return
+    const timer = setInterval(() => {
+      if (!document.hidden && navigator.onLine && !loads.current.active) refresh()
+    }, 5000)
+    return () => clearInterval(timer)
+  }, [me?.id, readFailed, link])
   const open = (type, extra = {}) => {
     setError('')
     setModal({ type, ...extra })
@@ -407,6 +422,8 @@ function App() {
       go('home')
     })
   }
+  const networkHint = link === 'offline' ? '网络离线' : readFailed ? '同步重试中'
+    : link === 'connecting' ? '连接中' : link === 'retrying' ? '重连中' : ''
   const notices = data.invitations.length + data.friends.filter((f) => f.status === 'incoming').length
   const maintenance = data.catalog?.find((g) => g.id === r?.game?.id && g.mode !== 'online')
   const common = { moveToRoom, applyToRoom, maintenance, data, r, me, owner, guard, roomId, mutate, open, run, note, choose, protect, joinGame }
@@ -438,7 +455,7 @@ function App() {
               <Avatar p={me} />
               <span class="user-summary">
                 <b>{me.name}</b>
-                <Presence person={me} connected={online} />
+                <Presence person={me} hint={networkHint} />
               </span>
             </button>
           ) : (
@@ -450,7 +467,6 @@ function App() {
         </div>
       </header>
       <main class="wrap main">
-        {me && !online && <div class="alert">正在重新连接…</div>}
         {error && !modal && (
           <div role="alert" class="alert" onClick={() => setError('')}>
             {error}
