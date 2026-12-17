@@ -2,6 +2,13 @@
 const select = document.querySelector('#seat')
 const size = document.querySelector('#count')
 const frame = document.querySelector('iframe')
+const ai = document.querySelector('#bots')
+function counts(n, value) {
+  ai.replaceChildren()
+  for (let i = 0; i < n; i++) ai.add(new Option('AI × ' + i, i))
+  ai.value = String(Math.min(n - 1, value))
+}
+size.onchange = () => counts(Number(size.value), Number(ai.value))
 let port,
   current = 0,
   post = 0
@@ -14,11 +21,13 @@ async function step(input = {}) {
   if (answer.error || seq !== post || input.receipt) return answer
   const { view, stamp } = answer
   current = stamp
-  if (select.options.length !== view.players.length + 1) {
+  if (select.dataset.match !== view.matchId) {
+    select.dataset.match = view.matchId
     select.replaceChildren()
-    for (const p of view.players) select.add(new Option(p.name, p.seat))
+    for (const p of view.players) if (!p.bot) select.add(new Option(p.name, p.seat))
     select.add(new Option('观众', -1))
     size.value = view.players.length
+    counts(view.players.length, view.players.filter((p) => p.bot).length)
     select.value = view.me.seat ?? -1
   }
   port?.postMessage({ type: 'view', view })
@@ -27,7 +36,7 @@ async function step(input = {}) {
 select.onchange = () => step()
 document.querySelector('button').onclick = () => {
   select.value = '1'
-  step({ resetGame: Number(size.value) })
+  step({ resetGame: Number(size.value), ai: Number(ai.value) })
 }
 addEventListener('message', (e) => {
   if (e.origin !== location.origin || e.source !== frame.contentWindow || e.data?.type !== 'nan.ready') return
@@ -63,4 +72,4 @@ setInterval(async () => {
     const stamp = await fetch('/stamp', { cache: 'no-store' }).then((r) => r.text())
     if (port && +stamp !== current) await step()
   } catch {}
-}, 1100)
+}, 300)

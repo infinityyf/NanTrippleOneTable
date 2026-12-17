@@ -50,6 +50,7 @@ const packet = {
   files,
   worker: await bundle('worker.js', 'node'),
   contract: {
+    ...(driver.bot ? { bot: 1 } : {}),
     min: driver.min,
     max: driver.max,
     action: z.toJSONSchema(driver.action),

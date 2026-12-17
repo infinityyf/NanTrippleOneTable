@@ -265,6 +265,15 @@ article {
   color: var(--gold);
   font-style: normal;
 }
+.stats .botLabel {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid #85d6c488;
+  border-radius: 4px;
+  color: #aff4e3;
+  font: 700 11px/1.45 system-ui;
+  vertical-align: 1px;
+}
 .stats small {
   display: flex;
   align-items: center;

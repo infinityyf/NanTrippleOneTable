@@ -89,10 +89,11 @@ const extension = {
     ],
   ],
 }
-export function setup({ seats }) {
+export function setup({ seats, bots = [] }) {
   const large = seats.length > 4
   const players = seats.map((seat, color) => ({
     seat,
+    ...(bots.includes(seat) ? { bot: true } : {}),
     color,
     hand: blank(),
     dev: [],

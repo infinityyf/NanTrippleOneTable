@@ -30,6 +30,7 @@ function roster(v) {
           '<span class="seal">' +
             img(piece(s, id), '', 'house') +
             '</span><span class="stats"><b>' +
+            (v.players.find((person) => person.seat === id)?.bot ? '<i class="botLabel">AI</i> ' : '') +
             nameOf(v, id) +
             (me ? ' <i>我</i>' : '') +
             '</b><small>' +

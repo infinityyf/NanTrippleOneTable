@@ -25,6 +25,7 @@ export const action = z.discriminatedUnion('type', [
 const list = z.array(n)
 const offer = z.strictObject({ from: seat, to: n, id: n, give: stack, take: stack, declined: list })
 const publicPlayer = z.strictObject({
+  bot: z.literal(true).optional(),
   seat,
   color: n,
   army: n,
@@ -35,6 +36,7 @@ const publicPlayer = z.strictObject({
   revealed: list.optional(),
 })
 const mine = z.strictObject({
+  quoted: z.literal(true).optional(),
   hand: stack,
   dev: list,
   fresh: list,

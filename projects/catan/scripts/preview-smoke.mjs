@@ -46,6 +46,34 @@ try {
     assert.equal(replies.filter((r) => r.error?.code === 'STALE_WINDOW').length, 1)
     assert.deepEqual((await step(seat)).view, replies.find((r) => r.view).view)
   }
+  const { view: mixed } = await step(1, { resetGame: 3, ai: 2 })
+  assert.equal(mixed.game.bot, 1)
+  assert.deepEqual(
+    mixed.players.map((p) => p.bot),
+    [undefined, true, true],
+  )
+  const filtered = (await step(2)).view
+  assert.equal(filtered.data.mine, null)
+  assert.equal(filtered.canAct, false)
+  const start = { action: { type: 'start', mode: 'fixed', first: 3 }, commandId: randomUUID(), window: 1 }
+  assert.equal((await step(3, start)).error.code, 'INVALID')
+  const initial = await step(1, start)
+  assert.equal(initial.view.data.turn, 3)
+  let restored
+  for (let i = 0; i < 100; i++) {
+    await new Promise((r) => setTimeout(r, 100))
+    restored = (await step(1)).view
+    if (restored.data.turn === 1) break
+  }
+  assert.equal(restored.data.turn, 1)
+  assert.equal(restored.data.phase, 'roll')
+  assert.equal(restored.data.round, 2)
+  assert.deepEqual((await step(1, start)).result, initial.result)
+  const nextGame = (await step(1, { resetGame: 6, ai: 5 })).view
+  assert.equal(nextGame.players.filter((p) => p.bot).length, 5)
+  assert.equal(nextGame.data.phase, 'map')
+  assert.equal(nextGame.window, 1)
+  console.log('AI 先手自动交回真人、私牌隔离、旧命令回执和五个 AI 席位验证通过。')
   const {
     resources: { entries },
   } = JSON.parse(readFileSync('dist/release.json', 'utf8'))

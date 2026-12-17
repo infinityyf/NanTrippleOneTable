@@ -1,3 +1,4 @@
+import { bot } from './bot.js'
 import { action, view } from './contract.js'
 import { player, sites, stock, costs, cards, goods, labels, sum, victims, items } from './board.js'
 import { setup, openIsland, grant, dice } from './island.js'
@@ -71,6 +72,7 @@ function end(s, p) {
   check(s.phase === 'action', '请完成当前步骤')
   p.dev.push(...p.fresh)
   p.fresh = []
+  delete p.quoted
   s.played = false
   if (s.second && s.turn === s.main) s.turn = s.second
   else {
@@ -100,7 +102,7 @@ function move(s, p, a, hostSeat) {
   switch (a.type) {
     case 'start':
       check(s.phase === 'map')
-      check(hostSeat > 0 && hostSeat === p.seat, '请由已入座的房主选择开局')
+      check(!p.bot && hostSeat > 0 && hostSeat === p.seat, '请由已入座的房主选择开局')
       if (a.first !== undefined)
         check(
           a.mode === 'fixed' && s.players.length <= 4 && player(s, a.first),
@@ -243,6 +245,7 @@ function project(s, seat) {
     deck: s.deck.length,
     players: s.players.map((q) => ({
       seat: q.seat,
+      ...(q.bot ? { bot: true } : {}),
       color: q.color,
       army: q.army,
       length: q.length,
@@ -254,6 +257,7 @@ function project(s, seat) {
     mine: p
       ? {
           hand: p.hand,
+          ...(p.quoted ? { quoted: true } : {}),
           dev: p.dev,
           fresh: p.fresh,
           points: points(s, p, true),
@@ -263,4 +267,4 @@ function project(s, seat) {
       : null,
   }
 }
-export default { min: 3, max: 6, setup, action, view, reduce, project }
+export default { min: 3, max: 6, setup, action, view, reduce, project, bot }

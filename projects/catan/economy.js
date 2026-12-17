@@ -95,6 +95,7 @@ export function trade(s, p, a) {
     )
     check(sum(a.give) && sum(a.take) && a.give.every((n, i) => !n || !a.take[i]), '必须互换不同种类的资源')
     check(enough(hand, a.give), '没有足够的资源报价')
+    if (p.bot && seat === s.turn) p.quoted = true
     s.offers = s.offers.filter((o) => o.from !== seat)
     s.offers.push({ id: ++s.serial, from: seat, to: a.to, give: a.give, take: a.take, declined: [] })
     return
