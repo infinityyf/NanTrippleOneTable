@@ -285,11 +285,21 @@ export function createRuleLogger({ level, sink, maxPerRun = 8 } = {}) {
       ...(item.message ? { msg: clean(item.message, 300) } : {}),
       ...(meta && Object.keys(meta).length ? { meta } : {}),
     }
+    const MAX_FRAME_CHARS = 4096
+    let serialized = 'NAN_LOG ' + JSON.stringify(frame)
+    if (serialized.length > MAX_FRAME_CHARS && frame.meta) {
+      frame.meta = { _truncated: true }
+      serialized = 'NAN_LOG ' + JSON.stringify(frame)
+    }
+    if (serialized.length > MAX_FRAME_CHARS && frame.msg) {
+      frame.msg = clean(frame.msg, 120)
+      serialized = 'NAN_LOG ' + JSON.stringify(frame)
+    }
     if (typeof sink === 'function') {
       sink(frame)
     } else if (typeof globalThis.process?.stderr?.write === 'function') {
       try {
-        globalThis.process.stderr.write('NAN_LOG ' + JSON.stringify(frame) + '\n')
+        globalThis.process.stderr.write(serialized + '\n')
       } catch {
         /* never fail rule execution due to logging */
       }

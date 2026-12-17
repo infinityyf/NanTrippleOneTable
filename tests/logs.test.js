@@ -277,6 +277,26 @@ test('规则子进程 NAN_LOG 结构化通道、崩溃保留、限流与慢规�
   assert.equal(floodLogs.filter((e) => e.event === 'spam').length, 8)
   assert.ok(floodLogs.some((e) => e.event === 'rule_log_dropped'))
 
+  // 1c. Large rule metadata (16 x 256 chars) is bounded <= 4096 chars by createRuleLogger and accepted without dropping later errors
+  const bigFrameLogger = createLogger({ source: 'site', dir: null, stdout: false, slowRuleMs: 5000 })
+  const bigFrameWorker = `
+    ${ruleLogSrc}
+    const log = createRuleLogger({ maxPerRun: 8 })
+    const meta = Object.fromEntries(Array.from({ length: 16 }, (_, i) => ['f' + i, 'x'.repeat(256)]))
+    log.error('oversized_meta_event', 'failed', meta)
+    log.error('follow_up_error', 'still delivered')
+    process.stdout.write(JSON.stringify({ state: { ok: 1 }, views: [{}, {}], out: {} }))
+  `
+  await execute(
+    bigFrameWorker,
+    { op: 'setup', seats: [1], hostSeat: 1 },
+    { logger: bigFrameLogger, context: { gameId: 'alpha', version: '1.0.0' } },
+  )
+  const bigFrameLogs = bigFrameLogger.query({ categories: ['rule'], order: 'asc', limit: 20 }).entries
+  assert.ok(bigFrameLogs.some((e) => e.event === 'oversized_meta_event' && e.meta?._truncated === true))
+  assert.ok(bigFrameLogs.some((e) => e.event === 'follow_up_error'), '单条超长 meta 被裁剪后不应阻断后续日志')
+  assert.equal(bigFrameLogs.some((e) => e.event === 'rule_log_dropped'), false)
+
   // 2. Crash preserves prior structured NAN_LOG but NEVER persists raw unredacted stderr text
   const crashWorker = `
     process.stderr.write('NAN_LOG ' + JSON.stringify({ level: 'warn', event: 'before_crash', msg: 'about to die' }) + '\\n')
@@ -311,7 +331,7 @@ test('规则子进程 NAN_LOG 结构化通道、崩溃保留、限流与慢规�
     context: { gameId: 'alpha', version: '1.0.0', matchId: 'm-1' },
   })
   try {
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 12; i++) {
       await handle.run({ op: 'frame', seats: [1], state: {}, inputs: [], now: Date.now() })
     }
     await new Promise((r) => setTimeout(r, 40))
@@ -320,7 +340,11 @@ test('规则子进程 NAN_LOG 结构化通道、崩溃保留、限流与慢规�
   }
   const streamEntries = streamLogger.query({ categories: ['rule'], order: 'asc', limit: 100 }).entries
   assert.equal(streamEntries.filter((e) => e.event === 'tick_log').length, 30, '实时流每局每分钟上限 30 条')
-  assert.ok(streamEntries.some((e) => e.event === 'rule_log_dropped'))
+  assert.equal(
+    streamEntries.filter((e) => e.event === 'rule_log_dropped').length,
+    1,
+    '同一分钟流配额耗尽时只应输出 1 条折叠告警，而非每帧重复写入',
+  )
 })
 
 test('分层 Ed25519 远程拉取、跨游戏隔离、客户端上报、动态 info 开关与 CLI 端到端', async (t) => {

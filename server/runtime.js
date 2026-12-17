@@ -32,6 +32,8 @@ const MAX_NAN_LOG_LINE = 4096
 const MAX_RULE_LOGS_PER_CALL = 8
 const MAX_NAN_LOG_ATTEMPTS_PER_CALL = 16
 const MAX_STREAM_LOGS_PER_MIN = 30
+const MAX_STREAM_ATTEMPTS_PER_MIN = 64
+const MAX_STREAM_STDERR_BYTES_PER_MIN = 128 * 1024
 
 function bounded(value, depth = 0) {
   if (depth > 48) throw failure()
@@ -79,7 +81,58 @@ function decode(data, req) {
   return result
 }
 
-function createStderrCollector({ logger, getContext, allowStreamSlot } = {}) {
+function createStreamQuota() {
+  let windowUntil = Date.now() + 60000
+  let windowCount = 0
+  let windowAttempts = 0
+  let windowBytes = 0
+  let windowDropped = false
+  function roll() {
+    const now = Date.now()
+    if (now >= windowUntil) {
+      windowUntil = now + 60000
+      windowCount = 0
+      windowAttempts = 0
+      windowBytes = 0
+      windowDropped = false
+    }
+  }
+  return {
+    remainingBytes() {
+      roll()
+      return Math.max(0, MAX_STREAM_STDERR_BYTES_PER_MIN - windowBytes)
+    },
+    addBytes(n) {
+      roll()
+      windowBytes += n
+      return windowBytes >= MAX_STREAM_STDERR_BYTES_PER_MIN
+    },
+    isExhausted() {
+      roll()
+      return windowCount >= MAX_STREAM_LOGS_PER_MIN || windowAttempts >= MAX_STREAM_ATTEMPTS_PER_MIN
+    },
+    takeAttempt() {
+      roll()
+      if (windowAttempts >= MAX_STREAM_ATTEMPTS_PER_MIN || windowCount >= MAX_STREAM_LOGS_PER_MIN) return false
+      windowAttempts++
+      return true
+    },
+    takeLog() {
+      roll()
+      if (windowCount >= MAX_STREAM_LOGS_PER_MIN) return false
+      windowCount++
+      return true
+    },
+    claimDropWarn() {
+      roll()
+      if (windowDropped) return false
+      windowDropped = true
+      return true
+    },
+  }
+}
+
+function createStderrCollector({ logger, getContext, streamQuota } = {}) {
   let lineBuf = ''
   let processedBytes = 0
   let rawBytes = 0
@@ -88,8 +141,12 @@ function createStderrCollector({ logger, getContext, allowStreamSlot } = {}) {
   let callDropped = false
 
   function markDropped(ctx, msg = '规则日志超出频率上限，已折叠') {
-    if (callDropped) return
-    callDropped = true
+    if (streamQuota) {
+      if (!streamQuota.claimDropWarn()) return
+    } else {
+      if (callDropped) return
+      callDropped = true
+    }
     logger?.warn('rule', 'rule_log_dropped', {
       scope: 'game',
       gameId: ctx.gameId,
@@ -102,17 +159,29 @@ function createStderrCollector({ logger, getContext, allowStreamSlot } = {}) {
   }
 
   function emitStructured(line) {
-    if (!logger || callDropped) return
+    if (!logger) return
     const ctx = getContext?.() ?? {}
-    if (
-      line.length > MAX_NAN_LOG_LINE ||
-      callCount >= MAX_RULE_LOGS_PER_CALL ||
-      callAttempts >= MAX_NAN_LOG_ATTEMPTS_PER_CALL
-    ) {
-      markDropped(ctx)
-      return
+    if (streamQuota) {
+      if (streamQuota.isExhausted()) {
+        markDropped(ctx)
+        return
+      }
+      if (line.length > MAX_NAN_LOG_LINE || !streamQuota.takeAttempt()) {
+        markDropped(ctx)
+        return
+      }
+    } else {
+      if (callDropped) return
+      if (
+        line.length > MAX_NAN_LOG_LINE ||
+        callCount >= MAX_RULE_LOGS_PER_CALL ||
+        callAttempts >= MAX_NAN_LOG_ATTEMPTS_PER_CALL
+      ) {
+        markDropped(ctx)
+        return
+      }
+      callAttempts++
     }
-    callAttempts++
     let parsed
     try {
       parsed = ruleLogFrame.parse(JSON.parse(line.slice(NAN_LOG_PREFIX.length)))
@@ -120,11 +189,14 @@ function createStderrCollector({ logger, getContext, allowStreamSlot } = {}) {
       return
     }
     if (parsed.level === 'debug') return
-    if (allowStreamSlot && !allowStreamSlot()) {
-      markDropped(ctx)
-      return
+    if (streamQuota) {
+      if (!streamQuota.takeLog()) {
+        markDropped(ctx)
+        return
+      }
+    } else {
+      callCount++
     }
-    callCount++
     logger.write(parsed.level, 'rule', parsed.event, {
       scope: 'game',
       gameId: ctx.gameId,
@@ -144,18 +216,25 @@ function createStderrCollector({ logger, getContext, allowStreamSlot } = {}) {
 
   return {
     resetCall() {
-      lineBuf = ''
-      processedBytes = 0
-      callCount = 0
-      callAttempts = 0
-      callDropped = false
       rawBytes = 0
+      if (!streamQuota) {
+        lineBuf = ''
+        processedBytes = 0
+        callCount = 0
+        callAttempts = 0
+        callDropped = false
+      }
     },
     push(part) {
-      if (processedBytes >= MAX_STDERR_PROCESS_BYTES) return
-      const remaining = MAX_STDERR_PROCESS_BYTES - processedBytes
+      const remaining = streamQuota ? streamQuota.remainingBytes() : MAX_STDERR_PROCESS_BYTES - processedBytes
+      if (remaining <= 0) {
+        rawBytes += part.length
+        lineBuf = ''
+        return
+      }
       const chunk = part.length > remaining ? part.subarray(0, remaining) : part
-      processedBytes += chunk.length
+      const capped = streamQuota ? streamQuota.addBytes(chunk.length) : (processedBytes += chunk.length) >= MAX_STDERR_PROCESS_BYTES
+      if (part.length > chunk.length) rawBytes += part.length - chunk.length
       if (lineBuf.length > 16384) lineBuf = lineBuf.slice(-4096)
       lineBuf += chunk.toString('utf8')
       let idx
@@ -165,8 +244,9 @@ function createStderrCollector({ logger, getContext, allowStreamSlot } = {}) {
         if (line.startsWith(NAN_LOG_PREFIX)) emitStructured(line)
         else countRaw(line)
       }
-      if (processedBytes >= MAX_STDERR_PROCESS_BYTES && !callDropped) {
-        markDropped(getContext?.() ?? {}, '规则 stderr 输出超出单次处理上限，已停止解析')
+      if (capped) {
+        lineBuf = ''
+        markDropped(getContext?.() ?? {}, '规则 stderr 输出超出处理上限，已停止解析')
       }
     },
     flushBytes() {
@@ -334,22 +414,11 @@ export function stream(worker, { mode = 'local', timeout = 3500, logger, context
     lastState,
     dead = false,
     timer
-  let windowUntil = Date.now() + 60000
-  let windowCount = 0
-  const allowStreamSlot = () => {
-    const now = Date.now()
-    if (now >= windowUntil) {
-      windowUntil = now + 60000
-      windowCount = 0
-    }
-    if (windowCount >= MAX_STREAM_LOGS_PER_MIN) return false
-    windowCount++
-    return true
-  }
+  const streamQuota = createStreamQuota()
   const stderr = createStderrCollector({
     logger,
     getContext: () => ({ ...context, op: pending?.req?.op ?? 'stream' }),
-    allowStreamSlot,
+    streamQuota,
   })
   function close(reason, extra = {}) {
     if (dead) return
