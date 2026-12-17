@@ -171,6 +171,31 @@ test('滚动 JSONL 存储、自动清理、敏感字段脱敏与多源分页查�
   }
   assert.equal(sawTruncated, true, '首个大文件超出 maxScanBytes 时必须触发有界切片并标记 truncated')
   assert.equal(foundBigOldest, true, '大单文件应能通过游标翻页到达最早日志')
+
+  // Multi-source truncated pagination: older site files + newer delivery file must never lose delivery entries
+  const multiDir = makeTemp(t, 'nan-logs-multisource-')
+  const mSite = createLogger({ source: 'site', dir: multiDir, maxBytes: 1024, maxFiles: 10, stdout: false })
+  const mDel = createLogger({ source: 'delivery', dir: multiDir, maxBytes: 1024, maxFiles: 10, stdout: false })
+  const mBase = Date.now() - 50000
+  for (let i = 0; i < 16; i++) {
+    mSite.info('http', 'site_ev', { ts: mBase + i * 100, msg: 's-' + i })
+  }
+  for (let i = 0; i < 5; i++) {
+    mDel.info('delivery', 'del_ev', { ts: mBase + 2000 + i * 100, msg: 'd-' + i })
+  }
+  const seenMulti = new Set()
+  let mCur
+  for (let step = 0; step < 30; step++) {
+    const res = queryLogDir(multiDir, { order: 'desc', limit: 10, cursor: mCur, maxScanLines: 6 })
+    for (const e of res.entries) {
+      assert.equal(seenMulti.has(e.id), false, '跨源分页不应返回重复日志')
+      seenMulti.add(e.id)
+    }
+    if (!res.hasMore) break
+    assert.ok(res.nextCursor && res.nextCursor !== mCur)
+    mCur = res.nextCursor
+  }
+  assert.equal(seenMulti.size, 21, '跨源截断分页必须完整覆盖 site(16) 与 delivery(5) 全部 21 条日志')
 })
 
 test('规则子进程 NAN_LOG 结构化通道、崩溃保留、限流与慢规则告警', async () => {
@@ -228,10 +253,10 @@ test('规则子进程 NAN_LOG 结构化通道、崩溃保留、限流与慢规�
   assert.equal(floodLogs.filter((e) => e.event === 'spam').length, 8)
   assert.ok(floodLogs.some((e) => e.event === 'rule_log_dropped'))
 
-  // 2. Crash preserves prior NAN_LOG and bounded raw stderr
+  // 2. Crash preserves prior structured NAN_LOG but NEVER persists raw unredacted stderr text
   const crashWorker = `
     process.stderr.write('NAN_LOG ' + JSON.stringify({ level: 'warn', event: 'before_crash', msg: 'about to die' }) + '\\n')
-    process.stderr.write('fatal stack line 1\\n')
+    process.stderr.write('raw-secret-hand-card-ace-of-spades\\n')
     process.exit(2)
   `
   await assert.rejects(
@@ -242,7 +267,10 @@ test('规则子进程 NAN_LOG 结构化通道、崩溃保留、限流与慢规�
   assert.ok(afterCrash.some((e) => e.event === 'before_crash'))
   const failed = afterCrash.find((e) => e.event === 'worker_failed' && e.code === 'RULE_EXIT')
   assert.ok(failed)
-  assert.match(failed.meta.stderr, /fatal stack line 1/)
+  assert.equal(failed.meta.exitCode, 2)
+  assert.ok(failed.meta.stderrBytes > 0)
+  assert.equal(failed.meta.stderr, undefined, '非结构化原始 stderr 不得写入持久化日志')
+  assert.equal(JSON.stringify(afterCrash).includes('raw-secret-hand-card-ace-of-spades'), false)
 
   // 3. Realtime stream per-match 30/min cap
   const streamLogger = createLogger({ source: 'site', dir: null, stdout: false, slowFrameMs: 5000 })

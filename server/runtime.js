@@ -27,7 +27,6 @@ const ruleLogFrame = z.strictObject({
   meta: z.record(z.string(), z.unknown()).optional(),
 })
 const NAN_LOG_PREFIX = 'NAN_LOG '
-const MAX_STDERR_RAW = 4096
 const MAX_STDERR_PROCESS_BYTES = 64 * 1024
 const MAX_NAN_LOG_LINE = 4096
 const MAX_RULE_LOGS_PER_CALL = 8
@@ -84,7 +83,6 @@ function createStderrCollector({ logger, getContext, allowStreamSlot } = {}) {
   let lineBuf = ''
   let processedBytes = 0
   let rawBytes = 0
-  let rawText = ''
   let callCount = 0
   let callAttempts = 0
   let callDropped = false
@@ -139,13 +137,9 @@ function createStderrCollector({ logger, getContext, allowStreamSlot } = {}) {
     })
   }
 
-  function appendRaw(line) {
-    if (!line || rawBytes >= MAX_STDERR_RAW) return
-    const chunk = (rawText ? '\n' : '') + line
-    const remaining = MAX_STDERR_RAW - rawBytes
-    const slice = chunk.length > remaining ? chunk.slice(0, remaining) : chunk
-    rawText += slice
-    rawBytes += Buffer.byteLength(slice)
+  function countRaw(line) {
+    if (!line) return
+    rawBytes += Buffer.byteLength(line) + 1
   }
 
   return {
@@ -156,7 +150,6 @@ function createStderrCollector({ logger, getContext, allowStreamSlot } = {}) {
       callAttempts = 0
       callDropped = false
       rawBytes = 0
-      rawText = ''
     },
     push(part) {
       if (processedBytes >= MAX_STDERR_PROCESS_BYTES) return
@@ -170,20 +163,20 @@ function createStderrCollector({ logger, getContext, allowStreamSlot } = {}) {
         const line = lineBuf.slice(0, idx).replace(/\r$/, '')
         lineBuf = lineBuf.slice(idx + 1)
         if (line.startsWith(NAN_LOG_PREFIX)) emitStructured(line)
-        else appendRaw(line)
+        else countRaw(line)
       }
       if (processedBytes >= MAX_STDERR_PROCESS_BYTES && !callDropped) {
         markDropped(getContext?.() ?? {}, '规则 stderr 输出超出单次处理上限，已停止解析')
       }
     },
-    flushRaw() {
+    flushBytes() {
       if (lineBuf) {
         const tail = lineBuf.replace(/\r$/, '')
         lineBuf = ''
         if (tail.startsWith(NAN_LOG_PREFIX)) emitStructured(tail)
-        else appendRaw(tail)
+        else countRaw(tail)
       }
-      return rawText
+      return rawBytes
     },
   }
 }
@@ -243,7 +236,7 @@ export function execute(worker, req, { timeout = 3500, mode = 'local', logger, c
     const timer = setTimeout(() => fail('RULE_TIMEOUT'), timeout)
     function logFailure(reason, extra = {}) {
       if (!logger) return
-      const raw = stderr.flushRaw()
+      const stderrBytes = stderr.flushBytes()
       logger.error('rule', 'worker_failed', {
         scope: 'game',
         gameId: context?.gameId,
@@ -257,7 +250,7 @@ export function execute(worker, req, { timeout = 3500, mode = 'local', logger, c
         meta: {
           reason,
           ...extra,
-          ...(logger.workerStderr && raw ? { stderr: raw.slice(0, 1024) } : {}),
+          ...(stderrBytes ? { stderrBytes } : {}),
         },
       })
     }
@@ -284,7 +277,7 @@ export function execute(worker, req, { timeout = 3500, mode = 'local', logger, c
       if (code !== 0) return fail('RULE_EXIT', { exitCode: code, signal })
       clearTimeout(timer)
       done = true
-      stderr.flushRaw()
+      stderr.flushBytes()
       const ms = performance.now() - started
       try {
         const out = decode(Buffer.concat(chunks).toString('utf8'), req)
@@ -365,7 +358,7 @@ export function stream(worker, { mode = 'local', timeout = 3500, logger, context
     clearTimeout(timer)
     onExit()
     child.kill('SIGKILL')
-    const raw = stderr.flushRaw()
+    const stderrBytes = stderr.flushBytes()
     if (pending && logger && reason) {
       logger.error('rule', 'worker_failed', {
         scope: 'game',
@@ -380,7 +373,7 @@ export function stream(worker, { mode = 'local', timeout = 3500, logger, context
         meta: {
           reason,
           ...extra,
-          ...(logger.workerStderr && raw ? { stderr: raw.slice(0, 1024) } : {}),
+          ...(stderrBytes ? { stderrBytes } : {}),
         },
       })
     }
@@ -434,7 +427,7 @@ export function stream(worker, { mode = 'local', timeout = 3500, logger, context
       resolve(result)
     } catch (e) {
       if (logger && !(e instanceof Problem && e.status < 500)) {
-        const raw = stderr.flushRaw()
+        const stderrBytes = stderr.flushBytes()
         logger.error('rule', 'worker_failed', {
           scope: 'game',
           gameId: context?.gameId,
@@ -448,7 +441,7 @@ export function stream(worker, { mode = 'local', timeout = 3500, logger, context
           meta: {
             reason: e.diagnostic?.reason ?? e.code ?? 'RULE_BAD_OUTPUT',
             ...(e.diagnostic?.zodPaths ? { zodPaths: e.diagnostic.zodPaths } : {}),
-            ...(logger.workerStderr && raw ? { stderr: raw.slice(0, 1024) } : {}),
+            ...(stderrBytes ? { stderrBytes } : {}),
           },
         })
       }

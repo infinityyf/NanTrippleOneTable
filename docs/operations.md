@@ -22,7 +22,7 @@
 | NAN_LOG_LEVEL / NAN_LOG_STDOUT | info / 1 | 服务端日志最小级别与是否同时输出 JSON 行到 stdout（供 journald 采集） |
 | NAN_LOG_MAX_BYTES / NAN_LOG_MAX_FILES / NAN_LOG_MAX_DAYS | 10 MiB / 20 / 14 | 单源滚动切分大小、最大保留分片数与保留天数 |
 | NAN_LOG_SLOW_HTTP_MS / NAN_LOG_SLOW_RULE_MS / NAN_LOG_SLOW_FRAME_MS | 500 / 400 / 40 | 慢 HTTP、慢常规规则与慢实时帧告警阈值（毫秒） |
-| NAN_LOG_WORKER_STDERR / NAN_LOG_CLIENT_LEVEL | 1 / warn | 是否捕获规则崩溃脱敏 stderr；站点默认客户端上报级别（`warn` 或全局临时 `info`） |
+| NAN_LOG_CLIENT_LEVEL | warn | 站点默认客户端上报级别（`warn` 或全局临时 `info`） |
 
 开发时 `npm ci` 安装锁文件版本，`npm start` 构建并运行，`node server/start.js` 可直接使用已构建的 dist。若提示地址被占用，先检查是否已有实例。`/health` 可验证服务。使用前台运行时 Ctrl+C 关闭。Windows 双击 Start.bat 也可前台运行。
 

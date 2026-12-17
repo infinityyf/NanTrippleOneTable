@@ -299,6 +299,59 @@ function readBoundedFile(filePath, size, budget, order, cursor) {
   }
 }
 
+function scanSourceFiles(files, filters, order, cursor, maxScanBytes, maxScanLines) {
+  const matched = []
+  let scannedBytes = 0
+  let scannedLines = 0
+  let truncated = false
+  let boundary = null
+
+  for (const file of files) {
+    const remaining = maxScanBytes - scannedBytes
+    if (remaining <= 0 || (file.size > remaining && scannedBytes > 0)) {
+      truncated = true
+      break
+    }
+    let slice
+    try {
+      slice = readBoundedFile(file.path, file.size, remaining, order, cursor)
+    } catch {
+      continue
+    }
+    scannedBytes += slice.bytesRead
+    if (slice.partial) truncated = true
+    const lines = slice.text.split('\n')
+    if (order === 'desc') lines.reverse()
+    for (const line of lines) {
+      if (!line) continue
+      let entry
+      try {
+        entry = JSON.parse(line)
+      } catch {
+        continue
+      }
+      if (cursor) {
+        const cmp = compareEntries(entry, cursor)
+        if (order === 'desc' ? cmp >= 0 : cmp <= 0) continue
+      }
+      if (++scannedLines > maxScanLines) {
+        truncated = true
+        break
+      }
+      if (
+        !boundary ||
+        (order === 'desc' ? compareEntries(entry, boundary) < 0 : compareEntries(entry, boundary) > 0)
+      ) {
+        boundary = entry
+      }
+      if (matchesEntry(entry, filters, null, order)) matched.push(entry)
+    }
+    if (truncated) break
+  }
+
+  return { matched, truncated, boundary }
+}
+
 export function queryLogDir(dir, options = {}, memoryEntries = null) {
   const order = options.order === 'asc' ? 'asc' : 'desc'
   const limit = Math.max(1, Math.min(200, Number(options.limit) || 50))
@@ -321,9 +374,9 @@ export function queryLogDir(dir, options = {}, memoryEntries = null) {
     search: options.search ? String(options.search).toLowerCase() : '',
   }
   const stripOpsFields = Boolean(options.stripOpsFields)
-  const matched = []
+  let matched = []
   let truncated = false
-  let scanBoundary = null
+  let safeWatermark = null
 
   if (!dir) {
     const sourceList = memoryEntries ?? []
@@ -342,64 +395,65 @@ export function queryLogDir(dir, options = {}, memoryEntries = null) {
         minDay = minDay && minDay > cursorMin ? minDay : cursorMin
       }
     }
-    const files = listFiles(dir, filters.source)
-      .filter((f) => (!minDay || f.date >= minDay) && (!maxDay || f.date <= maxDay))
-      .sort((a, b) => {
-        const d = a.date < b.date ? -1 : a.date > b.date ? 1 : a.seq - b.seq || (a.source < b.source ? -1 : 1)
-        return order === 'desc' ? -d : d
-      })
-    let scannedBytes = 0
-    let scannedLines = 0
-    for (const file of files) {
-      let st, text
+    const bySource = new Map()
+    for (const file of listFiles(dir, filters.source)) {
+      if ((minDay && file.date < minDay) || (maxDay && file.date > maxDay)) continue
+      let size, bounds
       try {
-        st = statSync(file.path)
-        if (cursor) {
-          const bounds = fileBounds(file.path, st.size)
-          if (bounds) {
-            if (order === 'desc' && compareEntries(bounds.first, cursor) >= 0) continue
-            if (order === 'asc' && compareEntries(bounds.last, cursor) <= 0) continue
-          }
-        }
-        const remaining = maxScanBytes - scannedBytes
-        if (remaining <= 0 || (st.size > remaining && scannedBytes > 0)) {
-          truncated = true
-          break
-        }
-        const slice = readBoundedFile(file.path, st.size, remaining, order, cursor)
-        scannedBytes += slice.bytesRead
-        if (slice.partial) truncated = true
-        text = slice.text
+        size = statSync(file.path).size
+        bounds = fileBounds(file.path, size)
       } catch {
         continue
       }
-      const lines = text.split('\n')
-      if (order === 'desc') lines.reverse()
-      for (const line of lines) {
-        if (!line) continue
-        let entry
-        try {
-          entry = JSON.parse(line)
-        } catch {
-          continue
-        }
-        if (cursor) {
-          const cmp = compareEntries(entry, cursor)
-          if (order === 'desc' ? cmp >= 0 : cmp <= 0) continue
-        }
-        if (++scannedLines > maxScanLines) {
-          truncated = true
-          break
-        }
-        if (
-          !scanBoundary ||
-          (order === 'desc' ? compareEntries(entry, scanBoundary) < 0 : compareEntries(entry, scanBoundary) > 0)
-        ) {
-          scanBoundary = entry
-        }
-        if (matchesEntry(entry, filters, null, order)) matched.push(entry)
+      if (!bounds) continue
+      if (cursor) {
+        if (order === 'desc' && compareEntries(bounds.first, cursor) >= 0) continue
+        if (order === 'asc' && compareEntries(bounds.last, cursor) <= 0) continue
       }
-      if (truncated) break
+      const list = bySource.get(file.source) ?? []
+      list.push({ ...file, size, bounds })
+      bySource.set(file.source, list)
+    }
+
+    const activeSources = [...bySource.values()]
+    if (activeSources.length) {
+      const perSourceBytes = Math.max(1024, Math.floor(maxScanBytes / activeSources.length))
+      const perSourceLines = Math.max(1, Math.floor(maxScanLines / activeSources.length))
+      const results = activeSources.map((files) => {
+        files.sort((a, b) =>
+          order === 'desc'
+            ? compareEntries(b.bounds.last, a.bounds.last)
+            : compareEntries(a.bounds.first, b.bounds.first),
+        )
+        return scanSourceFiles(files, filters, order, cursor, perSourceBytes, perSourceLines)
+      })
+      for (const r of results) {
+        if (r.truncated) {
+          truncated = true
+          if (
+            r.boundary &&
+            (!safeWatermark ||
+              (order === 'desc'
+                ? compareEntries(r.boundary, safeWatermark) > 0
+                : compareEntries(r.boundary, safeWatermark) < 0))
+          ) {
+            safeWatermark = r.boundary
+          }
+        }
+      }
+      for (const r of results) {
+        for (const entry of r.matched) {
+          if (
+            safeWatermark &&
+            (order === 'desc'
+              ? compareEntries(entry, safeWatermark) < 0
+              : compareEntries(entry, safeWatermark) > 0)
+          ) {
+            continue
+          }
+          matched.push(entry)
+        }
+      }
     }
   }
 
@@ -408,7 +462,7 @@ export function queryLogDir(dir, options = {}, memoryEntries = null) {
   const page = matched.slice(0, limit).map((e) => projectEntry(e, { stripOpsFields }))
   let nextCursor = null
   if (matched.length > limit) nextCursor = encodeCursor(page[page.length - 1])
-  else if (truncated && scanBoundary) nextCursor = encodeCursor(scanBoundary)
+  else if (truncated && safeWatermark) nextCursor = encodeCursor(safeWatermark)
   else if (page.length) nextCursor = encodeCursor(page[page.length - 1])
   return { entries: page, nextCursor, hasMore, truncated }
 }
@@ -439,7 +493,6 @@ export function createLogger({
   slowHttpMs = envInt('NAN_LOG_SLOW_HTTP_MS', 500, 10, 60000),
   slowRuleMs = envInt('NAN_LOG_SLOW_RULE_MS', 400, 10, 60000),
   slowFrameMs = envInt('NAN_LOG_SLOW_FRAME_MS', 40, 5, 10000),
-  workerStderr = process.env.NAN_LOG_WORKER_STDERR !== '0',
 } = {}) {
   const targetDir = dir !== undefined ? (dir ? resolve(dir) : null) : defaultLogDir(dbPath)
   const minLevel = LEVELS[level] ?? LEVELS.info
@@ -576,7 +629,6 @@ export function createLogger({
     slowHttpMs,
     slowRuleMs,
     slowFrameMs,
-    workerStderr,
     write,
     debug: (cat, event, fields) => write('debug', cat, event, fields),
     info: (cat, event, fields) => write('info', cat, event, fields),
