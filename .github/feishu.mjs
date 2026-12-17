@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as pause } from 'node:timers/promises'
-import { readCodex } from './codex-review.mjs'
+import { codexState, readCodex } from './codex-review.mjs'
 import { decide, effectiveReviews, reviewBlocked } from './publish-policy.mjs'
 
 const repo = 'infinityyf/NanTrippleOneTable'
@@ -77,7 +77,12 @@ export function signedCard(notice, secret, now) {
         { tag: 'div', text: plain(notice.body) },
         {
           tag: 'action',
-          actions: [{ tag: 'button', type: 'primary', text: plain('查看详情'), url: notice.url }],
+          actions: (notice.actions ?? [['查看详情', notice.url]]).map(([label, url], index) => ({
+            tag: 'button',
+            type: index === 0 ? 'primary' : 'default',
+            text: plain(label),
+            url,
+          })),
         },
       ],
     },
@@ -105,40 +110,102 @@ function prNotice(p, type, title, detail, color = 'orange', url = link + '/pull/
   return {
     key: 'pr/' + p.number + '/' + type,
     title: 'PR #' + p.number + ' ' + title,
-    body: author + ' · ' + p.head.sha.slice(0, 7) + '\n' + detail,
+    body: [
+      typeof p.title === 'string' && /^[\p{L}\p{N} ，、。·（）()_-]{1,80}$/u.test(p.title) ? p.title : '',
+      author + ' · ' + p.head.sha.slice(0, 7),
+      detail,
+    ]
+      .filter(Boolean)
+      .join('\n'),
     color,
     url,
   }
 }
 
-async function findings(p, request) {
-  const rows = await request('pulls/' + p.number + '/comments?per_page=100&sort=created&direction=desc')
-  const items = rows.filter(
-    (c) =>
-      c.user?.id === 199175422 &&
-      c.user.type === 'Bot' &&
-      c.original_commit_id === p.head.sha &&
-      !c.in_reply_to_id &&
-      validId(c.id) &&
-      c.body?.includes('<!-- codex-code-review-finding:v1 -->') &&
-      /!\[P[012] Badge\]/.test(c.body),
+// Never copy comment text, code, paths or links from PR content into chat.
+// These short topic labels are display hints only. The review gate owns the verdict.
+const topics = [
+  [/stream.*(quota|rate.limit)|实时.*限流/i, '实时流限额与告警频率'],
+  [/frame.*(limit|size)|帧.*(长度|大小)/i, '消息帧大小与接收限制'],
+  [/cursor|paginat|分页|游标/i, '分页与游标推进'],
+  [/redact|sensitive|token|privacy|脱敏|隐私|泄露/i, '敏感数据保护'],
+  [/auth|permission|权限|鉴权/i, '身份与权限校验'],
+  [/quota|rate.limit|budget|限流|配额/i, '资源限额'],
+  [/concurrent|race condition|stale|并发|竞态/i, '并发与状态一致性'],
+  [/reconnect|retry|重试|重连/i, '重试与恢复'],
+  [/throw|crash|error|exception|异常|崩溃/i, '异常处理'],
+  [/deploy|publish|release|发布|部署/i, '发布与部署'],
+]
+const official = (u) => u?.id === 199175422 && u.type === 'Bot' && u.login === 'chatgpt-codex-connector[bot]'
+const badge =
+  /^\*\*<sub><sub>!\[(P[0-3]) Badge\]\(https:\/\/img\.shields\.io\/badge\/\1-[a-zA-Z0-9]+\?style=flat\)<\/sub><\/sub>\s+(.+?)\*\*\s*$/
+
+// Read comments by review ID so that a busy PR cannot bury this head's findings.
+async function reviewInfo(p, request) {
+  const sha = p.head.sha
+  const comments = await request('issues/' + p.number + '/comments?per_page=100')
+  const state = codexState(comments, sha, true)
+  const summary = comments.find(
+    (c) => official(c.user) && c.body?.startsWith('<!-- codex-pull-request-review-summary -->'),
   )
-  const badges = [...new Set(items.map((c) => c.body.match(/!\[(P[012]) Badge\]/)[1]))].sort().join(' / ')
-  // Compare findings across bot-only base syncs. Do not relay comment text or source to chat.
-  const key = items
-    .map((c) => [c.path, c.body])
-    .sort()
-    .map((x) => JSON.stringify(x))
-    .join('\n')
-  const title = badges ? badges + ' 阻止自动合并' : '审核阻止自动合并'
-  return prNotice(
-    p,
-    'review/' + (key || p.head.sha),
-    title,
-    '请查看审查意见，修复后推送到原分支。',
-    'red',
-    link + '/pull/' + p.number + (items.length ? '#discussion_r' + items[0].id : ''),
+  const anchor = validId(summary?.id) ? '#issuecomment-' + summary.id : ''
+  if (state === 'waiting') return { result: '等待本次审查完成', waiting: true, anchor }
+  if (state === 'unknown') return { result: '摘要待核对', unknown: true, anchor }
+  if (state === 'passed') return { result: '已完成，未发现问题', passed: true, anchor }
+  // Includes separate security findings. Do not infer priorities from unrelated code comments.
+  if (state !== 'check-priority') return { result: '有阻塞意见，请查看官方摘要', blocked: true, anchor }
+
+  const incomplete = { result: '明细待核对', blocked: true, anchor }
+  const path = 'pulls/' + p.number + '/reviews'
+  const rows = await request(path + '?per_page=100')
+  const reviews = rows.filter((r) => official(r.user) && r.commit_id === sha)
+  if (rows.length >= 100 || !reviews.length || reviews.length > 10) return incomplete
+  const items = []
+  for (const r of reviews) {
+    if (
+      !validId(r.id) ||
+      r.state !== 'COMMENTED' ||
+      !r.body?.startsWith('<!-- codex-review-receipt:v1 -->') ||
+      /!\[P\d+ Badge\]/.test(r.body)
+    )
+      return incomplete
+    const notes = await request(path + '/' + r.id + '/comments?per_page=100')
+    if (!notes.length || notes.length >= 100) return incomplete
+    for (const c of notes) {
+      const match = badge.exec(c.body?.split(/\r?\n/, 1)[0])
+      if (
+        !match ||
+        !official(c.user) ||
+        !validId(c.id) ||
+        c.pull_request_review_id !== r.id ||
+        c.original_commit_id !== sha ||
+        c.in_reply_to_id ||
+        c.body.match(/!\[P\d+ Badge\]/g)?.length !== 1 ||
+        !c.body.trimEnd().endsWith('<!-- codex-code-review-finding:v1 -->')
+      )
+        return incomplete
+      const [, level, title] = match
+      const topic = topics.find(([re]) => re.test(title))?.[1] ?? '代码逻辑'
+      const line = validId(c.original_line) ? ' · 第 ' + c.original_line + ' 行' : ''
+      items.push({ level, label: level + '  ' + topic + line, id: c.id, key: [level, c.path, title] })
+    }
+  }
+  items.sort((a, b) => a.level.localeCompare(b.level) || a.id - b.id)
+  const counts = ['P0', 'P1', 'P2', 'P3'].map(
+    (level) => level + ' × ' + items.filter((i) => i.level === level).length,
   )
+  const blocked = items[0].level !== 'P3'
+  if (!blocked && (await readCodex(request, p)) !== 'passed') return incomplete
+  const lines = items.slice(0, 5).map((i, n) => n + 1 + '. ' + i.label)
+  if (items.length > 5) lines.push('另有 ' + (items.length - 5) + ' 条，详见 GitHub。')
+  return {
+    result: ['已完成，' + (blocked ? '有阻塞意见' : '仅 P3 建议'), counts.join('  '), ...lines].join('\n'),
+    blocked,
+    passed: !blocked,
+    level: items[0].level,
+    anchor: reviews.length === 1 ? '#pullrequestreview-' + reviews[0].id : anchor,
+    fingerprint: digest(JSON.stringify(items.map((i) => JSON.stringify(i.key)).sort())),
+  }
 }
 
 // An approval from a read-only contributor does not clear the independent review requirement.
@@ -157,9 +224,28 @@ async function approved(p, request) {
 
 export async function pullNotices(p, request, now) {
   if (p.base.ref !== 'main' || p.draft || !validId(p.number) || !/^[a-f0-9]{40}$/.test(p.head.sha)) return []
-  if (p.merged_at) return [prNotice(p, 'merged', '已合并', '已进入 main。发布结果会另行通知。', 'green')]
-  if (p.state !== 'open') return []
+  if (!p.merged_at && p.state !== 'open') return []
   const sha = p.head.sha
+  const cache = new Map()
+  function getOnce(path) {
+    if (!cache.has(path)) cache.set(path, request(path))
+    return cache.get(path)
+  }
+  const url = link + '/pull/' + p.number
+  // A fast auto-merge can finish between scans. Preserve the merge alert even if the review API is down.
+  if (p.merged_at) {
+    const review = await reviewInfo(p, getOnce).catch(() => ({ result: '暂时无法读取' }))
+    const item = prNotice(
+      p,
+      'merged',
+      '已合并',
+      'Codex Review　' + review.result + '\n已进入 main。发布结果会另行通知。',
+      'green',
+    )
+    item.actions = [['查看 PR', url]]
+    if (review.anchor) item.actions.push(['查看审查', url + review.anchor])
+    return [item]
+  }
   const builds = await request(
     'actions/workflows/verify.yml/runs?event=pull_request&head_sha=' + sha + '&per_page=100',
   )
@@ -172,60 +258,97 @@ export async function pullNotices(p, request, now) {
       validId(r.id) &&
       (!r.pull_requests?.length || r.pull_requests.some((x) => x.number === p.number)),
   )
-  const items = []
-  if (run?.conclusion === 'action_required' || run?.status === 'waiting')
-    items.push(
-      prNotice(
-        p,
-        'wait-ci/' + sha,
-        '等待批准运行 CI',
-        '请有写权限的成员核对最新提交并批准运行检查。',
-        'orange',
-        runLink(run.id),
-      ),
-    )
-  if (['failure', 'timed_out', 'startup_failure'].includes(run?.conclusion))
-    items.push(prNotice(p, 'ci/' + sha, 'CI 失败', '请查看失败的检查并修复。', 'red', runLink(run.id)))
   const status = (await request('commits/' + sha + '/status')).statuses.find(
     (s) => s.context === 'nan-review',
   )
-  if (status?.state === 'failure') {
-    const reason = status.description ?? ''
-    if (reason === 'Codex review: findings') items.push(await findings(p, request))
-    else if (reason.startsWith('Owner approval required'))
-      items.push(prNotice(p, 'owner/' + sha, '需要人工审核', '请检查所有者批准、反对意见或暂停标签。'))
-    else if (!reason.startsWith('Branch behind main'))
-      items.push(
-        prNotice(
-          p,
-          'policy/' + sha,
-          '自动审核未通过',
-          reason.includes('timeout') ? '审查超时，请检查审核进度。' : '请查看 nan-review 检查详情。',
-        ),
+  const review = await reviewInfo(p, getOnce)
+  const reason = status?.state === 'failure' ? (status.description ?? '') : ''
+  const waiting = run?.conclusion === 'action_required' || run?.status === 'waiting'
+  const failed = ['failure', 'timed_out', 'startup_failure'].includes(run?.conclusion)
+  const synced =
+    run?.actor?.type === 'Bot' && run.actor.id === 41898282 && run.actor.login === 'github-actions[bot]'
+  function ciStatus() {
+    if (!run) return '等待构建记录'
+    if (waiting) return '等待批准运行'
+    if (failed) return '失败'
+    if (run.conclusion === 'success') return '通过'
+    return run.status === 'completed' ? '未通过' : '运行中'
+  }
+  function card(type, title, action, color = 'orange') {
+    const detail = ['CI　' + ciStatus(), 'Codex Review　' + review.result, action].join('\n')
+    const item = prNotice(p, type + '/' + sha, title, detail, color)
+    item.actions = [
+      ['查看 PR', url],
+      ['查看审查', review.anchor ? url + review.anchor : url + '/files'],
+    ]
+    if (run) item.actions.push(['查看 CI', runLink(run.id)])
+    if (review.fingerprint) item.key += '/' + review.fingerprint
+    if (review.blocked || review.passed) {
+      item.group = digest('pr/' + p.number)
+      item.syncKey = digest('pr/' + p.number + '/' + type + '/' + (review.fingerprint ?? 'clean'))
+      item.synced = synced && ((review.blocked && !!review.fingerprint) || type === 'passed')
+    }
+    if (review.passed)
+      item.passKey = digest(
+        'pr/' + p.number + '/passed/' + sha + (review.fingerprint ? '/' + review.fingerprint : ''),
       )
-  } else if (status?.state === 'success' && Date.parse(status.updated_at) < now - 120000) {
-    if (!(await approved(p, request)))
-      items.push(prNotice(p, 'approval/' + sha, '等待独立批准', '自动检查已通过，仍需独立审批。'))
-  } else if (p.labels?.some((l) => l.name === 'manual-review')) {
-    items.push(prNotice(p, 'manual/' + sha, '等待人工审核', '此 PR 已暂停自动合并。'))
-  } else if ((await readCodex(request, p)) === 'findings') {
-    // The Codex result may precede CI approval, or CI may have failed independently.
-    items.push(await findings(p, request))
-  } else if (
+    return [item]
+  }
+
+  if (reason === 'Codex review: findings' && review.passed)
+    return card('mismatch', '自动审核仍阻塞', '当前摘要与 nan-review 不一致，请核对审查和构建记录。')
+  if (review.blocked || reason === 'Codex review: findings') {
+    const title = review.level ? review.level + ' 阻止自动合并' : '审核阻止自动合并'
+    return card(
+      failed ? 'review-ci' : 'review',
+      title,
+      failed ? '请一并检查 CI 失败与审查意见。' : '请先核对审查意见，修复后推送到原分支。',
+      'red',
+    )
+  }
+  const phase = review.passed ? 'done' : review.unknown ? 'unknown' : 'pending'
+  if (failed) return card('ci/' + phase, 'CI 失败', '请查看失败的检查并修复。', 'red')
+  if (reason.startsWith('Owner approval required'))
+    return card('owner/' + phase, '需要人工审核', '请检查所有者批准、反对意见或暂停标签。')
+  if (status?.state === 'failure' && !reason.startsWith('Branch behind main'))
+    return card(
+      'policy/' + phase,
+      '自动审核未通过',
+      reason.includes('timeout') ? '审查超时，请检查审核进度。' : '请查看 nan-review 检查详情。',
+    )
+  if (p.labels?.some((l) => l.name === 'manual-review'))
+    return card('manual/' + phase, '等待人工审核', '此 PR 已暂停自动合并。')
+  if (waiting) {
+    // A main sync frequently starts CI approval and review together. Allow the result to arrive first.
+    if (synced && review.waiting && Date.parse(run.created_at) > now - 12 * 60000) return []
+    return card(
+      'wait-ci/' + phase,
+      '等待批准运行 CI',
+      review.passed
+        ? '请有写权限的成员核对最新提交并批准运行检查。'
+        : '请先确认本次审查结果，再决定是否批准运行检查。',
+    )
+  }
+  if (
+    status?.state === 'success' &&
+    Date.parse(status.updated_at) < now - 120000 &&
+    !(await approved(p, getOnce))
+  )
+    return card('approval/' + phase, '等待独立批准', '仍需独立审批。')
+  if (
     status?.state === 'pending' &&
     run?.conclusion === 'success' &&
     Date.parse(status.updated_at) < now - 12 * 60000
-  ) {
-    items.push(
-      prNotice(
-        p,
-        'delayed/' + sha,
-        '审查仍在等待',
-        '请查看 Codex 摘要。若当前提交已审完，可重跑对应的 Game PR review，无需重新构建。',
-      ),
+  )
+    return card(
+      'delayed/' + phase,
+      '审查仍在等待',
+      '请查看 Codex 摘要。若当前提交已审完，可重跑对应的 Game PR review，无需重新构建。',
     )
-  }
-  return items
+  if (review.unknown) return card('unknown', '审查结果待核对', '请检查当前提交的官方摘要。')
+  if (review.passed)
+    return card('passed', 'Codex 审查通过', '合并仍以当前提交的 CI、审核门槛与批准为准。', 'green')
+  return []
 }
 
 export async function runNotice(run, request) {
@@ -271,6 +394,8 @@ export async function runNotice(run, request) {
 export async function monitor({ state, request, status, deliver, now, save }) {
   const cutoff = Math.max(state.start, now - 6 * hour)
   const sent = new Map(Object.entries(state.sent).filter(([, time]) => time > now - 48 * hour))
+  // Compare with the immediately preceding result only. A finding can return after a different result.
+  const latest = new Map(Object.entries(state.latest ?? {}).filter(([, last]) => sent.has(last.id)))
   const versions = { ...state.versions }
   let failures = 0,
     count = 0
@@ -284,13 +409,14 @@ export async function monitor({ state, request, status, deliver, now, save }) {
   }
   async function emit(item) {
     const id = digest(item.key)
-    if (sent.has(id)) {
-      sent.set(id, now)
-      return
+    const repeatSync = item.synced && latest.get(item.group)?.key === item.syncKey
+    if (!sent.has(id) && !repeatSync) {
+      if (count++ > 0) await pause(300)
+      await deliver(item)
     }
-    if (count++ > 0) await pause(300)
-    await deliver(item)
     sent.set(id, now)
+    if (item.syncKey) latest.set(item.group, { id, key: item.syncKey })
+    if (item.passKey) sent.set(item.passKey, now)
   }
   await attempt('pull requests', async () => {
     for (let page = 1; page <= 5; page++) {
@@ -299,12 +425,19 @@ export async function monitor({ state, request, status, deliver, now, save }) {
       )
       for (const p of pulls) {
         if (p.state !== 'open' && !(Date.parse(p.merged_at) >= cutoff)) continue
+        if (p.merged_at && sent.has(digest('pr/' + p.number + '/merged'))) continue
         if (p.state === 'open' && Date.parse(p.updated_at) < now - 48 * hour) continue
         await attempt('PR ' + p.number, async () => {
           const notices = await pullNotices(p, request, now)
           if (notices.length && p.state === 'open') {
             const live = await request('pulls/' + p.number)
-            if (live.head.sha !== p.head.sha || live.state !== 'open' || live.draft) return
+            if (
+              live.head.sha !== p.head.sha ||
+              live.state !== 'open' ||
+              live.draft ||
+              live.base.ref !== 'main'
+            )
+              return
           }
           for (const item of notices) await emit(item)
         })
@@ -360,7 +493,13 @@ export async function monitor({ state, request, status, deliver, now, save }) {
     }
     initialized = true
   })
-  save({ start: state.start, sent: Object.fromEntries(sent), versions, initialized })
+  save({
+    start: state.start,
+    sent: Object.fromEntries(sent),
+    latest: Object.fromEntries(latest),
+    versions,
+    initialized,
+  })
   if (failures) throw Error('One or more checks failed')
   console.log('Sent ' + count + ' notification(s)')
 }

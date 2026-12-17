@@ -24,12 +24,60 @@ const run = {
   pull_requests: [{ number: 82 }],
   conclusion: 'success',
 }
-const note = {
-  id: 42,
-  original_commit_id: sha,
+function receipt(found, head = sha, status = 'completed', security = { status: null, commit_sha: null }) {
+  const payload = {
+    code_review: {
+      commit_sha: head,
+      status,
+      has_any_findings: found,
+      has_unresolved_findings: found,
+    },
+    security_review: security,
+  }
+  return [
+    {
+      user: official,
+      id: 51,
+      body:
+        '<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ' +
+        JSON.stringify(payload) +
+        ' -->',
+    },
+  ]
+}
+function finding(level, title, id = 42, head = sha) {
+  const color = { P0: 'red', P1: 'orange', P2: 'yellow', P3: 'lightgrey' }[level]
+  return {
+    id,
+    original_commit_id: head,
+    pull_request_review_id: 73,
+    user: official,
+    path: 'demo.js',
+    body:
+      '**<sub><sub>![' +
+      level +
+      ' Badge](https://img.shields.io/badge/' +
+      level +
+      '-' +
+      color +
+      '?style=flat)</sub></sub>  ' +
+      title +
+      '**\n\ndo not forward\n<!-- codex-code-review-finding:v1 -->',
+  }
+}
+const note = finding('P2', 'Rate-limit stream quota warnings across calls')
+const review = {
+  id: 73,
   user: official,
-  path: 'demo.js',
-  body: '![P2 Badge] do not forward\n<!-- codex-code-review-finding:v1 -->',
+  commit_id: sha,
+  state: 'COMMENTED',
+  body: '<!-- codex-review-receipt:v1 -->',
+}
+const synced = {
+  ...run,
+  actor: { type: 'Bot', id: 41898282, login: 'github-actions[bot]' },
+  conclusion: 'action_required',
+  created_at: new Date(now).toISOString(),
 }
 const status = { context: 'nan-review', state: 'failure', description: 'Codex review: findings' }
 const build = {
@@ -48,17 +96,18 @@ function fixture({
   pulls = [p],
   live = p,
   workflowRuns = [],
-  reviews = [],
+  reviews = [review],
   permission = { user: { id: 15 }, permission: 'read' },
-  summary = [],
+  summary = statuses.includes(status) ? receipt(true) : [],
 } = {}) {
   return async (path) => {
     if (path.startsWith('pulls?')) return pulls
     if (path === 'pulls/82') return live
     if (path.startsWith('actions/runs?')) return { workflow_runs: workflowRuns }
     if (path.startsWith('actions/workflows/verify.yml/runs?')) return { workflow_runs: runs }
-    if (path === 'commits/' + sha + '/status') return { statuses }
-    if (path.startsWith('pulls/82/comments?')) return notes
+    if (path === 'commits/' + live.head.sha + '/status' || path === 'commits/' + sha + '/status')
+      return { statuses }
+    if (path === 'pulls/82/reviews/73/comments?per_page=100') return notes
     if (path.startsWith('pulls/82/reviews?')) return reviews
     if (path === 'collaborators/reviewer/permission') return permission
     if (path.startsWith('issues/82/comments?')) return summary
@@ -84,50 +133,174 @@ test('只向飞书固定域名发送带时间签名的纯文本卡片，拒绝 H
   await assert.rejects(call(hook, false, 0))
   await assert.rejects(call(hook.replace('cn/', 'cn.invalid/'), true, 0), /configuration/)
 })
-test('同一次提交可同时等待 CI 批准和收到 P2，消息只含可信状态与固定链接', async () => {
-  const payload = {
-    code_review: {
-      commit_sha: sha,
-      status: 'completed',
-      has_any_findings: true,
-      has_unresolved_findings: true,
-    },
-    security_review: { status: null, commit_sha: null },
-  }
-  const summary = [
-    {
-      user: official,
-      body:
-        '<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ' +
-        JSON.stringify(payload) +
-        ' -->',
-    },
-  ]
-  const opts = { statuses: [], summary, runs: [{ ...run, conclusion: 'action_required' }] }
-  const list = await pullNotices(p, fixture(opts), now)
-  assert.equal(list.length, 2)
-  assert.match(list[0].title, /等待批准/)
-  assert.match(list[1].title, /P2/)
-  assert.match(list[1].url, /pull\/82#discussion_r42$/)
-  assert.ok(!list[1].body.includes('do not forward'))
-  const fake = await pullNotices(
-    p,
+test('同一提交的 CI 等待与全部 P2 合为一张卡片，只保留可信主题和固定链接', async () => {
+  const notes = [note, finding('P2', 'Bound serialized rule frames to the receiver’s size limit', 43)]
+  const opts = { statuses: [], reviews: [review], summary: receipt(true), runs: [synced], notes }
+  const list = await pullNotices({ ...p, title: '平台 · 结构化日志' }, fixture(opts), now)
+  assert.equal(list.length, 1)
+  const [item] = list
+  assert.match(item.title, /P2/)
+  assert.match(item.body, /平台 · 结构化日志/)
+  assert.match(item.body, /等待批准运行/)
+  assert.match(item.body, /P0 × 0  P1 × 0  P2 × 2  P3 × 0/)
+  assert.match(item.body, /实时流限额/)
+  assert.match(item.body, /消息帧大小/)
+  assert.doesNotMatch(item.body, /请有写权限/)
+  const card = signedCard(item, 'secret', now).card
+  const root = 'https://github.com/infinityyf/NanTrippleOneTable'
+  assert.deepEqual(
+    card.elements[1].actions.map((a) => a.url),
+    [root + '/pull/82', root + '/pull/82#pullrequestreview-73', root + '/actions/runs/100'],
+  )
+  assert.doesNotMatch(JSON.stringify(item), /do not forward|demo.js|Bound serialized|Rate-limit/)
+  const [changed] = await pullNotices(p, fixture({ ...opts, runs: [run], statuses: [status] }), now)
+  assert.equal(changed.key, item.key)
+})
+test('同轮混合级别按优先级排序，摘要有界，卡片不带任意文本或链接', async () => {
+  const notes = ['P3', 'P2', 'P2', 'P1', 'P0', 'P2'].map((level, i) =>
+    finding(level, 'evil.example <at id=all>', i + 1),
+  )
+  const [item] = await pullNotices(
+    { ...p, title: '通知\nhttps://evil.example/' },
     fixture({
-      notes: [
-        { ...note, user: { id: 42 } },
-        { ...note, original_commit_id: 'f'.repeat(40) },
-      ],
+      summary: receipt(true),
+      reviews: [review],
+      notes,
+      runs: [{ ...run, conclusion: 'failure' }],
     }),
     now,
   )
-  assert.doesNotMatch(fake[0].title, /P2/)
-  assert.doesNotMatch(fake[0].url, /discussion/)
+  assert.match(item.title, /P0/)
+  assert.match(item.body, /P0 × 1  P1 × 1  P2 × 3  P3 × 1\n1\. P0/)
+  assert.match(item.body, /另有 1 条/)
+  assert.match(item.body, /CI 失败/)
+  assert.doesNotMatch(JSON.stringify(item), /evil|do not forward|<at/)
+})
+test('只接受当次官方审查，旧提交、回复、伪造及截断不生成数目或通过结论', async () => {
+  for (const override of [
+    { notes: [{ ...note, user: { ...official, login: 'fake' } }] },
+    { notes: [{ ...note, original_commit_id: 'f'.repeat(40) }] },
+    { notes: [{ ...note, in_reply_to_id: 2 }] },
+    { notes: [{ ...note, pull_request_review_id: 2 }] },
+    { notes: [{ ...note, body: note.body + '![P1 Badge]' }] },
+    { notes: [] },
+    { notes: Array(100).fill(note) },
+    { reviews: Array(100).fill(review) },
+    { reviews: [{ ...review, commit_id: 'f'.repeat(40) }] },
+  ]) {
+    const [item] = await pullNotices(
+      p,
+      fixture({ summary: receipt(true), reviews: [review], ...override }),
+      now,
+    )
+    assert.match(item.body, /明细待核对/)
+    assert.doesNotMatch(item.body, /P2|未发现问题/)
+  }
+  const old = receipt(true, 'b'.repeat(40))
+  assert.deepEqual(await pullNotices(p, fixture({ statuses: [], summary: old }), now), [])
+  const [bad] = await pullNotices(p, fixture({ statuses: [], summary: receipt(true).concat(old) }), now)
+  assert.match(bad.title, /待核对/)
+})
+test('审查中、无发现、仅 P3、单独安全阻塞和 CI 等待都有明确状态', async () => {
+  const get = (summary, opts = {}) => pullNotices(p, fixture({ statuses: [], summary, ...opts }), now)
+  const wait = [{ ...run, conclusion: 'action_required' }]
+  const [pending] = await get(receipt(null, sha, 'running'), { runs: wait })
+  const [done] = await get(receipt(false), { runs: wait })
+  assert.match(pending.body, /等待本次审查完成/)
+  assert.notEqual(done.key, pending.key)
+  assert.match(done.body, /未发现问题/)
+  assert.match(done.body, /请有写权限/)
+  const [passed] = await get(receipt(false))
+  assert.match(passed.title, /Codex 审查通过/)
+  const [advice] = await get(receipt(true), { reviews: [review], notes: [finding('P3', 'Minor')] })
+  assert.match(advice.body, /仅 P3 建议/)
+  assert.equal(advice.color, 'green')
+  const [security] = await get(
+    receipt(false, sha, 'completed', { commit_sha: sha, status: 'completed', has_any_findings: true }),
+  )
+  assert.equal(security.color, 'red')
+  assert.doesNotMatch(security.body, /未发现问题|P2/)
+})
+test('主线机器人同步先等待结果，同一阻塞不重发，新问题、CI 失败和作者新提交仍报告', async () => {
+  let state = config
+  const messages = []
+  const scan = async (digit, build, noteTitle, age = 0) => {
+    const head = digit.repeat(40)
+    const pr = { ...p, head: { ...p.head, sha: head } }
+    await monitor({
+      state,
+      now: now + age,
+      request: fixture({
+        pulls: [pr],
+        live: pr,
+        runs: [{ ...build, head_sha: head }],
+        statuses: [],
+        summary: noteTitle ? receipt(true, head) : receipt(null, head, 'running'),
+        reviews: [{ ...review, commit_id: head }],
+        notes: [finding('P2', noteTitle, 42, head)],
+      }),
+      save: (value) => (state = value),
+      deliver: async (item) => messages.push(item),
+      status: async () => ({
+        games: [{ id: 'demo', game: { id: 'demo', version: '1.0.0' }, mode: 'online' }],
+      }),
+    })
+  }
+  await scan('a', run, 'Quota')
+  await scan('b', synced)
+  await scan('b', synced, 'Quota')
+  assert.equal(messages.length, 1)
+  await scan('c', synced, 'Redact tokens')
+  await scan('c', { ...synced, conclusion: 'failure' }, 'Redact tokens')
+  await scan('d', run, 'Redact tokens')
+  assert.equal(messages.length, 4)
+  await scan('e', synced, 'Quota')
+  assert.equal(messages.length, 5)
+  await scan('f', synced, undefined, 13 * 60000)
+  assert.match(messages[5].title, /等待批准/)
+  assert.doesNotMatch(JSON.stringify(state), /Quota|Redact tokens|demo\.js/)
+})
+test('合并快于扫描也带回审查摘要，审查接口故障不丢合并通知', async () => {
+  const merged = { ...p, state: 'closed', merged_at: new Date(now).toISOString() }
+  const [ok] = await pullNotices(merged, fixture({ summary: receipt(false) }), now)
+  assert.match(ok.body, /未发现问题/)
+  assert.match(ok.actions[1][1], /#issuecomment-51$/)
+  const [missing] = await pullNotices(
+    merged,
+    async () => {
+      throw Error('unavailable')
+    },
+    now,
+  )
+  assert.match(missing.title, /已合并/)
+  assert.match(missing.body, /暂时无法读取/)
+})
+test('已在 CI 待批准卡片中报告的通过结论不重发，重新出现的 CI 失败独立通知', async () => {
+  let state = config
+  const messages = []
+  for (const conclusion of ['action_required', 'success', 'failure']) {
+    await monitor({
+      state,
+      now,
+      save: (next) => (state = next),
+      deliver: async (item) => messages.push(item),
+      request: fixture({ statuses: [], summary: receipt(false), runs: [{ ...run, conclusion }] }),
+      status: async () => ({
+        games: [{ id: 'demo', game: { id: 'demo', version: '1.0.0' }, mode: 'online' }],
+      }),
+    })
+  }
+  assert.equal(messages.length, 2)
+  assert.match(messages[0].body, /未发现问题/)
+  assert.match(messages[1].title, /CI 失败/)
+  const [conflict] = await pullNotices(p, fixture({ summary: receipt(false) }), now)
+  assert.match(conflict.body, /不一致/)
 })
 test('CI 仅认相同提交和分支，区分人工审核、通过及合并', async () => {
   const failed = { ...run, conclusion: 'failure' }
   const collect = (opts) => pullNotices(p, fixture({ statuses: [], ...opts }), now)
   assert.equal(
-    (await collect({ runs: [failed] }))[0].url,
+    (await collect({ runs: [failed] }))[0].actions[2][1],
     'https://github.com/infinityyf/NanTrippleOneTable/actions/runs/100',
   )
   for (const wrong of [
