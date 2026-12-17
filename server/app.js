@@ -294,18 +294,23 @@ export function platform({
     }
   }
   const counts = new Map()
+  const disabledWarnUntil = new Map()
   function limit(key, n) {
     const item = counts.get(key)
-    if (!item || Date.now() >= item.until) counts.set(key, { n: 1, until: Date.now() + 60000 })
+    const now = Date.now()
+    if (!item || now >= item.until) counts.set(key, { n: 1, until: now + 60000, warned: false })
     else {
       if (++item.n > n) {
-        logger.warn('http', 'rate_limit', {
-          scope: 'ops',
-          code: 'RATE_LIMIT',
-          status: 429,
-          msg: '触发频率限制',
-          meta: { bucket: key.split(':')[0], limit: n },
-        })
+        if (!item.warned) {
+          item.warned = true
+          logger.warn('http', 'rate_limit', {
+            scope: 'ops',
+            code: 'RATE_LIMIT',
+            status: 429,
+            msg: '触发频率限制',
+            meta: { bucket: key.split(':')[0], limit: n },
+          })
+        }
         ensure(false, 'RATE_LIMIT', '操作过于频繁，请稍后再试', 429)
       }
     }
@@ -451,15 +456,15 @@ export function platform({
     const mutation = req.method === 'POST'
     if (mutation) ensure(req.headers.origin === origin, 'BAD_ORIGIN', '页面来源不匹配', 403)
     if (spec.access === 'publisher') {
-      ensure(delivery, 'SYNC_DISABLED', '本站未配置更新服务', 503)
       limit('publisher:' + ip, 60)
+      ensure(delivery, 'SYNC_DISABLED', '本站未配置更新服务', 503)
       const input = spec.input.parse(await readBody(req, 1024))
       ctx.gameId = input.gameId
       return json(res, 200, spec.output.parse(publisherRequest(db, origin, input, Date.now(), automaticKey, logger)))
     }
     if (spec.access === 'signed') {
-      ensure(opsKey || gamePull, 'LOGS_DISABLED', '本站未启用远程日志查询', 503)
       limit('logs:' + ip, 60)
+      ensure(opsKey || gamePull, 'LOGS_DISABLED', '本站未启用远程日志查询', 503)
       const input = spec.input.parse(await readBody(req, 4096))
       ctx.gameId = input.gameId
       return json(
@@ -541,7 +546,12 @@ export function platform({
     res.on('finish', () => {
       const ms = performance.now() - started
       const status = ctx.status ?? res.statusCode
-      if (ctx.logged) return // already logged with stack in fail()
+      if (ctx.logged || ctx.code === 'RATE_LIMIT') return // already logged with stack in fail() or coalesced in limit()
+      if (ctx.code === 'LOGS_DISABLED' || ctx.code === 'SYNC_DISABLED') {
+        const now = Date.now()
+        if ((disabledWarnUntil.get(ctx.code) ?? 0) > now) return
+        disabledWarnUntil.set(ctx.code, now + 60000)
+      }
       const isApi = Boolean(ctx.op)
       const slow = ms >= logger.slowHttpMs
       const noisyStatic = !isApi && status < 400 && !slow

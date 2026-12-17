@@ -374,11 +374,39 @@ test('分层 Ed25519 远程拉取、跨游戏隔离、客户端上报、动态 i
   })
   assert.equal(closedRes.status, 503)
   assert.equal((await closedRes.json()).error.code, 'LOGS_DISABLED')
-  // Server-side 5xx Problems (like 503 LOGS_DISABLED) must still emit HTTP error completion logs
+  // Server-side 5xx Problems (like 503 LOGS_DISABLED) must still emit HTTP error completion logs,
+  // while repeated unauthenticated probes are rate-limited by IP and coalesced to avoid log amplification.
+  for (let i = 0; i < 64; i++) {
+    const r = await fetch(closedApp.origin + '/api/v1/logs/query', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: closedApp.origin },
+      body: '{}',
+    })
+    const body = await r.json()
+    if (i < 59) {
+      assert.equal(r.status, 503)
+      assert.equal(body.error.code, 'LOGS_DISABLED')
+    } else {
+      assert.equal(r.status, 429)
+      assert.equal(body.error.code, 'RATE_LIMIT')
+    }
+  }
   const closedHttpErrs = closedApp.logger.query({ categories: ['http'], levels: ['error'], limit: 20 }).entries
-  assert.ok(
-    closedHttpErrs.some((e) => e.status === 503 && e.code === 'LOGS_DISABLED'),
-    '5xx Problem 响应必须保留 HTTP 错误日志',
+  assert.equal(
+    closedHttpErrs.filter((e) => e.status === 503 && e.code === 'LOGS_DISABLED').length,
+    1,
+    '5xx LOGS_DISABLED 响应应保留首条 HTTP 错误日志且在窗口内折叠重复告警',
+  )
+  const closedRateWarns = closedApp.logger.query({ categories: ['http'], levels: ['warn'], limit: 20 }).entries
+  assert.equal(
+    closedRateWarns.filter((e) => e.event === 'rate_limit').length,
+    1,
+    '触发 IP 限流后同一窗口内只应写入 1 条 rate_limit 折叠告警',
+  )
+  assert.equal(
+    closedRateWarns.filter((e) => e.event === 'http_request' && e.status === 429).length,
+    0,
+    '429 RATE_LIMIT 不得在 finish 回调重复写入 http_request 告警',
   )
 
   // 2. Enabled platform with ops key + game pull
