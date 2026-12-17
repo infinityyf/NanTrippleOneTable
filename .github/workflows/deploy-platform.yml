@@ -30,6 +30,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       actions: read
+      contents: read
       id-token: write
     steps:
       # Fresh runner, no checkout or PR code. Only the owner may request production.
@@ -65,7 +66,27 @@ jobs:
           if [[ -n "$PIN" ]]; then
             echo stale > "$REASON"
             attempt="$(jq -er .run_attempt <<<"$run")"
-            [[ "$sha" == "$GITHUB_SHA" && "$PIN" == "$sha:$BUILD:$attempt:$id:$sum" ]]
+            expected="$sha:$BUILD:$attempt:$id:$sum"
+            if [[ "$sha" == "$GITHUB_SHA" ]]; then
+              [[ "$PIN" == "$expected" ]]
+            else
+              # Cross-commit approval is bound to this dispatch HEAD, never a moving ref.
+              [[ "$PIN" == "$expected:$GITHUB_SHA" ]]
+              platform_tree() {
+                gh api "repos/$GITHUB_REPOSITORY/git/trees/$1" | jq -ce '
+                  select(.truncated == false) | .tree |
+                  select(type == "array" and (length == (unique_by(.path) | length))) |
+                  select(all(.[]; (.path | type == "string" and length > 0 and (contains("/") | not))
+                    and (.mode | type == "string") and (.type | type == "string")
+                    and (.sha | test("^[0-9a-f]{40}$")))) |
+                  select(([.[] | select(.mode == "040000" and .type == "tree") | .path] as $dirs
+                    | (["projects", ".github", "server"] - $dirs) == [])) |
+                  map(select(.path != "projects") | [.path, .mode, .type, .sha]) | sort'
+              }
+              original="$(platform_tree "$sha")"
+              current="$(platform_tree "$GITHUB_SHA")"
+              [[ "$original" == "$current" ]]
+            fi
           fi
           echo artifact > "$REASON"
           gh api "$api/artifacts/$id/zip" > platform.zip

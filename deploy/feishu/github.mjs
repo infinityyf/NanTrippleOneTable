@@ -27,35 +27,55 @@ export function github(token, post = fetch) {
   }
 }
 
-const main = (run, sha) =>
+const main = (run) =>
   run.head_branch === 'main' &&
-  run.head_sha === sha &&
+  /^[0-9a-f]{40}$/.test(run.head_sha) &&
   run.head_repository?.id === repoId &&
   run.repository?.id === repoId
 
-// Require a current main build with exactly one unexpired platform package.
-export async function candidate(api, missing) {
-  const { sha } = await api('commits/main')
-  check(/^[0-9a-f]{40}$/.test(sha))
-  const { workflow_runs: rows } = await api(
-    'actions/workflows/verify.yml/runs?branch=main&head_sha=' + sha + '&per_page=100',
-  )
-  const run = rows.find(
-    (r) =>
-      main(r, sha) &&
-      r.path === '.github/workflows/verify.yml' &&
-      ['workflow_dispatch', 'push'].includes(r.event),
-  )
-  if (!run) {
-    if (missing) await missing(sha)
-    return
+// An immutable, completed game-only attempt cannot later produce a platform package.
+// Cache just that fact. Always re-read the current run attempts, package and Git trees.
+const gamesOnly = new WeakMap()
+async function gameBuild(api, run) {
+  if (!gamesOnly.has(api)) gamesOnly.set(api, new Set())
+  const seen = gamesOnly.get(api)
+  const attempt = run.id + '/attempts/' + run.run_attempt
+  const data = await api('actions/runs/' + attempt + '/jobs?per_page=100')
+  const jobs = data.jobs
+  if (!Array.isArray(jobs) || jobs.length !== data.total_count ||
+      !jobs.some(j => j.name === 'game-starter' && j.conclusion === 'skipped') ||
+      !jobs.some(j => /^game \([a-z][a-z0-9-]+\)$/.test(j.name) && j.conclusion === 'success') ||
+      jobs.some(j => j.name === 'verify' || j.name === 'verify-shard-2')) return false
+  if (seen.size >= 100) seen.clear()
+  seen.add(attempt)
+  return true
+}
+
+// Compare complete, non-recursive root trees. Never infer equivalence from a
+// truncated changed-files list, or traverse a game's files.
+async function platformTree(api, sha) {
+  const { tree, truncated } = await api('git/trees/' + sha)
+  check(truncated === false && Array.isArray(tree) && tree.length > 0)
+  const entries = new Map()
+  for (const { path, type, mode, sha: id } of tree) {
+    check(typeof path === 'string' && path && !path.includes('/') && !entries.has(path) &&
+      typeof mode === 'string' && typeof type === 'string' && /^[0-9a-f]{40}$/.test(id))
+    entries.set(path, [path, mode, type, id])
   }
-  if (run.status !== 'completed' || run.conclusion !== 'success') return
-  check(valid(run.id) && valid(run.run_attempt))
+  for (const key of ['projects', '.github', 'server']) {
+    const entry = entries.get(key)
+    check(entry?.[1] === '040000' && entry[2] === 'tree')
+  }
+  entries.delete('projects')
+  return JSON.stringify([...entries.values()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+}
+
+async function artifact(api, run) {
+  const sha = run.head_sha
   const name = 'platform-' + sha
   const { total_count, artifacts } = await api('actions/runs/' + run.id + '/artifacts?name=' + name)
-  if (!total_count) {
-    if (missing) await missing(sha)
+  if (total_count === 0) {
+    check(Array.isArray(artifacts) && artifacts.length === 0)
     return
   }
   const [a] = artifacts
@@ -73,11 +93,47 @@ export async function candidate(api, missing) {
   return { sha, build: run.id, pin: [sha, run.id, run.run_attempt, a.id, a.digest].join(':') }
 }
 
+// Scheduled approval is always for the exact current commit. Only a manual
+// card can keep its original immutable build across game-only merges.
+export async function candidate(api, { missing, manual = false } = {}) {
+  const { sha } = await api('commits/main')
+  check(/^[0-9a-f]{40}$/.test(sha))
+  const filter = manual ? '' : '&head_sha=' + sha
+  const { workflow_runs: rows } = await api(
+    'actions/workflows/verify.yml/runs?branch=main' + filter + '&per_page=100',
+  )
+  for (const run of rows) {
+    if (run.path !== '.github/workflows/verify.yml' ||
+        !['workflow_dispatch', 'push'].includes(run.event)) continue
+    check(main(run) && valid(run.id) && valid(run.run_attempt))
+    if (!manual && run.head_sha !== sha) continue
+    if (run.status !== 'completed') {
+      if (manual) throw Error('pending')
+      return
+    }
+    if (run.conclusion !== 'success') return
+    if (manual && gamesOnly.get(api)?.has(run.id + '/attempts/' + run.run_attempt)) continue
+    const target = await artifact(api, run)
+    if (!target) {
+      if (manual && await gameBuild(api, run)) continue
+      break
+    }
+    if (sha !== target.sha) {
+      const [before, after] = await Promise.all([platformTree(api, target.sha), platformTree(api, sha)])
+      if (before !== after) return
+    }
+    check((await api('commits/main')).sha === sha, 'stale')
+    return { ...target, head: sha }
+  }
+  if (missing) await missing(sha)
+}
+
 export async function dispatch(api, target, mode) {
   check(['preview', 'safe', 'reconnect'].includes(mode))
+  const pin = target.head === target.sha ? target.pin : target.pin + ':' + target.head
   const { workflow_run_id: id } = await api('actions/workflows/deploy-platform.yml/dispatches', {
     ref: 'main',
-    inputs: { build: String(target.build), mode, pin: target.pin },
+    inputs: { build: String(target.build), mode, pin },
   })
   check(valid(id))
   return id
@@ -88,7 +144,7 @@ export async function finished(api, target, mode, id) {
   const run = await api(path)
   check(
     run.id === id &&
-      main(run, target.sha) &&
+      main(run) && run.head_sha === target.head &&
       run.path === '.github/workflows/deploy-platform.yml' &&
       run.actor?.id === owner &&
       run.triggering_actor?.id === owner &&

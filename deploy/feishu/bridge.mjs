@@ -35,7 +35,9 @@ export function bridge({ config, state, chat, api, idle = platformIdle, now = Da
         state.flag('daily') !== day && !state.flag('active')
       // A game-only merge may have no platform artifact. Request one exact main
       // build, never publish games and never substitute an older branch.
-      const target = await candidate(api, daily ? async sha => {
+      const waiting = state.flag('waiting')
+      const manual = waiting ? !JSON.parse(waiting).automatic : !daily
+      const requestBuild = async sha => {
         if (state.flag('built') === day || state.flag('active') || state.flag('waiting')) return
         if (!await approved(sha)) {
           state.set('daily', day)
@@ -48,8 +50,14 @@ export function bridge({ config, state, chat, api, idle = platformIdle, now = Da
         await api('actions/workflows/verify.yml/dispatches', {
           ref: 'main', inputs: { platform: true, game: '' },
         })
-      } : undefined)
-      const waiting = state.flag('waiting')
+      }
+      let target
+      try {
+        target = await candidate(api, { manual, missing: daily && !waiting ? requestBuild : undefined })
+      } catch (e) {
+        if (e.message === 'pending') return
+        throw e
+      }
       if (waiting && !state.flag('active')) {
         const { who, pin, revision, message, reason, automatic } = JSON.parse(waiting)
         const current = live && target?.pin === pin && state.flag('done') !== pin &&
@@ -71,7 +79,7 @@ export function bridge({ config, state, chat, api, idle = platformIdle, now = Da
           return
         }
       }
-      if (daily && target && !state.flag('active') && !state.flag('waiting')) {
+      if (daily && !waiting && target && !state.flag('active') && !state.flag('waiting')) {
         if (state.flag('done') === target.pin) {
           state.set('daily', day)
           return
@@ -143,7 +151,8 @@ export function bridge({ config, state, chat, api, idle = platformIdle, now = Da
 
   async function verify(who, target, revision, automatic) {
     if (automatic) check(live && config.daily && who === owner && await approved(target.sha), 'stale')
-    check((await candidate(api))?.pin === target.pin, 'stale')
+    const current = await candidate(api, { manual: !automatic })
+    check(current?.pin === target.pin, 'stale')
     const members = await chat.members(group)
     check(
       members.has(who) &&
@@ -155,6 +164,7 @@ export function bridge({ config, state, chat, api, idle = platformIdle, now = Da
     check(state.flag('done') !== target.pin, 'stale')
     if (!automatic) check(state.flag('panel') === board(target) &&
       state.get('SELECT 1 FROM cards WHERE message=? AND expires>?', state.flag('last'), Date.now()), 'stale')
+    return current
   }
 
   async function launch(who, mode, target, resumeRevision, automatic = false) {
@@ -172,19 +182,19 @@ export function bridge({ config, state, chat, api, idle = platformIdle, now = Da
       }
       for (const step of resume ? [mode] : ['preview', mode]) {
         phase = step
-        await verify(who, target, revision, automatic)
+        const current = await verify(who, target, revision, automatic)
         if (step === 'reconnect') state.set('waiting', '')
         state.record(who, 'dispatch/' + step, target.pin)
         // Persist the lock before a side effect. Never retry a POST after timeout or restart.
         unknown = true
-        run = await dispatch(api, target, step)
+        run = await dispatch(api, current, step)
         state.record(who, 'run/' + step, run)
         if (step === 'preview') await send('正在预检', label + '。预检通过后再次校验权限。', run, 'blue')
         let status = 'pending'
         const deadline = Date.now() + 10 * minute
         while (status === 'pending' && Date.now() < deadline) {
           await pause(5000)
-          status = await finished(api, target, step, run)
+          status = await finished(api, current, step, run)
         }
         check(status !== 'pending', 'timeout')
         unknown = false
@@ -215,11 +225,13 @@ export function bridge({ config, state, chat, api, idle = platformIdle, now = Da
       state.record(who, unknown ? 'check-required' : 'stopped', phase)
       const why = unknown
         ? '工作流结果待核对，已暂停新部署。请管理员核实后解锁。'
-        : e.message === 'stale'
-          ? '构建已变化，请使用最新构建卡片。'
-          : e.message === 'revoked'
-            ? '群成员或上线权限已变化，请核对授权名单。'
-            : '无法核实构建或服务状态，未继续部署。'
+        : e.message === 'pending'
+          ? '主线构建尚未完成。完成后可重试，若有新平台卡片请用新卡片。'
+          : e.message === 'stale'
+            ? '平台文件或构建已变化。请使用最新平台卡片，如无新卡片请在当前 main 单独构建平台。'
+            : e.message === 'revoked'
+              ? '群成员或上线权限已变化，请核对授权名单。'
+              : '无法核实构建或服务状态，未继续部署。'
       await send(unknown ? '需要人工核对' : '部署已停止', label + '。' + why, run || target.build, 'orange')
     } finally {
       if (!unknown) state.release(target.pin)

@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, mkdirSync, mkdtempDisposableSync } from 'node:fs'
@@ -55,6 +56,7 @@ async function setup(options = {}) {
     messages,
     requests,
     jobs,
+    dispatched: new Map(),
     head: sha,
     build: { ...build },
     artifact: { ...artifact },
@@ -76,15 +78,32 @@ async function setup(options = {}) {
       assert.deepEqual(body.inputs, {
         mode: body.inputs.mode,
         build: '77',
-        pin: sha + ':77:1:31:' + artifact.digest,
+        pin: sha + ':77:1:31:' + artifact.digest + (sha === f.head ? '' : ':' + f.head),
       })
       requests.push(body.inputs.mode)
       if (f.unknown) throw Error('connection lost')
+      f.dispatched.set(100 + requests.length, f.head)
       return { workflow_run_id: 100 + requests.length }
     }
     if (path === 'commits/main') return { sha: f.head }
-    if (path.startsWith('actions/workflows/verify.yml/runs?')) return { workflow_runs: f.noRun ? [] : [f.build] }
-    if (path.startsWith('actions/runs/77/artifacts?')) return f.missing ? {total_count: 0} : { total_count: 1, artifacts: [f.artifact] }
+    if (path.startsWith('actions/workflows/verify.yml/runs?'))
+      return { workflow_runs: f.noRun ? [] : [f.game, f.build].filter(Boolean) }
+    if (path.startsWith('actions/runs/78/artifacts?')) return { total_count: 0, artifacts: [] }
+    if (path === 'actions/runs/78/attempts/1/jobs?per_page=100') {
+      return { total_count: f.incomplete ? 3 : 2, jobs: [
+        { name: 'game-starter', conclusion: f.wasPlatform ? 'success' : 'skipped' },
+        { name: 'game (test-game)', conclusion: 'success' },
+      ] }
+    }
+    if (path.startsWith('git/trees/')) {
+      const id = path.slice('git/trees/'.length)
+      return { truncated: !!f.truncated, tree: [
+        { path: '.github', type: 'tree', mode: '040000', sha },
+        { path: 'projects', type: 'tree', mode: f.symlink ? '120000' : '040000', sha: id },
+        { path: 'server', type: 'tree', mode: '040000', sha: f.samePlatform ? sha : id },
+      ] }
+    }
+    if (path.startsWith('actions/runs/77/artifacts?')) return f.missing ? {total_count: 0, artifacts: []} : { total_count: 1, artifacts: [f.artifact] }
     if (/^actions\/runs\/10[12]\/artifacts$/.test(path)) return { artifacts: f.reasons }
     if (path.endsWith('/attempts/1/jobs'))
       return {
@@ -110,6 +129,7 @@ async function setup(options = {}) {
         id,
         actor,
         triggering_actor: actor,
+        head_sha: f.dispatched.get(id),
         path: '.github/workflows/deploy-platform.yml',
         display_title: 'platform 77 ' + requests.at(-1),
         ...f.override,
@@ -173,6 +193,127 @@ for (const [i, mode] of ['safe', 'reconnect'].entries())
     for (const e of [event, f.event(i)]) assert.equal(f.handle(e).toast.type, 'error')
     assert.equal(f.state.flag('active'), undefined)
   })
+// Exercise the actual inline guard on the Linux CI runner, with no API calls or secrets.
+test('部署工作流独立核对提交、原始制品和两份根目录', { skip: process.platform !== 'linux' }, () => {
+  const yml = readFileSync(new URL('../.github/workflows/deploy-platform.yml', import.meta.url), 'utf8')
+  const guard = yml.slice(yml.indexOf('expected="$sha:'), yml.indexOf('\n          fi\n          echo artifact'))
+  assert.match(guard, /platform_tree/)
+  const head = 'b'.repeat(40)
+  const pin = sha + ':77:1:31:' + artifact.digest
+  const tree = (server, projects) => ({
+    truncated: false,
+    tree: Object.entries({ server, projects, '.github': sha }).map(([path, id]) =>
+      ({ path, type: 'tree', mode: '040000', sha: id })),
+  })
+  const result = (ref, expected, current) => spawnSync('bash', ['-c', [
+    'set -euo pipefail',
+    'gh() { case "$2" in */"$sha") echo "$OLD" ;; */"$GITHUB_SHA") echo "$NEW" ;; *) return 1 ;; esac; }',
+    guard,
+  ].join('\n')], {
+    env: {
+      PATH: process.env.PATH, GITHUB_REPOSITORY: 'demo/repo', GITHUB_SHA: ref,
+      sha, BUILD: '77', attempt: '1', id: '31', sum: artifact.digest, PIN: expected,
+      OLD: JSON.stringify(tree(sha, sha)), NEW: JSON.stringify(current),
+    },
+  }).status
+  const bound = pin + ':' + head
+  assert.equal(result(sha, pin, {}), 0)
+  assert.equal(result(head, bound, tree(sha, head)), 0)
+  assert.notEqual(result(head, pin, tree(sha, head)), 0)
+  assert.notEqual(result(head, bound.replace(':31:', ':32:'), tree(sha, head)), 0)
+  assert.notEqual(result(head, bound, tree(head, head)), 0)
+  assert.notEqual(result(head, bound, { ...tree(sha, head), truncated: true }), 0)
+})
+
+function gameMerge(f, head = 'b'.repeat(40)) {
+  f.head = head
+  f.game = { ...build, id: 78, head_sha: head }
+  f.samePlatform = true
+}
+
+test('仅游戏合入后原卡片仍绑定原包，两个阶段各自绑定最新主线', async () => {
+  for (const [index, mode] of ['safe', 'reconnect'].entries()) {
+    const f = await setup()
+    gameMerge(f)
+    await f.poll()
+    assert.equal(f.messages.length, 1)
+    f.beforeResult = () => {
+      if (f.requests.length === 1) gameMerge(f, 'c'.repeat(40))
+    }
+    await f.handle(f.event(index)).task
+    assert.deepEqual(f.requests, ['preview', mode])
+    assert.deepEqual(f.jobs.map(j => j.head_sha), ['b'.repeat(40), 'c'.repeat(40)])
+    assert.equal(f.state.flag('done'), sha + ':77:1:31:' + artifact.digest)
+    assert.equal(f.handle(f.event(index)).toast.type, 'error')
+  }
+})
+
+test('先有平台包再有同提交游戏构建，等待空闲后可跨游戏提交继续', async () => {
+  const f = await setup()
+  gameMerge(f, sha)
+  f.result = 'Waiting for platform idle'
+  await f.handle(f.event(0)).task
+  assert.ok(f.state.flag('waiting'))
+  gameMerge(f)
+  f.game.status = 'in_progress'
+  await f.poll()
+  assert.ok(f.state.flag('waiting'))
+  f.game.status = 'completed'
+  f.result = 'Platform deployment confirmed'
+  f.idle = true
+  await f.poll()
+  assert.deepEqual(f.requests, ['preview', 'safe', 'safe'])
+  assert.ok(f.state.flag('done'))
+  assert.ok(!f.state.flag('waiting'))
+})
+
+test('缺失平台包、任务不全、非游戏变化或不完整目录都不能沿用旧卡', async () => {
+  for (const change of [
+    f => { f.samePlatform = false },
+    f => { f.truncated = true },
+    f => { f.symlink = true },
+    f => { f.incomplete = true },
+    f => { f.wasPlatform = true },
+    f => { f.game.status = 'in_progress' },
+    f => { f.game.conclusion = 'failure' },
+    f => { f.artifact.id++ },
+    f => { f.build.run_attempt++ },
+    f => { f.artifact.expired = true },
+    f => { f.game.head_repository = {id: 1} },
+  ]) {
+    const f = await setup()
+    gameMerge(f)
+    change(f)
+    await f.handle(f.event(0)).task
+    assert.deepEqual(f.requests, [])
+    assert.ok(!f.state.flag('active'))
+  }
+})
+
+test('游戏合入后定时授权仍需当前主线构建，不能借用原手动卡片', async () => {
+  const f = await setup({ daily: true })
+  gameMerge(f)
+  f.clock += 1000
+  await f.poll()
+  assert.deepEqual(f.requests, ['build'])
+  assert.ok(!f.state.flag('done'))
+})
+
+test('跨提交预检后若平台变化则不切换，收到新平台包后发新卡', async () => {
+  const f = await setup()
+  gameMerge(f)
+  f.beforeResult = () => { f.samePlatform = false }
+  await f.handle(f.event(0)).task
+  assert.deepEqual(f.requests, ['preview'])
+  assert.ok(!f.state.flag('done'))
+  f.game = undefined
+  f.build.head_sha = f.head
+  f.artifact.name = 'platform-' + f.head
+  await f.poll()
+  assert.equal(f.handle(f.event(0)).toast.type, 'error')
+  assert.match(JSON.stringify(f.messages.at(-1).card), /bbbbbbbbbbbb/)
+})
+
 test('香港 06:00 只发布独立审核过的主线制品，每日去重，双版本满时等旧局自然结束', async () => {
   const f = await setup({ daily: true })
   assert.deepEqual(f.requests, [])
