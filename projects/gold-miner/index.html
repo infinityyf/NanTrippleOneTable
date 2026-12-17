@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>金脉探险队</title>
+<link rel="stylesheet" href="./game.css">
+</head>
+<body>
+<main id="game" class="idle">
+  <canvas id="field" aria-label="矿区"></canvas>
+  <div id="crew" aria-label="矿工排名和累计采得" hidden></div>
+  <header>
+    <button id="back" title="返回房间" aria-label="返回房间"><svg viewBox="0 0 24 24"><path d="M12 4 4 12l8 8M4 12h16"/></svg></button>
+    <div id="role"></div>
+    <div id="totals" hidden>
+      <strong id="money"></strong><progress id="bar" value="0" max="1"></progress>
+      <span id="mark"></span>
+    </div>
+    <div id="level"></div>
+    <b id="timer"></b>
+    <button id="rank" aria-label="查看采矿排名" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24"><path d="M6 4h12v5a6 6 0 0 1-12 0zM6 6H2q0 7 5 7m11-7h4q0 7-5 7m-5 2v5m-5 1h10"/></svg><span>排名</span></button>
+    <button id="help" title="玩法说明" aria-label="玩法说明">?</button>
+    <button id="sound" aria-label="音效" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l6 5V4L7 9ZM17 8q3 4 0 8m3-12q6 8 0 16"/><path id="mute" d="M3 3l18 18"/></svg></button>
+  </header>
+  <div id="picker" hidden><section id="select" class="panel">
+    <h1>选择关卡</h1><button id="cancel" aria-label="取消选关">×</button>
+    <div id="chapter"></div>
+    <div class="row">
+      <button id="prev" aria-label="上十关">‹</button>
+      <div id="numbers"></div>
+      <button id="next" aria-label="下十关">›</button>
+    </div>
+    <form id="jump">
+      <label for="stage">跳至</label>
+      <input id="stage" type="number" inputmode="numeric" min="1" max="9999" required value="1">
+      <span>关</span><button>前往</button>
+    </form>
+    <div id="goal"></div>
+    <button class="primary" id="accept">确定关卡</button>
+  </section></div>
+  <div id="launch" hidden>
+    <button id="pick">选关</button>
+    <span id="mission"></span>
+    <button class="primary" id="start">开始探矿</button>
+  </div>
+  <div id="tools" hidden>
+    <button id="blast"><canvas width="64" height="64"></canvas><span></span></button>
+    <div id="status"></div>
+    <button class="primary" id="drop">放钩 ↓</button>
+    <button class="primary" id="leave" hidden>收工</button>
+  </div>
+  <div id="count" hidden></div>
+  <div id="shade" hidden>
+    <section id="shop" class="panel" hidden>
+      <h1>矿谷补给站</h1>
+      <p id="purse"></p>
+      <div id="shelf"></div>
+      <p id="nextGoal"></p>
+      <div class="row"><button id="finish">结束探险</button><button class="primary" id="ready">继续探矿</button></div>
+    </section>
+    <section id="done" class="panel" hidden>
+      <h1 id="verdict"></h1>
+      <p id="report"></p>
+      <div id="scores"></div>
+      <button class="primary" id="exit">返回房间</button>
+    </section>
+  </div>
+  <aside id="toast" role="status">正在连接房间…</aside>
+</main>
+<dialog id="scoreboard" aria-labelledby="rank-title">
+  <h1 id="rank-title">采矿排名</h1>
+  <p id="rank-summary"></p>
+  <div id="live-scores"></div>
+  <p class="hint">按累计采得排名，同额并列。购物只扣余额。对局计时继续。</p>
+  <button class="primary" id="hide-rank">返回矿场</button>
+</dialog>
+<dialog id="guide">
+  <h1>矿工手册</h1>
+  <p>每关 60 秒，所有人的余额相加达到目标就能进补给站。多人共用矿场，先碰到矿物的钩子拿走它。</p>
+  <p><b>↓ / S / 空格</b> 或点矿场放钩。看准虚线，钩子碰到东西会自动回收。金块越大越重，钻石轻又值钱。时间到时只计算已拉到手的收入。</p>
+  <p><b>↑ / W</b> 引爆雷管，丢掉钩上物。小心红色炸药桶，连锁爆炸也会毁掉附近矿物。</p>
+  <p>星灯集齐三盏额外 +480。福袋里有金币、雷管或当关大力效果。驮晶鼹鼠和钻石都值 600。</p>
+  <p>达标后可继续攒钱或全员收工。补给消耗自己的余额，雷管保留，其余仅下一关生效。全员准备或倒计时结束自动出发。房主可在补给站结算。点击奖杯查看每人的本关采得、累计采得和余额。头顶显示累计采得和名次，同额并列。购物不影响排名。</p>
+  <button class="primary" id="close">明白了</button>
+</dialog>
+<script type="module" src="./client.js"></script>
+</body>
+</html>

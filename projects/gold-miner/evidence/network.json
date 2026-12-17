@@ -1,0 +1,159 @@
+{
+  "report": [
+    {
+      "seat": 1,
+      "impaired": false,
+      "drawMs": {
+        "samples": 866,
+        "p50": 14,
+        "p95": 20.9,
+        "max": 64.7,
+        "over100": 0
+      },
+      "snapshotMs": {
+        "samples": 233,
+        "p50": 62.3,
+        "p95": 63.9,
+        "max": 66.4,
+        "over100": 0
+      },
+      "clickToShotMs": {
+        "samples": 14,
+        "p50": 56.7,
+        "p95": 62.6,
+        "max": 62.6,
+        "over100": 0
+      },
+      "late": 0
+    },
+    {
+      "seat": 2,
+      "impaired": false,
+      "drawMs": {
+        "samples": 867,
+        "p50": 14,
+        "p95": 20.9,
+        "max": 51.5,
+        "over100": 0
+      },
+      "snapshotMs": {
+        "samples": 233,
+        "p50": 62.4,
+        "p95": 63.9,
+        "max": 66.2,
+        "over100": 0
+      },
+      "clickToShotMs": {
+        "samples": 8,
+        "p50": 58.5,
+        "p95": 60.6,
+        "max": 60.6,
+        "over100": 0
+      },
+      "late": 0
+    },
+    {
+      "seat": 3,
+      "impaired": false,
+      "drawMs": {
+        "samples": 868,
+        "p50": 14,
+        "p95": 20.9,
+        "max": 71.8,
+        "over100": 0
+      },
+      "snapshotMs": {
+        "samples": 234,
+        "p50": 62.3,
+        "p95": 63.9,
+        "max": 67.3,
+        "over100": 0
+      },
+      "clickToShotMs": {
+        "samples": 11,
+        "p50": 57,
+        "p95": 60.7,
+        "max": 60.7,
+        "over100": 0
+      },
+      "late": 0
+    },
+    {
+      "seat": 4,
+      "impaired": false,
+      "drawMs": {
+        "samples": 870,
+        "p50": 14,
+        "p95": 20.9,
+        "max": 58.3,
+        "over100": 0
+      },
+      "snapshotMs": {
+        "samples": 234,
+        "p50": 62.3,
+        "p95": 63.8,
+        "max": 66,
+        "over100": 0
+      },
+      "clickToShotMs": {
+        "samples": 15,
+        "p50": 57.1,
+        "p95": 62.6,
+        "max": 62.6,
+        "over100": 0
+      },
+      "late": 0
+    },
+    {
+      "seat": 5,
+      "impaired": true,
+      "drawMs": {
+        "samples": 870,
+        "p50": 14,
+        "p95": 20.9,
+        "max": 22.9,
+        "over100": 0
+      },
+      "snapshotMs": {
+        "samples": 186,
+        "p50": 72.7,
+        "p95": 145,
+        "max": 150.7,
+        "over100": 46
+      },
+      "clickToShotMs": {
+        "samples": 10,
+        "p50": 138.8,
+        "p95": 214.4,
+        "max": 214.4,
+        "over100": 7
+      },
+      "late": 0
+    }
+  ],
+  "host": {
+    "tick": {
+      "samples": 283,
+      "p50": 62.3,
+      "p95": 63.7,
+      "max": 64.2,
+      "over100": 0
+    },
+    "worker": {
+      "samples": 284,
+      "p50": 0.2,
+      "p95": 0.4,
+      "max": 2.7,
+      "over100": 0
+    },
+    "broadcast": {
+      "samples": 284,
+      "p50": 0.1,
+      "p95": 0.2,
+      "max": 0.4,
+      "over100": 0
+    }
+  },
+  "common": 187,
+  "mismatches": 0
+}

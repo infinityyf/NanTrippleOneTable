@@ -1,0 +1,247 @@
+import { z } from 'zod'
+import { randomInt } from 'node:crypto'
+import { ensure } from './runtime.js'
+import { PIVOT, WIDTH, HEIGHT, REST, SELECT_MAX, STAGE_MS, goal, goods, minerals, field, moving, point, sweep, speed, total } from './mine.js'
+
+const number = z.number(), int = z.int(), bool = z.boolean()
+const pick = z.int().min(1).max(SELECT_MAX)
+const item = z.strictObject({id:int,t:z.enum(Object.keys(minerals)),x:int,y:int,dir:int})
+const product = z.enum(Object.keys(goods))
+const action = z.discriminatedUnion('type',[
+  z.strictObject({ type:z.literal('select'), stage:pick }),
+  z.strictObject({ type:z.literal('start'), stage:pick }),
+  ...['drop','blast'].map(type=>z.strictObject({type:z.literal(type),stage:int,shot:int})),
+  ...['leave','ready','finish'].map(type=>z.strictObject({type:z.literal(type),stage:int})),
+  z.strictObject({type:z.literal('buy'),stage:int,key:product})
+])
+const miner = z.strictObject({
+  seat:int, x:number, phase:number, angle:number, len:number, hook:z.enum(['aim','out','in']),
+  load:item.nullable(), shot:int, cash:int, earned:int, stageEarned:int, bombs:int, boosts:z.array(product), ready:bool
+})
+const view = z.strictObject({
+  stage:int, status:z.enum(['map','count','dig','shop','done']), left:int,
+  crew:z.array(miner), objects:z.array(item), target:int, stars:int, cleared:int,
+  offers:z.array(z.strictObject({key:product,price:int})),
+  effects:z.array(z.strictObject({id:int,x:number,y:number,age:int,text:z.string(),type:z.string()}))
+})
+// Private RNG state is serialized so that retries, restoration and worker replacement agree.
+function roll(s) {
+  s.rng=(Math.imul(s.rng,1664525)+1013904223)>>>0
+  return s.rng/4294967296
+}
+function event(s,type,x,y,text='') {
+  s.effects.push({id:++s.sequence,type,x,y,text,age:0})
+  if(s.effects.length>20) s.effects.shift()
+}
+function enter(s,stage) {
+  s.stage=stage
+  s.objects=field(stage,s.crew.length)
+  s.status='count'
+  s.left=3000
+  s.offers=[]
+  s.effects=[]
+  s.stars=0
+  const need=goal(stage,s.crew.length)
+  s.target=Math.max(s.target+need, total(s)+Math.round(need*.6))
+  for (const [i,p] of s.crew.entries()) {
+    p.stageEarned=0
+    p.phase=(i-(s.crew.length-1)/2)*.47
+    p.angle=sweep(p.phase)
+    p.len=REST
+    p.hook='aim'
+    p.load=null
+    p.ready=false
+  }
+}
+function closeShift(s) {
+  const pass=total(s)>=s.target
+  s.status=pass?'shop':'done'
+  s.left=pass?25000:0
+  if(pass) {
+    s.cleared++
+    s.offers=Object.entries(goods).map(([key,[,,base]])=>({
+      key,price:Math.round(base*(.55+roll(s)*.9))
+    }))
+  }
+  for(const p of s.crew) {
+    p.ready=false
+    p.boosts=[]
+    p.hook='aim'
+    p.load=null
+    p.len=REST
+  }
+}
+function collect(s,p) {
+  const t=p.load.t
+  let value=minerals[t][1], msg=''
+  if ((t==='r'||t==='R') && p.boosts.includes('book')) value*=3
+  if ((t==='d'||t==='M') && p.boosts.includes('oil')) value*=1.5
+  if (t==='s' && ++s.stars===3) { value+=480; msg='集齐星灯 ' }
+  if (t==='b') {
+    const draw=roll(s)
+    if(draw<.15 && p.bombs<9) { p.bombs++; msg='雷管 +1' }
+    else if(draw<.32 && !p.boosts.includes('power')) { p.boosts.push('power'); msg='大力！' }
+    else value=p.boosts.includes('luck')?700:Math.floor(30+roll(s)*570)
+  }
+  p.cash+=value
+  p.earned+=value
+  p.stageEarned+=value
+  event(s,'pay',p.x,PIVOT+70,msg+(value?'+$'+value:''))
+}
+function boom(s,x,y,radius) {
+  // Remove ignited barrels before expanding the next ring. Held items belong to their owners.
+  const queue=[[x,y,radius]]
+  for(const [cx,cy,r] of queue) {
+    event(s,'boom',cx,cy)
+    s.objects=s.objects.filter(o=>{
+      const ox=moving(o,STAGE_MS-s.left)
+      if(Math.hypot(ox-cx,o.y-cy)>r+minerals[o.t][0]) return true
+      if(o.t==='x') queue.push([ox,o.y,125])
+      return false
+    })
+  }
+}
+function step(s,ms) {
+  const contacts=[]
+  for(const p of s.crew) {
+    if(p.hook==='aim') {
+      p.phase+=ms*.001*speed(s.stage)
+      p.angle=sweep(p.phase)
+    } else if(p.hook==='out') {
+      const dx=Math.sin(p.angle),dy=Math.cos(p.angle)
+      const end=Math.min((HEIGHT-10-PIVOT)/dy,(dx>0?WIDTH-10-p.x:p.x-10)/Math.abs(dx))
+      const old=p.len
+      p.len=Math.min(end,p.len+ms*.78)
+      for(const o of s.objects) {
+        const x=moving(o,STAGE_MS-s.left)-p.x,y=o.y-PIVOT
+        const along=x*dx+y*dy, cross=x*dy-y*dx, r=minerals[o.t][0]+7
+        if(Math.abs(cross)>r) continue
+        const delta=Math.sqrt(r*r-cross*cross)
+        if(along+delta<old||along-delta>p.len) continue
+        // All advancing hooks move at the same speed. Distance within this
+        // slice is proportional to the time of contact, even on a wall hit.
+        const travel=Math.max(0,along-delta-old)
+        contacts.push({p,o,len:old+travel,arrival:Math.round(travel*1e6)})
+      }
+      if(p.len>=end) p.hook='in'
+    } else {
+      const rate=p.load ? minerals[p.load.t][2]*(p.boosts.includes('power')?1.8:1) : 810
+      p.len=Math.max(REST,p.len-rate*ms*.001)
+      if(p.len<=REST) {
+        if(p.load) collect(s,p)
+        p.load=null
+        p.hook='aim'
+      }
+    }
+  }
+  if(!contacts.length)return
+  // Order by contact, independent of the input array and cosmetic effects.
+  // A losing hook may still encounter another item in this same slice.
+  const n=s.crew.length,turn=s.tieStart
+  const priority=p=>(s.crew.indexOf(p)+n-turn)%n
+  contacts.sort((a,b)=>a.arrival-b.arrival||a.o.id-b.o.id||priority(a.p)-priority(b.p))
+  const hit=new Set()
+  for(const [index,{p,o,len,arrival}] of contacts.entries()) {
+    const i=s.objects.indexOf(o)
+    if(hit.has(p)||i<0) continue
+    const next=contacts[index+1]
+    if(next?.o===o && next.arrival===arrival && !hit.has(next.p))
+      s.tieStart=(s.crew.indexOf(p)+1)%n
+    hit.add(p)
+    s.objects.splice(i,1)
+    p.len=len
+    p.hook='in'
+    if(o.t==='x') boom(s,o.x,o.y,125)
+    else { p.load=o; event(s,'hit',...point(p)) }
+  }
+}
+function advance(s,duration) {
+  while(duration>0 && s.status!=='done') {
+    const ms=Math.min(duration,s.left,s.status==='dig'?10:Infinity)
+    duration-=ms
+    s.left-=ms
+    for(const e of s.effects) e.age+=ms
+    s.effects=s.effects.filter(e=>e.age<950)
+    if(s.status==='dig') step(s,ms)
+    if(s.left>0) continue
+    if(s.status==='count') { s.status='dig'; s.left=STAGE_MS }
+    else if(s.status==='dig') closeShift(s)
+    else if(s.status==='shop') enter(s,s.stage+1)
+  }
+}
+function apply(s,p,a,hostSeat) {
+  if (a.stage!==s.stage) return
+  if (s.status==='shop') {
+    if(a.type==='finish' && p.seat===hostSeat) {s.status='done'; s.left=0;return}
+    if(p.ready) return
+    if(a.type==='buy') {
+      const offer=s.offers.find(o=>o.key===a.key)
+      if(!offer || p.cash<offer.price || p.boosts.includes(a.key)) return
+      if(a.key==='bomb') {
+        if(p.bombs>=9) return
+        p.bombs++
+      } else p.boosts.push(a.key)
+      p.cash-=offer.price
+    }
+    if(a.type==='ready') {
+      p.ready=true
+      if(s.crew.every(c=>c.ready)) enter(s,s.stage+1)
+    }
+    return
+  }
+  if(s.status!=='dig' || p.ready) return
+  if(a.type==='leave' && total(s)>=s.target && p.hook==='aim') {
+    p.ready=true
+    if(s.crew.every(c=>c.ready)) closeShift(s)
+  }
+  if(a.shot!==p.shot) return
+  if(a.type==='drop' && p.hook==='aim') {
+    p.hook='out'
+    p.shot++
+    event(s,'fire',p.x,PIVOT)
+  }
+  if(a.type==='blast' && p.load && p.bombs>0) {
+    p.bombs--
+    p.load=null
+    boom(s,...point(p),70)
+  }
+}
+export default {
+  min:1,max:5,action,view,
+  setup({seats}) {
+    const crew=seats.map((seat,i)=>({
+      seat,x:WIDTH*(i+1)/(seats.length+1),hook:'aim',phase:0,angle:0,len:REST,load:null,shot:0,
+      cash:0,earned:0,stageEarned:0,bombs:1,boosts:[],ready:false
+    }))
+    return {status:'map',stage:1,crew,objects:[],effects:[],left:0,cleared:0,stars:0,
+      target:0,offers:[],clock:null,tieStart:0,sequence:0,rng:randomInt(2**32)}
+  },
+  project({clock,rng,sequence,tieStart,...v}) { return v },
+  reduce(s,{seat,hostSeat,action:a}) {
+    ensure(s.status==='map','LOCKED','已经开采')
+    ensure(seat===hostSeat && s.crew.some(p=>p.seat===seat),'HOST_ONLY','请入座房主选关')
+    if(a.type==='select') { s.stage=a.stage; return {} }
+    ensure(a.type==='start' && a.stage===s.stage,'INVALID','请确认关卡后再出发')
+    enter(s,a.stage)
+    return {running:true}
+  },
+  frame(s,{now,inputs,hostSeat}) {
+    if(s.status==='map') return {}
+    if(s.clock===null) s.clock=now
+    if(now<s.clock) return {}
+    const ordered=inputs.filter(x=>Number.isSafeInteger(x?.received)&&x.received<=now&&now-x.received<=700)
+      .sort((a,b)=>a.received-b.received)
+    for(const {seat,received,action:data} of ordered) {
+      const p=s.crew.find(p=>p.seat===seat)
+      if(!p || received<s.clock) continue
+      const parsed=action.safeParse(data)
+      if(!parsed.success) continue
+      advance(s,received-s.clock)
+      s.clock=received
+      apply(s,p,parsed.data,hostSeat)
+    }
+    advance(s,now-s.clock)
+    s.clock=now
+    return s.status==='done'?{scores:s.crew.map(p=>p.earned)}:{}
+  }
+}
