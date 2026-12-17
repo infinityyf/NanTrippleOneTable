@@ -264,6 +264,36 @@ test('主线机器人同步先等待结果，同一阻塞不重发，新问题�
   assert.equal(messages.length, 7)
   assert.doesNotMatch(JSON.stringify(state), /Quota|Redact tokens|demo\.js/)
 })
+test('开放 PR 的 CI 和审查接口独立降级，明细恢复后补发同一提交的完整结果', async () => {
+  const outage = (pattern, request) => async (path) => {
+    if (pattern.test(path)) throw Error('private network detail')
+    return request(path)
+  }
+  for (const conclusion of ['failure', 'action_required']) {
+    const request = fixture({ statuses: [], summary: receipt(true), runs: [{ ...run, conclusion }] })
+    for (const pattern of [/^issues\//, /\/reviews\?/, /\/reviews\/73\/comments/]) {
+      const [card] = await pullNotices(p, outage(pattern, request), now)
+      assert.match(card.title, conclusion === 'failure' ? /CI 失败/ : /等待批准/)
+      assert.match(card.body, /Codex Review　暂时无法读取/)
+      assert.doesNotMatch(JSON.stringify(card), /private network|未发现问题/)
+      assert.match(card.actions.at(-1)[1], /runs\/100$/)
+      const [recovered] = await pullNotices(p, request, now)
+      assert.match(recovered.body, /P2 × 1/)
+      assert.notEqual(card.key, recovered.key)
+    }
+  }
+  const [blocked] = await pullNotices(p, outage(/^actions\//, fixture()), now)
+  assert.match(blocked.body, /CI　暂时无法读取/)
+  assert.match(blocked.body, /P2 × 1/)
+  assert.equal(blocked.actions.length, 2)
+  const [failed] = await pullNotices(
+    p,
+    outage(/^(commits|issues)\//, fixture({ runs: [{ ...run, conclusion: 'failure' }] })),
+    now,
+  )
+  assert.match(failed.title, /CI 失败/)
+  await assert.rejects(pullNotices(p, outage(/.*/, fixture()), now), /Incomplete GitHub status/)
+})
 test('合并快于扫描也带回审查摘要，审查接口故障不丢合并通知', async () => {
   const merged = { ...p, state: 'closed', merged_at: new Date(now).toISOString() }
   const [ok] = await pullNotices(merged, fixture({ summary: receipt(false) }), now)

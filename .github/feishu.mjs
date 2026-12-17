@@ -233,9 +233,9 @@ export async function pullNotices(p, request, now) {
     return cache.get(path)
   }
   const url = link + '/pull/' + p.number
-  // A fast auto-merge can finish between scans. Preserve the merge alert even if the review API is down.
+  // Keep independently verifiable alerts available during a partial GitHub API outage.
+  const review = await reviewInfo(p, getOnce).catch(() => ({ result: '暂时无法读取', unavailable: true }))
   if (p.merged_at) {
-    const review = await reviewInfo(p, getOnce).catch(() => ({ result: '暂时无法读取' }))
     const item = prNotice(
       p,
       'merged',
@@ -247,10 +247,11 @@ export async function pullNotices(p, request, now) {
     if (review.anchor) item.actions.push(['查看审查', url + review.anchor])
     return [item]
   }
-  const builds = await request(
-    'actions/workflows/verify.yml/runs?event=pull_request&head_sha=' + sha + '&per_page=100',
-  )
-  const run = builds.workflow_runs.find(
+  const [builds, checks] = await Promise.allSettled([
+    request('actions/workflows/verify.yml/runs?event=pull_request&head_sha=' + sha + '&per_page=100'),
+    request('commits/' + sha + '/status'),
+  ])
+  const run = builds.value?.workflow_runs.find(
     (r) =>
       r.path === '.github/workflows/verify.yml' &&
       r.head_sha === sha &&
@@ -259,15 +260,13 @@ export async function pullNotices(p, request, now) {
       validId(r.id) &&
       (!r.pull_requests?.length || r.pull_requests.some((x) => x.number === p.number)),
   )
-  const status = (await request('commits/' + sha + '/status')).statuses.find(
-    (s) => s.context === 'nan-review',
-  )
-  const review = await reviewInfo(p, getOnce)
+  const status = checks.value?.statuses.find((s) => s.context === 'nan-review')
   const reason = status?.state === 'failure' ? (status.description ?? '') : ''
   const waiting = run?.conclusion === 'action_required' || run?.status === 'waiting'
   const failed = ['failure', 'timed_out', 'startup_failure'].includes(run?.conclusion)
   const synced = isSyncActor(run?.actor)
   function ciStatus() {
+    if (builds.status === 'rejected') return '暂时无法读取'
     if (!run) return '等待构建记录'
     if (waiting) return '等待批准运行'
     if (failed) return '失败'
@@ -306,7 +305,13 @@ export async function pullNotices(p, request, now) {
       'red',
     )
   }
-  const phase = review.passed ? 'done' : review.unknown ? 'unknown' : 'pending'
+  const phase = review.unavailable
+    ? 'unavailable'
+    : review.passed
+      ? 'done'
+      : review.unknown
+        ? 'unknown'
+        : 'pending'
   if (failed) return card('ci/' + phase, 'CI 失败', '请查看失败的检查并修复。', 'red')
   if (reason.startsWith('Owner approval required'))
     return card('owner/' + phase, '需要人工审核', '请检查所有者批准、反对意见或暂停标签。')
@@ -348,6 +353,8 @@ export async function pullNotices(p, request, now) {
   if (review.unknown) return card('unknown', '审查结果待核对', '请检查当前提交的官方摘要。')
   if (review.passed)
     return card('passed', 'Codex 审查通过', '合并仍以当前提交的 CI、审核门槛与批准为准。', 'green')
+  if (review.unavailable || builds.status === 'rejected' || checks.status === 'rejected')
+    throw Error('Incomplete GitHub status')
   return []
 }
 
