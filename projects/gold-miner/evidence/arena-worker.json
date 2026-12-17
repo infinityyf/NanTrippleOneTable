@@ -1,0 +1,79 @@
+[
+  {
+    "mode": "ffa",
+    "n": 2,
+    "frames": 5766,
+    "shots": 322,
+    "blasts": 3,
+    "water": 10,
+    "peak": 1554,
+    "p95ms": 0.075,
+    "maxMs": 1.988
+  },
+  {
+    "mode": "ffa",
+    "n": 3,
+    "frames": 5766,
+    "shots": 491,
+    "blasts": 3,
+    "water": 16,
+    "peak": 2227,
+    "p95ms": 0.074,
+    "maxMs": 1.261
+  },
+  {
+    "mode": "ffa",
+    "n": 4,
+    "frames": 5766,
+    "shots": 632,
+    "blasts": 4,
+    "water": 9,
+    "peak": 2667,
+    "p95ms": 0.074,
+    "maxMs": 1.126
+  },
+  {
+    "mode": "ffa",
+    "n": 5,
+    "frames": 5766,
+    "shots": 708,
+    "blasts": 5,
+    "water": 9,
+    "peak": 2913,
+    "p95ms": 0.082,
+    "maxMs": 0.738
+  },
+  {
+    "mode": "ffa",
+    "n": 6,
+    "frames": 5766,
+    "shots": 860,
+    "blasts": 6,
+    "water": 18,
+    "peak": 3478,
+    "p95ms": 0.096,
+    "maxMs": 0.614
+  },
+  {
+    "mode": "duo",
+    "n": 4,
+    "frames": 5766,
+    "shots": 632,
+    "blasts": 4,
+    "water": 9,
+    "peak": 2667,
+    "p95ms": 0.079,
+    "maxMs": 3.615
+  },
+  {
+    "mode": "trio",
+    "n": 6,
+    "frames": 5766,
+    "shots": 860,
+    "blasts": 6,
+    "water": 18,
+    "peak": 3479,
+    "p95ms": 0.094,
+    "maxMs": 1.205
+  }
+]

@@ -1,19 +1,32 @@
-import { REST, PIVOT, STAGE_MS, OUT_RATE, minerals, moving, reelRate, ropeEnd, speed, sweep } from './mine.js'
+import { tidal, digTime, waterReach, waterY } from './arena.js'
+import { REST, PIVOT, OUT_RATE, minerals, moving, reelRate, ropeEnd, speed, sweep } from './mine.js'
 
 // One analytic path per seat. The animation clock never waits for another
 // packet. Predict only the turnaround and reel speed, never item ownership.
-function path(p,s,at,origin=p.len){
+function path(p,s,at,origin=p.len,lag=0){
   const track={p,at,origin,edge:origin,back:reelRate(p.load,p.boosts),target:null,outMs:0}
   if(p.hook!=='out')return track
   const dx=Math.sin(p.angle),dy=Math.cos(p.angle)
   let edge=ropeEnd(p.x,dx,dy,s.crew.length)
+  const hot=tidal(s),elapsed=digTime(s)+lag
+  // The surface moves more slowly than even the shallowest outgoing tip.
+  // Bound the intersection once per launch, never per animation frame.
+  if(hot && edge>waterReach(s.round,elapsed+(edge-p.len)/OUT_RATE,dy)){
+    let lo=p.len
+    for(let i=0;i<8;i++){
+      const mid=(lo+edge)*.5
+      if(mid>waterReach(s.round,elapsed+(mid-p.len)/OUT_RATE,dy))edge=mid
+      else lo=mid
+    }
+  }
   for(const o of s.objects){
     const y=o.y-PIVOT,r=minerals[o.t][0]+7
-    const x=moving(o,STAGE_MS-s.left+Math.max(0,y/dy-p.len)/OUT_RATE)-p.x
+    const x=moving(o,elapsed+Math.max(0,y/dy-p.len)/OUT_RATE)-p.x
     const cross=x*dy-y*dx
     if(Math.abs(cross)>r)continue
     const along=x*dx+y*dy,delta=Math.sqrt(r*r-cross*cross)
     if(along+delta<p.len || along-delta>=edge)continue
+    if(hot && o.y>=waterY(s.round,elapsed+Math.max(0,along-delta-p.len)/OUT_RATE))continue
     edge=Math.max(p.len,along-delta)
     track.target=o.id
     track.back=reelRate(o.t==='x'?null:o,p.boosts)
@@ -47,7 +60,7 @@ export function createResponse(){
     const aim=old.drawn?.hook==='aim'?old.drawn:sample(old,now,rate,lead??0)
     pending={shot:p.shot,at:now,phase:aim.phase}
     const cast={...p,shot:p.shot+1,angle:aim.angle,phase:aim.phase,hook:'out',len:REST+4}
-    tracks.set(self,path(cast,state,now))
+    tracks.set(self,path(cast,state,now,cast.len,now-stamp))
     return pending
   }
   function cancel(press){

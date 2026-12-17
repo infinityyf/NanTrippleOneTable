@@ -40,6 +40,7 @@
     <button class="primary" id="accept">确定关卡</button>
   </section></div>
   <div id="launch" hidden>
+    <button id="mode" aria-haspopup="dialog" aria-label="选择玩法" hidden>合作闯关</button>
     <button id="pick">选关</button>
     <button id="dress" aria-haspopup="dialog">选角色</button>
     <span id="mission"></span>
@@ -54,7 +55,8 @@
   <div id="count" hidden></div>
   <div id="shade" hidden>
     <section id="shop" class="panel" hidden>
-      <h1>矿谷补给站</h1>
+      <h1 id="shop-title">矿谷补给站</h1>
+      <p id="shop-standing"></p>
       <p id="purse"></p>
       <div id="shelf"></div>
       <p id="nextGoal"></p>
@@ -69,6 +71,13 @@
   </div>
   <aside id="toast" role="status">正在连接房间…</aside>
 </main>
+<dialog id="formats" aria-labelledby="format-title">
+  <h1 id="format-title">选择玩法</h1>
+  <p id="format-count"></p>
+  <div id="choices"></div>
+  <p class="format-info">对战共六轮，每轮 45 秒。轮换站位，个人购物不扣积分。组队按入座顺序红蓝交替，全程固定队友。</p>
+  <button id="format-back">返回</button>
+</dialog>
 <dialog id="wardrobe" aria-labelledby="closet-title">
   <h1 id="closet-title">选择矿工</h1>
   <p>点击换装，只改变外观。绳索颜色跟随座位。</p>
@@ -79,17 +88,19 @@
   <h1 id="rank-title">采矿排名</h1>
   <p id="rank-summary"></p>
   <div id="live-scores"></div>
-  <p class="hint">按累计采得排名，同额并列。购物只扣余额。对局计时继续。</p>
+  <p class="hint" id="rank-hint">按累计采得排名，同额并列。购物只扣余额。对局计时继续。</p>
   <button class="primary" id="hide-rank">返回矿场</button>
 </dialog>
 <dialog id="guide">
   <h1>矿工手册</h1>
-  <p>开局前点「选角色」，补给站里可换装。每关 90 秒，全队余额合计达到目标即可过关。挖走一批矿物后会自动补矿，最多补三批。多人共用矿场，先碰到矿物的钩子拿走它。</p>
+  <p>开局前点「选角色」，补给站里可换装。合作闯关每关 90 秒，全队余额合计达到目标即可过关。挖走一批矿物后会自动补矿，最多补三批。多人共用矿场，先碰到矿物的钩子拿走它。</p>
+  <p><b>六轮对战</b>　房主可选自由混战或满员 2v2、3v3。每轮 45 秒，挖空或到时换场。每 $1 采得计 1 分，六轮个人或队伍总分最高获胜，同分并列。队友按座位交替分组，站位每轮轮换。</p>
+  <p><b>水淹矿洞</b>　第 3、6 轮留意矿底，涨潮前有 2 秒预警。钩尖入水会空钩折返，已钩住的矿物安全，退潮后深层矿物重新露出。</p>
   <p><b>↓ / S / 空格</b> 或点矿场放钩。看准虚线，钩子碰到东西会自动回收。金块越大越重，钻石轻又值钱。时间到时只计算已拉到手的收入。</p>
   <p><b>↑ / W</b> 引爆雷管，丢掉钩上物。小心红色炸药桶，连锁爆炸也会毁掉附近矿物。</p>
-  <p>星灯集齐三盏额外 +480。福袋里有金币、雷管或当关大力效果。驮晶鼹鼠和钻石都值 600。</p>
-  <p>达标后可继续挖到时间结束，也可由房主点「立刻过关」，提前结算会计入已钩住的矿物。收齐已出现的大金块、钻石和驮晶鼹也能过关，之后补矿仍可过关，炸毁的不算。</p>
-  <p>补给消耗自己的余额，雷管保留，其余仅下一关生效。全员准备或倒计时结束自动出发。房主可在补给站结算。点击奖杯查看每人的本关采得、累计采得和余额。头顶显示累计采得和名次，同额并列。购物不影响排名。</p>
+  <p>合作集齐三盏星灯额外 +480，对战每盏固定值 300。福袋里有金币、雷管或当关大力效果。驮晶鼹鼠和钻石都值 600。</p>
+  <p>合作达标后可继续挖到时间结束，也可由房主点「立刻过关」，提前结算会计入已钩住的矿物。收齐已出现的大金块、钻石和驮晶鼹也能过关，之后补矿仍可过关，炸毁的不算。</p>
+  <p>补给消耗自己的余额，雷管保留，其余仅下一关生效。全员准备或倒计时结束自动出发。合作时房主可在补给站结算。点击奖杯查看每人的本关采得、累计采得和余额。头顶显示累计采得和名次，同额并列。购物不影响排名。</p>
   <button class="primary" id="close">明白了</button>
 </dialog>
 <script type="module" src="./client.js"></script>

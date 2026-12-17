@@ -1,0 +1,11 @@
+{
+  "version": "1.4.0",
+  "blockedMs": 800,
+  "ignored": 13,
+  "drops": 1,
+  "confirmedMs": 851,
+  "samples": 97,
+  "longestStillMs": 1,
+  "peakLength": 529,
+  "lastLength": 403
+}

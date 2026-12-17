@@ -1,7 +1,9 @@
 import host from '/config.js'
+import { contest, digDuration } from './arena.js'
+import { modePicker, matchUI } from './arena-ui.js'
 import { createGameLogger } from './sdk/log.js'
 import { connect } from './sdk/client.js'
-import { regions, types, theme, kind, goal, goods, total, fieldReader, STAGE_MS, SELECT_MAX, fieldWidth, WIDTH, HEIGHT, WAVES, canPass, nextGoal, looks, colors } from './mine.js'
+import { regions, types, theme, kind, goal, goods, total, fieldReader, SELECT_MAX, fieldWidth, WIDTH, HEIGHT, WAVES, canPass, nextGoal, looks, colors } from './mine.js'
 import { board, landscape, deposits, fieldLayout } from './scene.js'
 import { jewel, miner } from './paint.js'
 import { createStandingsUI } from './standings.js'
@@ -11,7 +13,7 @@ import { createThrows } from './toss.js'
 
 const response=createResponse(), throws=createThrows(), readField=fieldReader()
 const $=id=>document.getElementById(id)
-const updateStandings=createStandingsUI($)
+const updateStandings=createStandingsUI($),updateMenu=modePicker($,send)
 const surface=$('field'), ctx=surface.getContext('2d')
 const background=document.createElement('canvas')
 const target=background.getContext('2d')
@@ -128,7 +130,7 @@ function drawPicker() {
   $('next').disabled=(page+1)*10>=SELECT_MAX
   $('chapter').textContent=regions[theme(candidate)]+' · '+types[kind(candidate)]
   $('stage').value=candidate
-  $('goal').textContent='第 '+candidate+' 关　目标 $'+goal(candidate,current.players.length)
+  $('goal').textContent=contest(current.data)?'首轮采用第 '+candidate+' 关，后五轮为主题矿场':'第 '+candidate+' 关　目标 $'+goal(candidate,current.players.length)
 }
 function choose(n){
   if(!Number.isInteger(n)||n<1||n>SELECT_MAX)return
@@ -213,7 +215,7 @@ document.addEventListener('pointerdown',wake,{passive:true})
 document.addEventListener('keydown',e=>{
   if(e.repeat||e.ctrlKey||e.altKey||e.metaKey)return
   if(e.key==='Escape')$('picker').hidden=true
-  if(!$('picker').hidden||$('guide').open||$('scoreboard').open||picture?.status!=='dig')return
+  if(!$('picker').hidden||$('guide').open||$('formats').open||$('scoreboard').open||picture?.status!=='dig')return
   const drop=['ArrowDown','KeyS','Space'].includes(e.code)
   if(!drop&&!['ArrowUp','KeyW'].includes(e.code))return
   e.preventDefault();wake();play(drop?'drop':'blast')
@@ -266,18 +268,22 @@ function render(){
   const seconds=Math.ceil(s.left/1000), cash=total(s), quota=map?goal(n,names.length):s.target
   const ready=s.crew.filter(p=>p.ready).length+'/'+names.length
   const role=!connection?'正在重连':!mine?'旁观中':!current.canAct?'仅观看':!current.hostSeat&&map?'请房主入座':!owner&&map?'等待房主开局':''
+  const vs=contest(s)
   $('game').className=s.status
+  $('game').dataset.versus=vs
+  if(map)updateMenu(s,owner&&!pending)
+  else if($('formats').open)$('formats').close()
   $('role').textContent=''
   $('launch').hidden=!map
   $('dress').disabled=$('redress').disabled=!canDress()
   if(!canDress() && $('wardrobe').open)$('wardrobe').close()
   $('level').textContent='第 '+n+' 关'+(stretch>1.25?'\n':' · ')+regions[theme(n)]
-  $('timer').textContent=(map||s.status==='count'?STAGE_MS/1000:seconds)+'s'
+  $('timer').textContent=(map||s.status==='count'?digDuration(s)/1000:seconds)+'s'
   $('timer').classList.toggle('urgent',!map && seconds<=10 && s.status==='dig')
   $('totals').hidden=false
   $('money').textContent=(names.length>1?'团队 $':'$')+cash
   $('mark').textContent='目标 $'+quota
-  $('bar').max=quota;$('bar').value=cash
+  $('bar').max=quota||1;$('bar').value=cash
   if(!map||!owner)$('picker').hidden=true
   if(current.status!=='active')$('guide').close()
   if(map) {
@@ -297,7 +303,7 @@ function render(){
     $('blast').disabled=!active||!mine.load||!mine.bombs||!!throws.waiting()
     $('blast').querySelector('span').textContent='雷管 ×'+(mine?.bombs||0)+' ↑'
     const cleared=canPass(s)
-    $('leave').hidden=!owner
+    $('leave').hidden=!owner||vs
     $('leave').disabled=!owner||!cleared
     const buffs=mine?.boosts.map(t=>goods[t][0]).join(' ')
     const progress=(names.length>1?'余额 $'+mine?.cash+' · ':'')+'补矿 '+s.wave+'/'+WAVES
@@ -311,8 +317,9 @@ function render(){
   $('shop').hidden=!shop
   $('done').hidden=!done
   if(shop) {
+    $('shop-title').textContent='矿谷补给站'
     $('purse').textContent=(mine?'我的余额 $'+mine.cash+'　雷管 ×'+mine.bombs:'旁观中')+'　团队 $'+cash
-    $('finish').hidden=!owner
+    $('finish').hidden=!owner||vs
     $('ready').disabled=!active||mine.ready
     $('ready').textContent=(mine?.ready?'已准备':'继续探矿')+' '+ready+' · '+seconds+'s'
     for(const {key,price} of s.offers) {
@@ -327,6 +334,11 @@ function render(){
     $('verdict').textContent=current.status==='aborted'?'对局中止':s.offers.length?'满载而归':'未达目标'
     $('report').textContent='通过 '+s.cleared+' 关 · 余额 $'+cash+' · 目标 $'+quota
 
+  }
+  if(vs && current.status!=='aborted')matchUI($,s,mine,names,role,owner,done)
+  else{
+    $('rank-hint').textContent='按累计采得排名，同额并列。购物只扣余额。对局计时继续。'
+    $('status').classList.remove('hot')
   }
 }
 // Movement-only snapshots still update the canvas. Leave the DOM alone unless
@@ -364,7 +376,7 @@ function accept(v){
   names=s.crew.map(p=>v.players.find(a=>a.seat===p.seat)?.name||'矿工 '+p.seat)
   const map=s.status==='map'
   const objects=readField(s.stage,s.crew.length,map?undefined:s.ore)
-  picture=map?{...s,crew:s.crew.map(p=>({...p})),objects,left:STAGE_MS}:{...s,objects}
+  picture=map?{...s,crew:s.crew.map(p=>({...p})),objects,left:digDuration(s)}:{...s,objects}
   const wasWaiting=response.waiting(), throwing=throws.waiting()
   const digging=connection && s.status==='dig' && current.status==='active'
   if(!digging) throws.reset()

@@ -1,6 +1,7 @@
+import { tidal, digTime, waterY, warning } from './arena.js'
 import { throwingHand, projectile, BURST } from './toss.js'
 import { pens, miner, jewel, dark, claw } from './paint.js'
-import { random, regions, colors, theme, sweep, PIVOT, minerals, moving, STAGE_MS, fieldWidth, WIDTH, HEIGHT } from './mine.js'
+import { random, regions, colors, theme, sweep, PIVOT, minerals, moving, fieldWidth, WIDTH, HEIGHT } from './mine.js'
 
 // Stretch distances below the winch, never the artwork or the hit radii.
 // Count the actual nameplates above the miner on narrow and square screens.
@@ -19,6 +20,39 @@ export function deposits(c,items,{size,screenY}) {
     oval(o.x,screenY(o.y)+5,r+3,r*.86,'#210e214f')
     jewel(c,o.t,o.x,screenY(o.y),r/31,o.id)
   }
+}
+function flood(c,s,elapsed,layout){
+  const {width,size,screenY}=layout
+  const {oval,path,grad,box}=pens(c)
+  const y=screenY(waterY(s.round,elapsed)),bottom=screenY(HEIGHT)
+  const drift=elapsed*.004
+  if(warning(elapsed)){
+    const tip=screenY(waterY(s.round,9000))
+    c.save()
+    c.globalAlpha=.65+.28*Math.sin(drift*2)
+    c.setLineDash([12,9])
+    path([0,tip,width,tip],null,'#aeffff',3*size)
+    c.setLineDash([])
+    for(let x=60;x<width;x+=100){
+      const t=bottom-(elapsed%500)*.085*size
+      path([x-9,t,x,t-8,x+9,t],null,'#a6ffff',4*size)
+    }
+    c.restore()
+  }
+  if(y>=bottom)return
+  const wave=[]
+  for(let x=-16;x<=width+32;x+=18)
+    wave.push(x,y+size*(3*Math.sin(x/37+drift)+2*Math.cos(x/22-drift)))
+  path([...wave,width+32,bottom+10,-16,bottom+10],grad(y,bottom-y,'#46d7f0bc','#105284eb'))
+  path(wave,null,'#147795',9*size)
+  path(wave,null,'#b2fffa',4*size)
+  for(let i=0;i<25;i++){
+    const x=(i*137+45)%width+6*Math.sin(drift+i)
+    const by=bottom-((elapsed*.0006+i*.73)%1)*(bottom-y)
+    if(by>y+10*size)oval(x,by,(i%4+2)*size,(i%4+2)*size,'#8ceaff44','#c7fffba6',1.5)
+  }
+  for(const x of [10,width-22])
+    for(let j=bottom-8;j>y+9;j-=19)box(x,j,12,3,1,'#c2fcf7ca')
 }
 function drawThrows(c,throws,now,layout,scale){
   const {at,glint,oval,path}=pens(c)
@@ -74,7 +108,7 @@ function drawThrows(c,throws,now,layout,scale){
 export function board(c,s,seat,now,lag,layout,motion,throws) {
   const {path,at,glint,label,oval}=pens(c)
   const {size,pivot,width,depth,screenY,room}=layout
-  const time=now/1000, elapsed=STAGE_MS-s.left+lag
+  const time=now/1000, elapsed=digTime(s)+lag
   for(const o of s.objects) {
     const x=moving(o,elapsed)
     const r=minerals[o.t][0]*size
@@ -84,6 +118,7 @@ export function board(c,s,seat,now,lag,layout,motion,throws) {
     }
     if('dGO'.includes(o.t) && Math.sin(time*2+o.id)>.72) glint(x+r*.51,screenY(o.y)-r*.61,10*Math.sin(time*2+o.id))
   }
+  if(tidal(s) && s.status==='dig')flood(c,s,elapsed,layout)
   const self=s.crew.find(p=>p.seat===seat)
   const scale=Math.min(s.crew.length===1?1.95:1.04*width/WIDTH,room)
   for(const p of [...s.crew.filter(p=>p!==self),...(self?[self]:[])]) {
@@ -120,6 +155,12 @@ export function board(c,s,seat,now,lag,layout,motion,throws) {
       const tint=s.crew.length>1?colors[owner]:'#ffea52'
       const font=Math.min(32*size, (s.crew.length>1?170:295)/e.text.length)
       label(e.text,e.x,screenY(e.y)-46*t,font,tint,dark,7)
+    }
+    if(e.type==='splash' && t<.52){
+      for(let i=-4;i<=4;i++){
+        const r=(6-8*t)*size
+        oval(e.x+i*t*32*size,screenY(e.y)-size*Math.sin(6*t)*(18+29*Math.cos(i*2)**2),r,1.45*r,'#aefaff','#2a9bde',2)
+      }
     }
     if(e.type==='hit'||e.type==='boom') {
       const r=e.type==='boom'?100:29

@@ -3,45 +3,45 @@
     {
       "seat": 1,
       "viewBytes": {
-        "samples": 1450,
-        "p50": 1984,
-        "p95": 2685,
-        "max": 3059
+        "samples": 1452,
+        "p50": 2017,
+        "p95": 2863,
+        "max": 3257
       },
       "impaired": false,
       "drawMs": {
-        "samples": 5433,
+        "samples": 5431,
         "p50": 14,
         "p95": 21,
-        "max": 26.1,
+        "max": 23.1,
         "over100": 0
       },
       "stalls": [],
       "snapshotMs": {
-        "samples": 1449,
-        "p50": 62.2,
+        "samples": 1451,
+        "p50": 62.1,
         "p95": 63.7,
-        "max": 66.3,
+        "max": 67.7,
         "over100": 0
       },
       "clickToMotionMs": {
-        "samples": 36,
-        "p50": 6.8,
-        "p95": 7.4,
-        "max": 7.4,
+        "samples": 38,
+        "p50": 6.4,
+        "p95": 7.7,
+        "max": 8.8,
         "over100": 0
       },
       "aimErrorDeg": {
-        "samples": 35,
-        "p50": 0.6,
-        "p95": 2.2,
-        "max": 3.4
+        "samples": 37,
+        "p50": 0.7,
+        "p95": 2.3,
+        "max": 2.9
       },
       "clickToShotMs": {
-        "samples": 36,
-        "p50": 56.9,
-        "p95": 62.2,
-        "max": 62.2,
+        "samples": 38,
+        "p50": 57.5,
+        "p95": 61.2,
+        "max": 61.3,
         "over100": 0
       },
       "late": 0
@@ -49,45 +49,45 @@
     {
       "seat": 2,
       "viewBytes": {
-        "samples": 1450,
-        "p50": 1984,
-        "p95": 2685,
-        "max": 3059
+        "samples": 1452,
+        "p50": 2017,
+        "p95": 2863,
+        "max": 3257
       },
       "impaired": false,
       "drawMs": {
-        "samples": 5439,
+        "samples": 5437,
         "p50": 14,
-        "p95": 20.9,
-        "max": 25.2,
+        "p95": 21,
+        "max": 22.4,
         "over100": 0
       },
       "stalls": [],
       "snapshotMs": {
-        "samples": 1449,
-        "p50": 62.2,
+        "samples": 1451,
+        "p50": 62.1,
         "p95": 63.7,
-        "max": 65.4,
+        "max": 67.5,
         "over100": 0
       },
       "clickToMotionMs": {
         "samples": 41,
-        "p50": 6.8,
-        "p95": 7.3,
-        "max": 7.5,
+        "p50": 6.9,
+        "p95": 7.4,
+        "max": 8.1,
         "over100": 0
       },
       "aimErrorDeg": {
         "samples": 40,
-        "p50": 0.7,
-        "p95": 2.2,
-        "max": 2.4
+        "p50": 1,
+        "p95": 1.9,
+        "max": 2.6
       },
       "clickToShotMs": {
         "samples": 41,
-        "p50": 57.8,
-        "p95": 61.1,
-        "max": 61.5,
+        "p50": 57.5,
+        "p95": 60.5,
+        "max": 61.4,
         "over100": 0
       },
       "late": 0
@@ -95,45 +95,45 @@
     {
       "seat": 3,
       "viewBytes": {
-        "samples": 1450,
-        "p50": 1984,
-        "p95": 2685,
-        "max": 3059
+        "samples": 1452,
+        "p50": 2017,
+        "p95": 2863,
+        "max": 3257
       },
       "impaired": false,
       "drawMs": {
-        "samples": 5451,
+        "samples": 5449,
         "p50": 14,
-        "p95": 20.9,
-        "max": 24.3,
+        "p95": 21,
+        "max": 22.4,
         "over100": 0
       },
       "stalls": [],
       "snapshotMs": {
-        "samples": 1449,
-        "p50": 62.2,
+        "samples": 1451,
+        "p50": 62.1,
         "p95": 63.7,
-        "max": 65.4,
+        "max": 67.2,
         "over100": 0
       },
       "clickToMotionMs": {
-        "samples": 48,
-        "p50": 6.8,
+        "samples": 46,
+        "p50": 6.6,
         "p95": 7.3,
-        "max": 8,
+        "max": 7.4,
         "over100": 0
       },
       "aimErrorDeg": {
-        "samples": 47,
-        "p50": 1.1,
-        "p95": 2.2,
-        "max": 2.8
+        "samples": 46,
+        "p50": 0.9,
+        "p95": 2.3,
+        "max": 3.2
       },
       "clickToShotMs": {
-        "samples": 48,
-        "p50": 57.9,
-        "p95": 61.7,
-        "max": 62.1,
+        "samples": 46,
+        "p50": 57.5,
+        "p95": 60.9,
+        "max": 61.3,
         "over100": 0
       },
       "late": 0
@@ -141,45 +141,45 @@
     {
       "seat": 4,
       "viewBytes": {
-        "samples": 1450,
-        "p50": 1984,
-        "p95": 2685,
-        "max": 3059
+        "samples": 1452,
+        "p50": 2017,
+        "p95": 2863,
+        "max": 3257
       },
       "impaired": false,
       "drawMs": {
-        "samples": 5458,
+        "samples": 5452,
         "p50": 14,
-        "p95": 20.9,
-        "max": 28,
+        "p95": 21,
+        "max": 22.6,
         "over100": 0
       },
       "stalls": [],
       "snapshotMs": {
-        "samples": 1449,
-        "p50": 62.2,
-        "p95": 63.7,
-        "max": 65.3,
+        "samples": 1451,
+        "p50": 62.1,
+        "p95": 63.6,
+        "max": 67,
         "over100": 0
       },
       "clickToMotionMs": {
-        "samples": 47,
-        "p50": 6.7,
-        "p95": 7.2,
-        "max": 7.4,
+        "samples": 43,
+        "p50": 6.4,
+        "p95": 7.3,
+        "max": 7.6,
         "over100": 0
       },
       "aimErrorDeg": {
-        "samples": 47,
-        "p50": 1.1,
-        "p95": 2.5,
+        "samples": 42,
+        "p50": 0.9,
+        "p95": 2.4,
         "max": 3.1
       },
       "clickToShotMs": {
-        "samples": 47,
-        "p50": 57.8,
-        "p95": 61.4,
-        "max": 62.6,
+        "samples": 43,
+        "p50": 56.9,
+        "p95": 60.6,
+        "max": 61.7,
         "over100": 0
       },
       "late": 0
@@ -187,45 +187,45 @@
     {
       "seat": 5,
       "viewBytes": {
-        "samples": 1450,
-        "p50": 1984,
-        "p95": 2685,
-        "max": 3059
+        "samples": 1452,
+        "p50": 2017,
+        "p95": 2863,
+        "max": 3257
       },
       "impaired": false,
       "drawMs": {
-        "samples": 5466,
+        "samples": 5467,
         "p50": 14,
-        "p95": 20.9,
-        "max": 29.4,
+        "p95": 21,
+        "max": 22.2,
         "over100": 0
       },
       "stalls": [],
       "snapshotMs": {
-        "samples": 1449,
-        "p50": 62.2,
-        "p95": 63.7,
-        "max": 65.2,
+        "samples": 1451,
+        "p50": 62.1,
+        "p95": 63.8,
+        "max": 67.2,
         "over100": 0
       },
       "clickToMotionMs": {
-        "samples": 57,
-        "p50": 6.8,
-        "p95": 7.4,
-        "max": 7.5,
+        "samples": 56,
+        "p50": 6.6,
+        "p95": 7.5,
+        "max": 7.7,
         "over100": 0
       },
       "aimErrorDeg": {
-        "samples": 57,
-        "p50": 0.6,
-        "p95": 2.1,
-        "max": 2.6
+        "samples": 55,
+        "p50": 1,
+        "p95": 2.5,
+        "max": 3.3
       },
       "clickToShotMs": {
-        "samples": 57,
-        "p50": 58,
-        "p95": 62.3,
-        "max": 62.5,
+        "samples": 56,
+        "p50": 57.6,
+        "p95": 61,
+        "max": 63.6,
         "over100": 0
       },
       "late": 0
@@ -233,74 +233,74 @@
     {
       "seat": 6,
       "viewBytes": {
-        "samples": 1160,
-        "p50": 1983,
-        "p95": 2685,
-        "max": 3059
+        "samples": 1162,
+        "p50": 2016,
+        "p95": 2863,
+        "max": 3242
       },
       "impaired": true,
       "drawMs": {
-        "samples": 5451,
+        "samples": 5452,
         "p50": 14,
-        "p95": 20.9,
-        "max": 23.4,
+        "p95": 21,
+        "max": 23.8,
         "over100": 0
       },
       "stalls": [],
       "snapshotMs": {
-        "samples": 1159,
-        "p50": 72.8,
-        "p95": 145.1,
-        "max": 151.1,
-        "over100": 276
+        "samples": 1161,
+        "p50": 72.5,
+        "p95": 144.7,
+        "max": 152.4,
+        "over100": 270
       },
       "clickToMotionMs": {
-        "samples": 31,
-        "p50": 6.8,
-        "p95": 7.7,
-        "max": 8.1,
+        "samples": 37,
+        "p50": 6.5,
+        "p95": 7.6,
+        "max": 8.8,
         "over100": 0
       },
       "aimErrorDeg": {
-        "samples": 30,
-        "p50": 5.7,
-        "p95": 16.3,
-        "max": 17.2
+        "samples": 37,
+        "p50": 8.1,
+        "p95": 16.7,
+        "max": 17.9
       },
       "clickToShotMs": {
-        "samples": 31,
-        "p50": 159.3,
-        "p95": 180.6,
-        "max": 214.2,
-        "over100": 28
+        "samples": 37,
+        "p50": 142.6,
+        "p95": 245.3,
+        "max": 245.4,
+        "over100": 30
       },
       "late": 0
     }
   ],
   "host": {
     "tick": {
-      "samples": 1509,
-      "p50": 62.1,
-      "p95": 63.6,
-      "max": 64.7,
+      "samples": 1512,
+      "p50": 62,
+      "p95": 63.5,
+      "max": 65,
       "over100": 0
     },
     "worker": {
-      "samples": 1510,
+      "samples": 1513,
       "p50": 0.2,
-      "p95": 0.3,
-      "max": 2.6,
+      "p95": 0.5,
+      "max": 4.8,
       "over100": 0
     },
     "broadcast": {
-      "samples": 1510,
+      "samples": 1513,
       "p50": 0.1,
-      "p95": 0.2,
-      "max": 1.2,
+      "p95": 0.3,
+      "max": 2.1,
       "over100": 0
     }
   },
-  "common": 1160,
+  "common": 1162,
   "mismatches": 0,
   "waves": [
     0,
@@ -308,6 +308,6 @@
     2,
     3
   ],
-  "atGoalMs": 28271,
-  "final": "团队 $30741"
+  "atGoalMs": 22551,
+  "final": "团队 $33791"
 }

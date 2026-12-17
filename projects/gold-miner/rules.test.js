@@ -6,6 +6,7 @@ import { createThrows, throwingHand, projectile, WINDUP } from './toss.js'
 import { fieldLayout } from './scene.js'
 import { createResponse } from './response.js'
 import driver from './rules.js'
+import {tidal,warning,waterY} from './arena.js'
 import { run } from './runtime.js'
 import { simulate } from './scripts/balance.mjs'
 
@@ -673,4 +674,129 @@ test('a load already hooked is protected when another player detonates a barrel'
   tick(s,3500)
   assert.equal(s.objects.length,0)
   assert.deepEqual(s.crew.map(p=>p.cash),[500,0])
+})
+function arena(mode,seats,stage=1){
+  const s=driver.setup({seats})
+  const seat=seats[0]
+  for(const type of ['select','mode','start']){
+    driver.reduce(s,{seat,hostSeat:seat,action:{type,stage,...(type==='mode'?{mode}:{})}})
+  }
+  tick(s);tick(s,3000)
+  return s
+}
+test('the table owner alone can choose a valid format on the current map',()=>{
+  for(let n=1;n<=6;n++){
+    const seats=Array.from({length:n},(_,i)=>i+2)
+    const s=driver.setup({seats})
+    const choose=(mode,seat=2,stage=1)=>driver.reduce(s,{seat,hostSeat:2,action:{type:'mode',mode,stage}})
+    assert.equal(s.mode,'coop')
+    assert.throws(()=>choose('ffa',3))
+    assert.throws(()=>choose('coop',2,2))
+    for(const [key,ok] of [['duo',n===4],['trio',n===6],['ffa',n>=2],['coop',true]]){
+      if(ok){choose(key);assert.equal(s.mode,key)}
+      else assert.throws(()=>choose(key))
+    }
+  }
+  assert(!driver.action.safeParse({type:'mode',mode:'ffa',stage:1,team:1}).success)
+  const s=arena('ffa',[2,4])
+  assert.throws(()=>driver.reduce(s,{seat:2,hostSeat:2,action:{type:'mode',mode:'coop',stage:1}}))
+  send(s,'mode',{mode:'coop'})
+  assert.equal(s.mode,'ffa')
+})
+test('six rounds rotate positions without changing teams, even from stage 9999, with no early host win',()=>{
+  for(const [mode,seats] of [['ffa',[2,5]],['ffa',[1,4,6]],['ffa',[1,2,4,5,6]],['duo',[1,3,4,6]],['trio',[1,2,3,4,5,6]]]){
+    const s=arena(mode,seats,9999)
+    const locations=new Set()
+    let lastStage=0
+    for(let r=1;r<=6;r++){
+      const p=s.crew[0]
+      assert.equal(s.round,r)
+      assert.equal(s.status,'dig')
+      assert.equal(s.left,45000)
+      assert(s.stage>lastStage)
+      if(r>1)tick(s,0,[{seat:p.seat,received:s.clock,action:{type:'drop',shot:p.shot,stage:lastStage}}])
+      assert.equal(p.hook,'aim')
+      lastStage=s.stage
+      if([2,5,6].includes(r))assert(s.objects.some(o=>o.t==='x'))
+      assert.deepEqual(s.crew.map(c=>c.seat),seats)
+      assert.equal(p.stageEarned,0)
+      locations.add(p.x)
+      send(s,'leave')
+      assert.equal(s.status,'dig')
+      deposit(s,'O')
+      const result=tick(s,s.left)
+      assert.equal(s.cleared,r)
+      if(r===6){
+        assert.equal(s.status,'done')
+        assert.deepEqual(result.scores,seats.map((_,i)=>(mode==='ffa'?i===0:i%2===0)?3000:0))
+        break
+      }
+      assert.equal(s.status,'shop')
+      assert.equal(s.left,15000)
+      send(s,'finish')
+      assert.equal(s.status,'shop')
+      send(s,'buy',{key:'power'})
+      assert(p.cash<p.earned)
+      assert.equal(p.earned,500*r)
+      if(r%2===0)tick(s,15000)
+      else for(const seat of seats)send(s,'ready',{},seat)
+      assert.equal(s.status,'count')
+      tick(s,3000)
+    }
+    assert.equal(locations.size,seats.length)
+  }
+})
+test('team ties share the same final score, lamps pay individually, the last held mineral delays an empty board',()=>{
+  const s=arena('duo',[2,4,5,6])
+  deposit(s,'s')
+  assert.equal(s.crew[0].earned,300)
+  assert.equal(s.stars,0)
+  s.round=6;s.cleared=5
+  s.objects=[]
+  Object.assign(s.crew[1],{hook:'in',len:70,load:ore('s')})
+  tick(s,20)
+  assert.equal(s.status,'dig')
+  const out=tick(s,200)
+  assert.equal(s.status,'done')
+  assert.deepEqual(out.scores,[300,300,300,300])
+})
+test('high water repels a hook without deleting ore, ebb exposes it, secured items stay safe',()=>{
+  const s=arena('ffa',[1,2]),p=s.crew[0],q=s.crew[1]
+  s.round=6;s.left=36000
+  s.objects=[ore('O',p.x,505),ore('x',q.x,560,1)]
+  p.phase=p.angle=0
+  const fx=createResponse()
+  fx.sync(s,1,0);fx.pose(p,0);fx.start(p,s.stage,0)
+  assert.equal(fx.pose(p,410).hook,'in')
+  assert(fx.pose(p,425).len<327)
+  send(s,'drop',{shot:0})
+  tick(s,420)
+  assert.equal(p.hook,'in')
+  assert.equal(p.load,null)
+  assert.equal(s.effects.filter(e=>e.type==='splash').length,1)
+  assert.equal(s.objects.length,2)
+  tick(s,3700)
+  p.phase=p.angle=0
+  send(s,'drop',{shot:1})
+  tick(s,420)
+  assert.equal(p.load.t,'O')
+  s.left=36000
+  tick(s,3200)
+  assert.equal(p.earned,500)
+  assert.equal(s.objects[0].t,'x')
+})
+test('competition tides give two seconds of warning, repeat three times per round and stay out of co-op',()=>{
+  assert(!tidal({...setup(),round:3}))
+  for(const r of [3,6]){
+    assert(tidal({mode:'ffa',round:r}))
+    for(const base of [0,14000,28000]){
+      assert.equal(warning(base+4999),false)
+      assert.equal(warning(base+5000),true)
+      assert.equal(warning(base+6999),true)
+      assert.equal(warning(base+7000),false)
+      assert.equal(waterY(r,base+7000),680)
+      assert.equal(waterY(r,base+9000),r===6?478:508)
+      assert.equal(waterY(r,base+13000),680)
+    }
+  }
 })

@@ -83,7 +83,17 @@ export function jewel(c,t,x,y,k=1,tm=0) {
       path([-16,-23,-14,-8,0,-23,13,-8,16,-23],'#ccffff')
       path([-28,-8,28,-8],null,'#ddffff',2)
       glint(-14,-16,10)
-    } else if(t==='x'||t==='bomb') {
+    } else if(t==='x') {
+      box(-23,-26,46,52,8,'#c53422',dark,4)
+      path([-13,-20,-13,22],null,'#f76336',6)
+      oval(0,-24,23,7,'#e35831',dark,3)
+      for(const y of [-19,14])box(-26,y,52,7,3,'#56434a',dark,2.5)
+      path([-6,-26,-3,-34,8,-35,12,-31],null,dark,4)
+      glint(12,-31,9,'#ffe45a')
+      path([0,-14,-13,10,13,10],'#ffe653',dark,2)
+      path([0,-6,0,2],null,dark,3)
+      oval(0,6,2,2,dark)
+    } else if(t==='bomb') {
       path('M0 -18 Q7 -46 18 -31',null,dark,5)
       glint(19,-31,9,'#ffdf42')
       for(let i=-1;i<=1;i++) box(i*15-8,-22,16,47,5,'#ea3735',dark,3)

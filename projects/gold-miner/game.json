@@ -1,9 +1,9 @@
 {
   "id": "gold-miner",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "name": "金脉探险队",
-  "description": "老矿工带队出发！看准角度甩钩，避开连环炸药，和伙伴合力掘金。自由选关，挑战无尽矿脉。",
-  "genre": "动作合作",
+  "description": "合力掘金或六轮争冠！自由混战、2v2 和 3v3，抢在矿洞涨水前带走宝藏，小心连环炸药桶。",
+  "genre": "动作竞技",
   "driver": "gold-miner-v1",
   "sdk": 1
 }

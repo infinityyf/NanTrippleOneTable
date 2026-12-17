@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdirSync,writeFileSync } from 'node:fs'
 import { launch } from './browser.mjs'
+import { fieldLayout } from '../scene.js'
 const port=24944
 const server=spawn(process.execPath,['preview.js'],{windowsHide:true,env:{...process.env,PREVIEW_PORT:String(port)},stdio:['ignore','pipe','inherit']})
 let browser
@@ -84,10 +85,14 @@ try{
     assert.equal(m.cash,0)
     assert.equal(m.bombs,0)
     assert(m.poses.length>12 && m.bursts.length>6)
-    assert(m.poses[0][2]-Math.min(...m.poses.map(p=>p[2]))>20)
+    // A spectator can first see the throw partway through the windup.
+    // Compare the apex against the crank at rest in this 1120 x 680 field.
+    const {pivot,room}=fieldLayout()
+    const lift=pivot-26*room-Math.min(...m.poses.map(p=>p[2]))
+    assert(lift>35,'arm lift '+lift)
     assert(m.poses.at(-1)[1]-m.poses[0][1]>230)
     assert(m.poses.at(-1)[0]<m.bursts[0][0])
-    report.push({id:m.ids[0],inputs:m.inputs,flightFrames:m.poses.length,burstFrames:m.bursts.length,
+    report.push({id:m.ids[0],inputs:m.inputs,lift:Math.round(lift),flightFrames:m.poses.length,burstFrames:m.bursts.length,
       impactMs:Math.round(m.bursts[0][0]-m.poses[0][0]),point:m.bursts[0].slice(1).map(Math.round)})
   }
   assert.equal(report[0].id,report[1].id)

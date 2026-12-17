@@ -1,7 +1,8 @@
+import { contest, permits, ROUNDS, results, slotX, nextStage, digDuration, digTime, tidal, waterY } from './arena.js'
 import { z } from 'zod'
 import { randomInt } from 'node:crypto'
 import { ensure } from './runtime.js'
-import { PIVOT, fieldWidth, OUT_RATE, reelRate, ropeEnd, REST, SELECT_MAX, STAGE_MS, WAVES, pack, refill, oreList, nextGoal, precious, canPass, looks, goods, minerals, field, moving, point, sweep, speed, total } from './mine.js'
+import { PIVOT, HEIGHT, OUT_RATE, reelRate, ropeEnd, REST, SELECT_MAX, WAVES, pack, refill, oreList, nextGoal, precious, canPass, looks, goods, minerals, field, moving, point, sweep, speed, total } from './mine.js'
 
 const number = z.number(), int = z.int(), bool = z.boolean()
 const pick = z.int().min(1).max(SELECT_MAX)
@@ -9,7 +10,9 @@ const mineral=z.enum(Object.keys(minerals))
 const item = z.strictObject({id:int,t:mineral,x:int,y:int,dir:int})
 const look = z.int().min(0).max(looks.length-1)
 const product = z.enum(Object.keys(goods))
+const mode=z.enum(['coop','ffa','duo','trio'])
 const action = z.discriminatedUnion('type',[
+  z.strictObject({type:z.literal('mode'),mode,stage:pick}),
   z.strictObject({ type:z.literal('select'), stage:pick }),
   z.strictObject({type:z.literal('dress'),stage:int,look}),
   z.strictObject({ type:z.literal('start'), stage:pick }),
@@ -22,7 +25,7 @@ const miner = z.strictObject({
   load:item.nullable(), shot:int, cash:int, earned:int, stageEarned:int, bombs:int, boosts:z.array(product), ready:bool
 })
 const view = z.strictObject({
-  wave:int, highLeft:int, stage:int, status:z.enum(['map','count','dig','shop','done']), left:int,
+  mode,round:int,wave:int, highLeft:int, stage:int, status:z.enum(['map','count','dig','shop','done']), left:int,
   crew:z.array(miner), ore:z.string().max(512), target:int, stars:int, cleared:int,
   offers:z.array(z.strictObject({key:product,price:int})),
   effects:z.array(z.strictObject({
@@ -43,6 +46,7 @@ function event(s,type,x,y,text='') {
 }
 function enter(s,stage) {
   s.stage=stage
+  if(contest(s))s.round++
   s.objects=field(stage,s.crew.length)
   s.status='count'
   s.left=3000
@@ -52,10 +56,12 @@ function enter(s,stage) {
   s.wave=0
   s.removed=0
   s.highLeft=s.objects.filter(o=>precious(o.t)).length
-  s.target=nextGoal(s,stage)
+  s.target=contest(s)?0:nextGoal(s,stage)
   for (const [i,p] of s.crew.entries()) {
     p.stageEarned=0
-    p.phase=(i-(s.crew.length-1)/2)*.47
+    const slot=contest(s)?(i+s.round-1)%s.crew.length:i
+    p.x=slotX(s.crew.length,slot)
+    p.phase=(slot-(s.crew.length-1)/2)*.47
     p.angle=sweep(p.phase)
     p.len=REST
     p.hook='aim'
@@ -64,11 +70,12 @@ function enter(s,stage) {
   }
 }
 function closeShift(s) {
-  const pass=canPass(s)
+  const vs=contest(s)
+  const pass=vs?s.round<ROUNDS:canPass(s)
   s.status=pass?'shop':'done'
-  s.left=pass?25000:0
+  s.left=pass?(vs?15000:25000):0
+  if(vs||pass)s.cleared++
   if(pass) {
-    s.cleared++
     s.offers=Object.entries(goods).map(([key,[,,base]])=>({
       key,price:Math.round(base*(.55+roll(s)*.9))
     }))
@@ -87,7 +94,8 @@ function collect(s,p) {
   let value=minerals[t][1], msg=''
   if ((t==='r'||t==='R') && p.boosts.includes('book')) value*=3
   if ((t==='d'||t==='M') && p.boosts.includes('oil')) value*=1.5
-  if (t==='s' && ++s.stars===3) { value+=480; msg='集齐星灯 ' }
+  if (t==='s' && contest(s)) value+=160
+  else if (t==='s' && ++s.stars===3) { value+=480; msg='集齐星灯 ' }
   if (t==='b') {
     const draw=roll(s)
     if(draw<.15 && p.bombs<9) { p.bombs++; msg='雷管 +1' }
@@ -111,7 +119,7 @@ function boom(s,x,y,radius,toss) {
       else effect.after=first
     }
     s.objects=s.objects.filter(o=>{
-      const ox=moving(o,STAGE_MS-s.left)
+      const ox=moving(o,digTime(s))
       if(Math.hypot(ox-cx,o.y-cy)>r+minerals[o.t][0]) return true
       if(o.t==='x') queue.push([ox,o.y,125])
       return false
@@ -132,13 +140,14 @@ function restock(s,before) {
 }
 function step(s,ms) {
   const contacts=[]
+  const water=tidal(s)?waterY(s.round,digTime(s)):Infinity
   for(const p of s.crew) {
     if(p.hook==='aim') {
       p.phase+=ms*.001*speed(s.stage)
       p.angle=sweep(p.phase)
     } else if(p.hook==='out') {
       const dx=Math.sin(p.angle),dy=Math.cos(p.angle)
-      const end=ropeEnd(p.x,dx,dy,s.crew.length)
+      const end=Math.min(ropeEnd(p.x,dx,dy,s.crew.length),(water-PIVOT)/dy)
       const old=p.len
       p.len=Math.min(end,p.len+ms*OUT_RATE)
       // Discard rows outside the swept segment before evaluating moving
@@ -146,8 +155,8 @@ function step(s,ms) {
       const top=old*dy, bottom=p.len*dy
       for(const o of s.objects) {
         const y=o.y-PIVOT, r=minerals[o.t][0]+7
-        if(y+r<top || y-r>bottom)continue
-        const x=moving(o,STAGE_MS-s.left)-p.x
+        if(o.y>=water || y+r<top || y-r>bottom)continue
+        const x=moving(o,digTime(s))-p.x
         const along=x*dx+y*dy, cross=x*dy-y*dx
         if(Math.abs(cross)>r) continue
         const delta=Math.sqrt(r*r-cross*cross)
@@ -157,7 +166,10 @@ function step(s,ms) {
         const travel=Math.max(0,along-delta-old)
         contacts.push({p,o,len:old+travel,arrival:Math.round(travel*1e6)})
       }
-      if(p.len>=end) p.hook='in'
+      if(p.len>=end){
+        p.hook='in'
+        if(water<HEIGHT && p.len*dy>=water-PIVOT-.001)event(s,'splash',...point(p))
+      }
     } else {
       p.len=Math.max(REST,p.len-reelRate(p.load,p.boosts)*ms)
       if(p.len<=REST) {
@@ -200,17 +212,20 @@ function advance(s,duration) {
     s.left-=ms
     for(const e of s.effects) e.age+=ms
     s.effects=s.effects.filter(e=>e.age<950)
-    if(s.status==='dig') step(s,ms)
+    if(s.status==='dig'){
+      step(s,ms)
+      if(contest(s) && !s.objects.length && !s.crew.some(p=>p.load))s.left=0
+    }
     if(s.left>0) continue
-    if(s.status==='count') { s.status='dig'; s.left=STAGE_MS }
+    if(s.status==='count') { s.status='dig'; s.left=digDuration(s) }
     else if(s.status==='dig') closeShift(s)
-    else if(s.status==='shop') enter(s,s.stage+1)
+    else if(s.status==='shop') enter(s,nextStage(s))
   }
 }
 function apply(s,p,a,hostSeat) {
   if (a.stage!==s.stage) return
   if (s.status==='shop') {
-    if(a.type==='finish' && p.seat===hostSeat) {s.status='done'; s.left=0;return}
+    if(a.type==='finish' && !contest(s) && p.seat===hostSeat) {s.status='done'; s.left=0;return}
     if(p.ready) return
     if(a.type==='dress') {p.look=a.look;return}
     if(a.type==='buy') {
@@ -224,13 +239,13 @@ function apply(s,p,a,hostSeat) {
     }
     if(a.type==='ready') {
       p.ready=true
-      if(s.crew.every(c=>c.ready)) enter(s,s.stage+1)
+      if(s.crew.every(c=>c.ready)) enter(s,nextStage(s))
     }
     return
   }
   if(s.status!=='dig' || p.ready) return
   if(a.type==='leave') {
-    if(p.seat!==hostSeat || !canPass(s))return
+    if(contest(s) || p.seat!==hostSeat || !canPass(s))return
     // An explicit early finish must not discard a teammate's secured haul.
     for(const miner of s.crew)if(miner.load)collect(s,miner)
     closeShift(s)
@@ -254,12 +269,12 @@ function apply(s,p,a,hostSeat) {
 export default {
   min:1,max:6,action,view,
   setup({seats}) {
-    const n=seats.length, width=fieldWidth(n)
+    const n=seats.length
     const crew=seats.map((seat,i)=>({
-      seat,look:i,x:n>3 ? width*(i+.5)/n : width*(i+1)/(n+1),hook:'aim',phase:0,angle:0,len:REST,load:null,shot:0,
+      seat,look:i,x:slotX(n,i),hook:'aim',phase:0,angle:0,len:REST,load:null,shot:0,
       cash:0,earned:0,stageEarned:0,bombs:1,boosts:[],ready:false
     }))
-    return {status:'map',stage:1,wave:0,highLeft:0,removed:0,crew,objects:[],effects:[],left:0,cleared:0,stars:0,
+    return {mode:'coop',round:0,status:'map',stage:1,wave:0,highLeft:0,removed:0,crew,objects:[],effects:[],left:0,cleared:0,stars:0,
       target:0,offers:[],clock:null,tieStart:0,sequence:0,rng:randomInt(2**32)}
   },
   project({clock,rng,sequence,tieStart,removed,objects,...v}) { return {...v,ore:oreList(objects)} },
@@ -272,8 +287,14 @@ export default {
       return {}
     }
     ensure(seat===hostSeat && player,'HOST_ONLY','请入座房主选关')
+    if(a.type==='mode'){
+      ensure(a.stage===s.stage && permits(a.mode,s.crew.length),'INVALID','请确认当前人数与玩法')
+      s.mode=a.mode
+      return {}
+    }
     if(a.type==='select') { s.stage=a.stage; return {} }
     ensure(a.type==='start' && a.stage===s.stage,'INVALID','请确认关卡后再出发')
+    ensure(permits(s.mode,s.crew.length),'INVALID','当前人数不适合该玩法')
     enter(s,a.stage)
     return {running:true}
   },
@@ -294,6 +315,6 @@ export default {
     }
     advance(s,now-s.clock)
     s.clock=now
-    return s.status==='done'?{scores:s.crew.map(p=>p.earned)}:{}
+    return s.status==='done'?{scores:results(s)}:{}
   }
 }

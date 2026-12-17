@@ -2,23 +2,25 @@
   {
     "id": 3,
     "inputs": 1,
-    "flightFrames": 33,
-    "burstFrames": 27,
-    "impactMs": 549,
+    "lift": 52,
+    "flightFrames": 32,
+    "burstFrames": 28,
+    "impactMs": 528,
     "point": [
-      930,
-      305
+      920,
+      300
     ]
   },
   {
     "id": 3,
     "inputs": 0,
-    "flightFrames": 30,
+    "lift": 52,
+    "flightFrames": 29,
     "burstFrames": 28,
-    "impactMs": 500,
+    "impactMs": 486,
     "point": [
-      930,
-      305
+      920,
+      300
     ]
   }
 ]
