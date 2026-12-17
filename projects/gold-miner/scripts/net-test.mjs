@@ -36,8 +36,31 @@ function probe({seat,slow}){
     return
   }
   let previous=0,last=0,lastTime=0,waiting=0,shot=0,due=0
-  const data=window.metrics={draw:[],stalls:[],fps:[],interval:[],latency:[],samples:[],late:0}
+  const data=window.metrics={motion:[],aim:[],draw:[],stalls:[],fps:[],interval:[],latency:[],samples:[],late:0}
   const draw=CanvasRenderingContext2D.prototype.drawImage
+  // Observe the actual rope segment drawn on the playing surface, not a UI flag.
+  const proto=CanvasRenderingContext2D.prototype
+  const move=proto.moveTo,line=proto.lineTo
+  let pivotX,originY=0,angle,clickedAngle,pressed=0
+  proto.moveTo=function(x,y){
+    if(this.canvas.id==='field')originY=x===pivotX && y>0?y:0
+    return move.apply(this,arguments)
+  }
+  proto.lineTo=function(x,y){
+    if(originY && this.canvas.id==='field'){
+      const dx=x-pivotX,dy=(y-originY)*151/originY
+      originY=0
+      const length=Math.hypot(dx,dy)
+      if(length>=42.99 && dy>0){
+        angle=Math.atan2(dx,dy)
+        if(pressed && length>45){
+          data.motion.push(performance.now()-pressed)
+          pressed=0
+        }
+      }
+    }
+    return line.apply(this,arguments)
+  }
   let painted=0
   CanvasRenderingContext2D.prototype.drawImage=function(...args){
     if(previous && this.canvas.id==='field'){
@@ -67,12 +90,14 @@ function probe({seat,slow}){
       if(w<=last){data.late++;return}
       last=w
       const now=performance.now(),p=s.crew.find(x=>x.seat===seat)
+      pivotX=p.x
       if(!previous)previous=-1
       if(lastTime)data.interval.push(now-lastTime)
       lastTime=now
       data.samples.push([w,JSON.stringify(s)])
       if(waiting&&p.shot>shot){
         data.latency.push(now-waiting)
+        if(p.hook!=='aim' && Number.isFinite(clickedAngle))data.aim.push(Math.abs(p.angle-clickedAngle)*180/Math.PI)
         waiting=0
       }
       if(waiting&&now-waiting>1600){throw new Error('input not acknowledged by seat '+seat)}
@@ -81,7 +106,7 @@ function probe({seat,slow}){
         requestAnimationFrame(()=>{
           const button=document.querySelector('#drop')
           if(!button.disabled && button.getClientRects().length){
-            shot=p.shot;waiting=performance.now();button.click()
+            shot=p.shot;clickedAngle=angle;pressed=waiting=performance.now();button.click()
           }
         })
       }
@@ -119,7 +144,7 @@ try{
       else same.set(w,s)
       seen.set(w,(seen.get(w)||0)+1)
     }
-    const entry={seat:i+1,viewBytes:stats(samples.map(([,s])=>Buffer.byteLength(s)),true),impaired:i+1===count,drawMs:stats(result.draw),stalls:result.stalls,snapshotMs:stats(interval),clickToShotMs:stats(latency),late}
+    const entry={seat:i+1,viewBytes:stats(samples.map(([,s])=>Buffer.byteLength(s)),true),impaired:i+1===count,drawMs:stats(result.draw),stalls:result.stalls,snapshotMs:stats(interval),clickToMotionMs:stats(result.motion),aimErrorDeg:stats(result.aim,true),clickToShotMs:stats(latency),late}
     report.push(entry);console.log(JSON.stringify(entry))
     assert(samples.length>60 && fps.length>60)
   }
@@ -134,6 +159,8 @@ try{
   assert(common>=700)
   assert.deepEqual(errors,[])
   assert(report.every(r=>r.clickToShotMs.samples>=2))
+  assert(report.every(r=>r.clickToMotionMs.samples>=r.clickToShotMs.samples-1))
+  assert(report.at(-1).clickToMotionMs.p95<report.at(-1).clickToShotMs.p50)
   if(count===6){
     const last=pages.at(-1).frame
     await last.locator('#redress').click()

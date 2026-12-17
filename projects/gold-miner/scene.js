@@ -11,7 +11,7 @@ export function deposits(c,items,sy,width=WIDTH) {
     jewel(c,o.t,o.x,o.y*sy,r/31,o.id)
   }
 }
-export function board(c,s,seat,now,lag,sy=1) {
+export function board(c,s,seat,now,lag,sy=1,local) {
   const {path,at,glint,label,oval}=pens(c)
   const width=fieldWidth(s.crew.length)
   const size=Math.min(width>WIDTH?1.65:1.35,Math.sqrt(sy)), pivot=PIVOT*sy
@@ -28,17 +28,18 @@ export function board(c,s,seat,now,lag,sy=1) {
   const self=s.crew.find(p=>p.seat===seat)
   for(const p of [...s.crew.filter(p=>p!==self),...(self?[self]:[])]) {
     const i=s.crew.indexOf(p),color=colors[i],mine=p===self
-    const angle=p.hook==='aim'?sweep(p.phase+lag*.001*speed(s.stage)):p.angle
+    const pose=mine?local:null
+    const angle=pose?.angle??(p.hook==='aim'?sweep(p.phase+lag*.001*speed(s.stage)):p.angle)
     const sin=Math.sin(angle),cos=Math.cos(angle)
-    const len=p.hook==='aim'?p.len:p.hook==='out'?p.len+lag*.78:
-      Math.max(43,p.len-lag*(p.load?minerals[p.load.t][2]*(p.boosts.includes('power')?1.8:1):810)*.001)
+    const len=pose?.len??(p.hook==='aim'?p.len:p.hook==='out'?p.len+lag*.78:
+      Math.max(43,p.len-lag*(p.load?minerals[p.load.t][2]*(p.boosts.includes('power')?1.8:1):810)*.001))
     const x=p.x+sin*len,y=pivot+cos*len*sy
     const scale=s.crew.length===1?Math.min(1.95,.91*sy):Math.min(1.04*width/WIDTH,.68*sy)
     miner(c,p.x,pivot-scale*26,scale,color,time+i,p.hook==='in',p.look)
 
     c.save()
     if(!mine&&self)c.globalAlpha=.73
-    if(mine&&p.hook==='aim'&&!p.ready) {
+    if(mine&&p.hook==='aim'&&!p.ready&&!pose?.launching) {
       for(let j=77;j<235;j+=16) oval(p.x+sin*j,pivot+cos*j*sy,3*size,3*size,'#fffcbd','#713e31',1)
     }
     path([p.x,pivot,x,y],null,dark,7)

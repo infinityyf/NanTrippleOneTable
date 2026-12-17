@@ -1,11 +1,14 @@
 import host from '/config.js'
 import { createGameLogger } from './sdk/log.js'
 import { connect } from './sdk/client.js'
-import { regions, types, theme, kind, goal, goods, total, field, STAGE_MS, SELECT_MAX, fieldWidth, WIDTH, HEIGHT, WAVES, canPass, nextGoal, looks, colors } from './mine.js'
+import { regions, types, theme, kind, goal, goods, total, fieldReader, STAGE_MS, SELECT_MAX, fieldWidth, WIDTH, HEIGHT, WAVES, canPass, nextGoal, looks, colors } from './mine.js'
 import { board, landscape, deposits } from './scene.js'
 import { jewel, miner } from './paint.js'
 import { createStandingsUI } from './standings.js'
 
+import { createResponse } from './response.js'
+
+const response=createResponse(), readField=fieldReader()
 const $=id=>document.getElementById(id)
 const updateStandings=createStandingsUI($)
 const surface=$('field'), ctx=surface.getContext('2d')
@@ -15,7 +18,7 @@ const terrain=document.createElement('canvas')
 const ground=terrain.getContext('2d')
 let stretch=1, world=WIDTH
 let current, mine, names, picture, stamp=0, zone=-1, layer='', lastDraw=-Infinity, muted=false, audio
-let connection=true, pending=false, candidate=1, page=0, toastTimer, lastSound=0, lastDrop=-1
+let connection=true, pending=false, candidate=1, page=0, toastTimer, lastSound=0
 const allowed=()=>!!(connection && current?.canAct && mine && current.status==='active' && current.game.realtime===1)
 const isHost=()=>allowed() && current.hostSeat===mine.seat
 function say(message,ms=2400) {
@@ -48,7 +51,7 @@ function animate(now) {
     lastDraw=Math.max(lastDraw+1000/60,now-5)
     const region=theme(picture.stage)
     // A refill can restore the same item count between two received views.
-    const key=picture.stage+'/'+picture.crew.length+'/'+picture.wave+'/'+picture.objects.length
+    const key=picture.objects
     if(region!==zone){
       ground.save()
       landscape(ground,region,stretch,world)
@@ -65,7 +68,8 @@ function animate(now) {
       for(const [i,p] of picture.crew.entries())p.phase=now*.00145+i*.33
     }
     const lag=picture.status==='dig' && connection ? Math.max(0,Math.min(now-stamp,95)):0
-    board(ctx,picture,mine?.seat,now,lag,stretch)
+    const pose=picture.status==='dig' && allowed()?response.pose(mine,picture.stage,now,lag):null
+    board(ctx,picture,mine?.seat,now,lag,stretch,pose)
   }
 }
 requestAnimationFrame(animate)
@@ -173,19 +177,30 @@ $('sound').onclick=()=>{
 }
 function play(type){
   if(!allowed() || picture.status!=='dig' || mine.ready || $('guide').open || $('scoreboard').open)return
-  if(type==='drop' && (mine.hook!=='aim'||lastDrop===mine.shot))return
   if(type==='blast' && (!mine.load || !mine.bombs))return
-  if(type==='drop') {
-    const shot=mine.shot
-    lastDrop=shot
-    // A batch receipt may also describe a stale sample that the driver discarded.
-    setTimeout(()=>{if(lastDrop===shot)lastDrop=-1},1000)
+  let press
+  if(type==='drop'){
+    press=response.start(mine,picture.stage,performance.now())
+    if(!press)return
+    // A batch receipt does not guarantee acceptance. Never replay the input.
+    setTimeout(()=>{
+      if(response.waiting()===press){press.slow=true;render()}
+    },280)
+    setTimeout(()=>{
+      if(response.cancel(press)){render();say('还没收到出钩结果，请留意矿钩状态')}
+    },1000)
+    lastDraw=-Infinity
   }
-  send(type,{shot:mine.shot})
+  send(type,{shot:mine.shot},press)
+  if(press){render();chime(650,126,.16,'triangle')}
 }
 $('blast').onclick=()=>play('blast')
-$('drop').onclick=()=>play('drop')
-surface.addEventListener('pointerdown',e=>{if(e.button===0&&e.isPrimary)play('drop')})
+// Fire on contact, even if the player holds the button. Keep keyboard/AT
+// activation, but never fire again from the pointer's later click event.
+function pressDrop(e){if(e.button===0&&e.isPrimary)play('drop')}
+$('drop').onpointerdown=pressDrop
+$('drop').onclick=e=>{if(e.detail===0)play('drop')}
+surface.addEventListener('pointerdown',pressDrop)
 document.addEventListener('pointerdown',wake,{passive:true})
 document.addEventListener('keydown',e=>{
   if(e.repeat||e.ctrlKey||e.altKey||e.metaKey)return
@@ -195,7 +210,7 @@ document.addEventListener('keydown',e=>{
   if(!drop&&!['ArrowUp','KeyW'].includes(e.code))return
   e.preventDefault();wake();play(drop?'drop':'blast')
 })
-async function send(type,extra={}) {
+async function send(type,extra={},press) {
   if(!allowed())return
   const action={type,stage:current.data.stage,...extra}
   const map=picture.status==='map', id=crypto.randomUUID()
@@ -229,8 +244,9 @@ async function send(type,extra={}) {
         }
       }catch(e){err=e}
     }
+    if(press && !response.cancel(press))return
+    if(press)render()
     say(err.code==='NO_RECEIPT'?'操作尚未确认，请检查局面':err.message)
-    if(type==='drop')lastDrop=-1
     sdk.refresh().then(accept).catch(()=>{})
   } finally {
     if(map) {pending=false;render()}
@@ -267,8 +283,9 @@ function render(){
   $('tools').hidden=!digging
   if(digging) {
     if($('drop').dataset.shot!==String(mine?.shot||0))$('drop').dataset.shot=String(mine?.shot||0)
-    $('drop').textContent=mine?.hook==='in'?'收钩中':mine?.hook==='out'?'放钩中':'放钩 ↓'
-    $('drop').disabled=!active||mine.ready||mine.hook!=='aim'
+    const launching=response.waiting()
+    $('drop').textContent=launching?.slow?'等待同步':mine?.hook==='in'?'收钩中':launching||mine?.hook==='out'?'放钩中':'放钩 ↓'
+    $('drop').disabled=!active||mine.ready||mine.hook!=='aim'||launching
     $('blast').disabled=!active||!mine.load||!mine.bombs
     $('blast').querySelector('span').textContent='雷管 ×'+(mine?.bombs||0)+' ↑'
     const cleared=canPass(s)
@@ -304,11 +321,28 @@ function render(){
 
   }
 }
+// Movement-only snapshots still update the canvas. Leave the DOM alone unless
+// a displayed value or control actually changed.
+function sameHud(a,b,oldNames){
+  const prev=a?.data,s=b.data
+  if(s.status!=='dig' || prev?.status!=='dig' || s.stage!==prev.stage ||
+    a.matchId!==b.matchId || a.me.seat!==b.me.seat || a.canAct!==b.canAct ||
+    a.hostSeat!==b.hostSeat || a.status!==b.status ||
+    Math.ceil(prev.left/1000)!==Math.ceil(s.left/1000) ||
+    s.wave!==prev.wave || s.stars!==prev.stars || s.highLeft!==prev.highLeft)return false
+  return s.crew.every((p,i)=>{
+    const last=prev.crew[i]
+    if(names[i]!==oldNames[i] || last?.seat!==p.seat || last.earned!==p.earned || last.cash!==p.cash)return false
+    return p!==mine || (last.shot===p.shot && last.hook===p.hook && last.bombs===p.bombs &&
+      !!last.load===!!p.load && last.boosts.length===p.boosts.length)
+  })
+}
 function accept(v){
   if(current && v.matchId===current.matchId && v.window<current.window)return
   const changed=!current || v.matchId!==current.matchId
-  if(changed){lastSound=0;lastDrop=-1;say('')}
-  if(!v.canAct || v.me.seat!==current?.me.seat)lastDrop=-1
+  const previous=current,oldNames=names
+  if(changed){lastSound=0;say('')}
+  if(changed || !v.canAct || v.me.seat!==current?.me.seat)response.reset()
   if(v.game.realtime!==1)say('当前大厅不支持实时对局',0)
   stamp=performance.now()
   current=v
@@ -320,16 +354,19 @@ function accept(v){
   }
   mine=s.crew.find(p=>p.seat===v.me.seat)
   names=s.crew.map(p=>v.players.find(a=>a.seat===p.seat)?.name||'矿工 '+p.seat)
-  picture=s.status==='map'?{...s,crew:s.crew.map(p=>({...p})),objects:field(s.stage,s.crew.length),left:STAGE_MS}:s
+  const map=s.status==='map'
+  const objects=readField(s.stage,s.crew.length,map?undefined:s.ore)
+  picture=map?{...s,crew:s.crew.map(p=>({...p})),objects,left:STAGE_MS}:{...s,objects}
+  response.sync(allowed() && s.status==='dig'?mine:null,s.stage,stamp)
   for(const e of s.effects) if(e.id>lastSound){
     lastSound=e.id
-    if(!changed && e.age<280)sound(e)
+    if(!changed && e.age<280 && !(e.type==='fire' && mine?.x===e.x && allowed()))sound(e)
   }
-  if(lastDrop===mine?.shot && mine.hook==='aim' && s.status!=='dig')lastDrop=-1
-  render()
+  if(!sameHud(previous,v,oldNames))render()
 }
 const sdk=connect({host,onView:accept,onStatus:online=>{
-  connection=online;lastDrop=-1;render()
+  if(connection===online)return
+  connection=online;response.reset();render()
   say(online?'':'连接中断，正在重连',0)
 }})
 createGameLogger({sdk,captureGlobal:true})

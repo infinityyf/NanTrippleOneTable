@@ -1,0 +1,68 @@
+[
+  {
+    "n": 1,
+    "frames": 9300,
+    "drops": 232,
+    "before": 10368656,
+    "after": 4692736,
+    "beforeWorker": 31999829,
+    "afterWorker": 20647989,
+    "beforeMax": 1912,
+    "afterMax": 860
+  },
+  {
+    "n": 2,
+    "frames": 9300,
+    "drops": 483,
+    "before": 14654233,
+    "after": 7967275,
+    "beforeWorker": 59513391,
+    "afterWorker": 39452517,
+    "beforeMax": 2832,
+    "afterMax": 1463
+  },
+  {
+    "n": 3,
+    "frames": 9300,
+    "drops": 698,
+    "before": 16382356,
+    "after": 10114508,
+    "beforeWorker": 82829306,
+    "afterWorker": 57757914,
+    "beforeMax": 3334,
+    "afterMax": 1703
+  },
+  {
+    "n": 4,
+    "frames": 9300,
+    "drops": 987,
+    "before": 19460336,
+    "after": 13028396,
+    "beforeWorker": 117705757,
+    "afterWorker": 85546057,
+    "beforeMax": 3844,
+    "afterMax": 2340
+  },
+  {
+    "n": 5,
+    "frames": 9300,
+    "drops": 1177,
+    "before": 23280804,
+    "after": 15683160,
+    "beforeWorker": 163907050,
+    "afterWorker": 118321186,
+    "beforeMax": 4313,
+    "afterMax": 2807
+  },
+  {
+    "n": 6,
+    "frames": 9300,
+    "drops": 1307,
+    "before": 27181276,
+    "after": 19265066,
+    "beforeWorker": 218395123,
+    "afterWorker": 162981653,
+    "beforeMax": 5050,
+    "afterMax": 3201
+  }
+]

@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { canPass, colors, field, fieldWidth, goal, minerals, pack, PIVOT, refill, SELECT_MAX, STAGE_MS, total, WAVES } from './mine.js'
+import { fieldReader, oreList, REST, speed, sweep } from './mine.js'
+import { createResponse } from './response.js'
 import driver from './rules.js'
 import { run } from './runtime.js'
 import { simulate } from './scripts/balance.mjs'
@@ -330,6 +332,104 @@ test('lucky bag branches, auto progression and inventory carry',()=>{
   assert.equal(s.stage,2)
   assert.equal(p.bombs,2)
   assert.deepEqual(p.boosts,[])
+})
+test('a drop starts at receipt, only the stale cutoff discards a queued valid release',()=>{
+  for(const age of [0,1,49,50,51,250,699,700,701]){
+    const s=setup()
+    const received=s.clock+20
+    const input={seat:1,received,action:{type:'drop',shot:0,stage:1}}
+    tick(s,20+age,[input,input])
+    const p=s.crew[0]
+    assert.equal(p.shot,age<=700?1:0)
+    if(age<=50){
+      assert(Math.abs(p.angle-sweep(.020*speed(1)))<1e-9)
+      assert(Math.abs(p.len-(REST+age*.78))<1e-9)
+    }
+  }
+})
+test('control, goal and shot checks still hold with reordered or invalid batch samples',()=>{
+  const s=setup([2,5])
+  const drop={type:'drop',stage:1,shot:0}
+  const now=s.clock
+  const entry=(seat,delay,action=drop)=>({seat,received:now+delay,action})
+  const invalid=[entry(2,5,{...drop,angle:0}),entry(2,5,{...drop,received:now-1}),
+    entry(2,4,{...drop,shot:1}),entry(2,5,{...drop,stage:2}),entry(5,0,{type:'leave',stage:1}),
+    entry(3,2),entry(5,-1),entry(2,51)]
+  tick(s,50,[entry(5,42),...invalid,entry(2,12),entry(2,30)],5)
+  assert.equal(s.status,'dig')
+  assert.deepEqual(s.crew.map(p=>p.shot),[1,1])
+  assert(Math.abs(s.crew[0].len-REST-38*.78)<1e-8)
+  assert(Math.abs(s.crew[1].len-REST-8*.78)<1e-8)
+})
+test('a cold client can recover every deposit from a single view even after missing waves',()=>{
+  const read=fieldReader()
+  for(let count=1;count<=6;count++){
+    for(const level of [1,2,3,4,6,7,9,65,9999,10000]){
+      const s=setup(Array.from({length:count},(_,i)=>i+1),level)
+      assert.deepEqual(read(level,count),s.objects)
+      for(let wave=0;wave<=WAVES;wave++){
+        if(wave){
+          s.objects.splice(0,4*count)
+          s.wave=wave
+          refill(s)
+        }
+        const v=driver.view.parse(driver.project(s))
+        assert(!('objects' in v))
+        const items=read(level,count,v.ore)
+        assert.deepEqual(items,s.objects)
+        assert.equal(read(level,count,v.ore),items)
+        assert.deepEqual(fieldReader()(level,count,v.ore),s.objects)
+        assert(v.ore.length<320)
+      }
+      assert.deepEqual(read(level,count,oreList([])),[])
+    }
+  }
+})
+test('visual feedback immediately extends the rope without acting twice or predicting a catch',()=>{
+  const controls=createResponse(),s=setup(),p=s.crew[0]
+  const frozen=structuredClone(s)
+  const visual=controls.pose(p,s.stage,10,10)
+  const press=controls.start(p,s.stage,15)
+  assert.equal(controls.start(p,s.stage,16),undefined)
+  const first=controls.pose(p,s.stage,17,17)
+  assert(first.len>REST && first.angle===visual.angle)
+  controls.sync(p,s.stage,30)
+  assert(controls.waiting())
+  const pending=controls.pose(p,s.stage,195,10)
+  assert(pending.len<=REST+55 && pending.angle===visual.angle)
+  assert.deepEqual(s,frozen)
+  tick(s,110)
+  send(s,'drop',{shot:0})
+  tick(s,5)
+  controls.sync(p,s.stage,205)
+  assert(!controls.waiting())
+  assert(controls.pose(p,s.stage,206,1).len>=pending.len)
+  p.hook='in'
+  controls.sync(p,s.stage,210)
+  assert.equal(controls.pose(p,s.stage,210,0),undefined)
+  p.hook='aim';p.len=REST
+  const next=controls.pose(p,s.stage,260,0)
+  assert(Math.abs(next.angle-sweep(p.phase+.1*speed(s.stage)))<1e-8)
+  const second=controls.start(p,s.stage,260)
+  assert(!controls.cancel(press))
+  assert(controls.cancel(second))
+  assert(!controls.waiting())
+})
+test('lost control, cancellation, a stage change and a late reply cannot leave a phantom launch',()=>{
+  const controls=createResponse(), p=setup().crew[0]
+  for(const [who,stage] of [[null,1],[{...p,seat:5},1],[p,2]]){
+    controls.start(p,1,0)
+    controls.sync(who,stage,1)
+    assert(!controls.waiting())
+  }
+  const old=controls.start(p,1,10)
+  controls.reset()
+  const fresh=controls.start(p,1,1000)
+  assert(!controls.cancel(old))
+  assert(controls.waiting())
+  controls.sync({...p,hook:'aim',shot:1},1,1010)
+  assert(!controls.cancel(fresh))
+  assert(!controls.waiting())
 })
 test('projection and runner size limits, no random seed or server timestamp in any view',()=>{
   const seats=[1,2,3,4,5,6], state=setup(seats,65)

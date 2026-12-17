@@ -114,8 +114,37 @@ export function field(stage, count) {
 // Each wave is finite and only built after enough ore has left the board.
 // Occupied cells include items being reeled in. No extra per-frame terrain data.
 export function pack(stage) { return stage<3?'OGgG':'OGgd' }
+const fieldColumns=n=>12+2*Math.max(0,n-3)
+function reserveItem(id,t,columns){
+  const cell=id%(columns*5)
+  return {id,t,x:65+cell%columns*90,y:247+Math.floor(cell/columns)*94,dir:0}
+}
+// Every snapshot lists all remaining items. Initial positions come from the
+// shared stage seed. Refills encode their wave and cell in the item ID.
+export const oreList=items=>items.map(o=>o.t+o.id).join(',')
+export function fieldReader(){
+  let stage,count,initial,original,previous,items
+  return (level,n,ore)=>{
+    if(level!==stage || n!==count){
+      stage=level;count=n
+      initial=field(stage,count)
+      original=new Map(initial.map(o=>[o.id,o]))
+      previous=undefined
+      items=undefined
+    }
+    if(ore===undefined)return initial
+    if(ore===previous)return items
+    const columns=fieldColumns(n)
+    items=ore?ore.split(',').map(token=>{
+      const id=Number(token.slice(1))
+      return id<columns*5?original.get(id):reserveItem(id,token[0],columns)
+    }):[]
+    previous=ore
+    return items
+  }
+}
 export function refill(s) {
-  const n=s.crew.length, columns=12+2*Math.max(0,n-3), cells=columns*5
+  const n=s.crew.length, columns=fieldColumns(n), cells=columns*5
   const used=new Set(s.objects.map(o=>o.id%cells))
   for(const p of s.crew)if(p.load)used.add(p.load.id%cells)
   const roll=random(s.stage*31013+n*97+s.wave*1301)
@@ -130,8 +159,7 @@ export function refill(s) {
     const pool=slots.slice(Math.floor(i*slots.length/n),Math.floor((i+1)*slots.length/n))
     for(const t of bundle) {
       const cell=pool.splice(Math.floor(roll()*pool.length),1)[0]
-      const x=65+cell%columns*90, y=247+Math.floor(cell/columns)*94
-      s.objects.push({id:s.wave*cells+cell,t,x,y,dir:0})
+      s.objects.push(reserveItem(s.wave*cells+cell,t,columns))
     }
   }
 }

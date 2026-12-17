@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { randomInt } from 'node:crypto'
 import { ensure } from './runtime.js'
-import { PIVOT, fieldWidth, HEIGHT, REST, SELECT_MAX, STAGE_MS, WAVES, pack, refill, nextGoal, precious, canPass, looks, goods, minerals, field, moving, point, sweep, speed, total } from './mine.js'
+import { PIVOT, fieldWidth, HEIGHT, REST, SELECT_MAX, STAGE_MS, WAVES, pack, refill, oreList, nextGoal, precious, canPass, looks, goods, minerals, field, moving, point, sweep, speed, total } from './mine.js'
 
 const number = z.number(), int = z.int(), bool = z.boolean()
 const pick = z.int().min(1).max(SELECT_MAX)
@@ -22,7 +22,7 @@ const miner = z.strictObject({
 })
 const view = z.strictObject({
   wave:int, highLeft:int, stage:int, status:z.enum(['map','count','dig','shop','done']), left:int,
-  crew:z.array(miner), objects:z.array(item), target:int, stars:int, cleared:int,
+  crew:z.array(miner), ore:z.string().max(512), target:int, stars:int, cleared:int,
   offers:z.array(z.strictObject({key:product,price:int})),
   effects:z.array(z.strictObject({id:int,x:number,y:number,age:int,text:z.string(),type:z.string()}))
 })
@@ -129,9 +129,14 @@ function step(s,ms) {
       const end=Math.min((HEIGHT-10-PIVOT)/dy,(dx>0?fieldWidth(s.crew.length)-10-p.x:p.x-10)/Math.abs(dx))
       const old=p.len
       p.len=Math.min(end,p.len+ms*.78)
+      // Discard rows outside the swept segment before evaluating moving
+      // targets and exact contact distances. The hook always flies down.
+      const top=old*dy, bottom=p.len*dy
       for(const o of s.objects) {
-        const x=moving(o,STAGE_MS-s.left)-p.x,y=o.y-PIVOT
-        const along=x*dx+y*dy, cross=x*dy-y*dx, r=minerals[o.t][0]+7
+        const y=o.y-PIVOT, r=minerals[o.t][0]+7
+        if(y+r<top || y-r>bottom)continue
+        const x=moving(o,STAGE_MS-s.left)-p.x
+        const along=x*dx+y*dy, cross=x*dy-y*dx
         if(Math.abs(cross)>r) continue
         const delta=Math.sqrt(r*r-cross*cross)
         if(along+delta<old||along-delta>p.len) continue
@@ -242,7 +247,7 @@ export default {
     return {status:'map',stage:1,wave:0,highLeft:0,removed:0,crew,objects:[],effects:[],left:0,cleared:0,stars:0,
       target:0,offers:[],clock:null,tieStart:0,sequence:0,rng:randomInt(2**32)}
   },
-  project({clock,rng,sequence,tieStart,removed,...v}) { return v },
+  project({clock,rng,sequence,tieStart,removed,objects,...v}) { return {...v,ore:oreList(objects)} },
   reduce(s,{seat,hostSeat,action:a}) {
     ensure(s.status==='map','LOCKED','已经开采')
     const player=s.crew.find(p=>p.seat===seat)
