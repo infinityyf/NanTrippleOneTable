@@ -11,25 +11,27 @@ await import('data:text/javascript;base64,'+Buffer.from(packet.worker).toString(
 const port=Number(process.env.PREVIEW_PORT||JSON.parse(readFileSync('preview.json')).port)
 const host='http://127.0.0.1:'+port,gameURL='http://127.0.0.1:'+(port+1)
 const games=new Map(),clients=new Set()
-function create(n) {
+function create(n,count) {
   const seats=Array.from({length:n},(_,i)=>i+1)
-  const match={id:randomUUID(),seats,hostSeat:1,window:1,controls:new Map(),receipts:new Map(),inputs:[],
-    active:false,players:seats.map(seat=>({seat,id:'local-'+seat,name:'矿工 '+seat,avatar:seat}))}
-  match.result=run(driver,{op:'setup',seats,hostSeat:1})
-  games.set(n,match)
+  const bots=seats.slice(n-count)
+  const match={id:randomUUID(),seats,bots,hostSeat:1,window:1,controls:new Map(),receipts:new Map(),inputs:[],
+    active:false,players:seats.map(seat=>({seat,id:'local-'+seat,avatar:seat,
+      ...(bots.includes(seat)?{name:'机器人 '+seat,bot:true}:{name:'矿工 '+seat})}))}
+  match.result=run(driver,{op:'setup',seats,bots,hostSeat:1})
+  games.set(n+'-'+count,match)
   return match
 }
 function view(g,seat,id) {
   const over=g.result.out.scores
   return {matchId:g.id,roomId:'preview',gameId:packet.manifest.id,version:packet.manifest.version,
-    game:{...packet.manifest,realtime:1,minPlayers:packet.contract.min,maxPlayers:packet.contract.max},
+    game:{...packet.manifest,realtime:1,bot:packet.contract.bot,minPlayers:packet.contract.min,maxPlayers:packet.contract.max},
     players:g.players,me:g.players[seat-1]||{seat:null,name:'观众',id:'guest',avatar:0},
     hostSeat:g.hostSeat,status:over?'finished':'active',window:g.window,
     canAct:!!seat && !over && g.controls.get(seat)===id,
     results:g.seats.map((seat,i)=>({seat,score:over?.[i]??null})),data:g.result.views[seat]}
 }
 function publish(g) {
-  for(const client of clients)if(client.n===g.seats.length && client.res.writableLength<65536) {
+  for(const client of clients)if(client.n===g.seats.length && client.count===g.bots.length && client.res.writableLength<65536) {
     client.res.write('data: '+JSON.stringify(view(g,client.seat,client.id))+'\n\n')
   }
 }
@@ -55,7 +57,7 @@ setInterval(()=>{
 function request(g,{method,body},seat,id) {
   if(method==='view')return view(g,seat,id)
   if(method==='reset'){
-    const next=create(g.seats.length)
+    const next=create(g.seats.length,g.bots.length)
     next.controls=g.controls
     publish(next);return true
   }
@@ -63,7 +65,7 @@ function request(g,{method,body},seat,id) {
     g.controls.set(seat,id);publish(g);return true
   }
   if(!seat || g.controls.get(seat)!==id)throw {code:'CONTROL_LOST',message:'没有控制权'}
-  if(method==='transfer'&&seat===g.hostSeat&&g.seats.includes(body.seat)){
+  if(method==='transfer'&&seat===g.hostSeat&&g.seats.includes(body.seat)&&!g.bots.includes(body.seat)){
     g.hostSeat=body.seat;publish(g);return true
   }
   const key=seat+':'+body.commandId
@@ -110,11 +112,13 @@ createServer(async(req,res)=>{
   if(!Number.isInteger(n)||n<packet.contract.min||n>packet.contract.max||!Number.isInteger(seat)||seat<0||seat>n||!id||id.length>64){
     res.writeHead(400);res.end();return
   }
-  const g=games.get(n)||create(n)
+  const count=Number(q.get('bots')||0)
+  if(!Number.isInteger(count)||count<0||count>=n||seat>n-count){res.writeHead(400);res.end();return}
+  const g=games.get(n+'-'+count)||create(n,count)
   if(pathname==='/events'&&req.headers['sec-fetch-site']==='same-origin'){
     req.socket.setNoDelay(true)
     res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'})
-    const client={res,n,seat,id}
+    const client={res,n,count,seat,id}
     clients.add(client)
     req.on('close',()=>clients.delete(client))
     if(seat&&!g.controls.has(seat))g.controls.set(seat,id)

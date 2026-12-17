@@ -6,7 +6,11 @@ export function ensure(test, code, message) {
 export function run(driver, input) {
   const { op, seats, seat } = input
   try {
-    const state=op==='setup'?driver.setup({seats:[...seats]}):structuredClone(input.state)
+    if(op==='bot'){
+      const action=driver.bot(driver.view.parse(input.view),seat)
+      return {action:action===null?null:driver.action.parse(action)}
+    }
+    const state=op==='setup'?driver.setup({hostSeat:input.hostSeat,seats:[...seats],bots:[...(input.bots??[])]}):structuredClone(input.state)
     let out={}
     if (op==='frame') out=driver.frame(state,input)
     if (op==='act') {

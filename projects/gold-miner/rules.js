@@ -1,4 +1,5 @@
 import { contest, permits, ROUNDS, results, slotX, nextStage, digDuration, digTime, tidal, waterY } from './arena.js'
+import { BOT_TICK, decide } from './bot.js'
 import { z } from 'zod'
 import { randomInt } from 'node:crypto'
 import { ensure } from './runtime.js'
@@ -21,7 +22,7 @@ const action = z.discriminatedUnion('type',[
   z.strictObject({type:z.literal('buy'),stage:int,key:product})
 ])
 const miner = z.strictObject({
-  seat:int, look, x:number, phase:number, angle:number, len:number, hook:z.enum(['aim','out','in']),
+  seat:int, bot:z.literal(true).optional(), look, x:number, phase:number, angle:number, len:number, hook:z.enum(['aim','out','in']),
   load:item.nullable(), shot:int, cash:int, earned:int, stageEarned:int, bombs:int, boosts:z.array(product), ready:bool
 })
 const view = z.strictObject({
@@ -202,12 +203,24 @@ function step(s,ms) {
   }
   restock(s,before)
 }
+function publicBoard({clock,rng,sequence,tieStart,removed,objects,...v}) { return v }
+function project(s) { return {...publicBoard(s),ore:oreList(s.objects)} }
+function think(s) {
+  const visible=publicBoard(s)
+  for(const p of visible.crew) {
+    if(!p.bot)continue
+    const move=decide(visible,p.seat,s.objects)
+    if(move)apply(s,p,action.parse(move),null)
+  }
+}
 function advance(s,duration) {
+  const bots=s.crew.some(p=>p.bot)
   while(duration>0 && s.status!=='done') {
     // Only active flights need substeps. During idle swings integrate to
     // the next input or clock boundary without running collision slices.
     const flight=s.status==='dig' && s.crew.some(p=>p.hook!=='aim')
-    const ms=Math.min(duration,s.left,flight?10:Infinity)
+    const interactive=bots && (s.status==='dig'||s.status==='shop')
+    const ms=Math.min(duration,s.left,flight?10:Infinity,interactive?(s.left%BOT_TICK||BOT_TICK):Infinity)
     duration-=ms
     s.left-=ms
     for(const e of s.effects) e.age+=ms
@@ -216,7 +229,10 @@ function advance(s,duration) {
       step(s,ms)
       if(contest(s) && !s.objects.length && !s.crew.some(p=>p.load))s.left=0
     }
-    if(s.left>0) continue
+    if(s.left>0) {
+      if(interactive && s.left%BOT_TICK===0)think(s)
+      continue
+    }
     if(s.status==='count') { s.status='dig'; s.left=digDuration(s) }
     else if(s.status==='dig') closeShift(s)
     else if(s.status==='shop') enter(s,nextStage(s))
@@ -268,19 +284,21 @@ function apply(s,p,a,hostSeat) {
 }
 export default {
   min:1,max:6,action,view,
-  setup({seats}) {
+  bot(v,seat) { return decide(v,seat) },
+  setup({seats,bots=[]}) {
     const n=seats.length
     const crew=seats.map((seat,i)=>({
-      seat,look:i,x:slotX(n,i),hook:'aim',phase:0,angle:0,len:REST,load:null,shot:0,
+      seat,...(bots.includes(seat)?{bot:true}:{}),look:i,x:slotX(n,i),hook:'aim',phase:0,angle:0,len:REST,load:null,shot:0,
       cash:0,earned:0,stageEarned:0,bombs:1,boosts:[],ready:false
     }))
     return {mode:'coop',round:0,status:'map',stage:1,wave:0,highLeft:0,removed:0,crew,objects:[],effects:[],left:0,cleared:0,stars:0,
       target:0,offers:[],clock:null,tieStart:0,sequence:0,rng:randomInt(2**32)}
   },
-  project({clock,rng,sequence,tieStart,removed,objects,...v}) { return {...v,ore:oreList(objects)} },
+  project,
   reduce(s,{seat,hostSeat,action:a}) {
     ensure(s.status==='map','LOCKED','已经开采')
     const player=s.crew.find(p=>p.seat===seat)
+    ensure(!player?.bot,'INVALID','机器人由矿场控制')
     if(a.type==='dress'){
       ensure(player && a.stage===s.stage,'INVALID','请在当前矿场选择自己的外观')
       player.look=a.look
@@ -306,7 +324,7 @@ export default {
       .sort((a,b)=>a.received-b.received)
     for(const {seat,received,action:data} of ordered) {
       const p=s.crew.find(p=>p.seat===seat)
-      if(!p || received<s.clock) continue
+      if(!p || p.bot || received<s.clock) continue
       const parsed=action.safeParse(data)
       if(!parsed.success) continue
       advance(s,received-s.clock)

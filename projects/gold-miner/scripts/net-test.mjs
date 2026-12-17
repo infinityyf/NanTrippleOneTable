@@ -10,6 +10,8 @@ import { writeFileSync,mkdirSync } from 'node:fs'
 const port=24916
 const count=Number(process.env.TEST_SEATS||6)
 assert(count===5||count===6)
+const bots=Number(process.env.TEST_BOTS||0),humans=count-bots
+assert(Number.isInteger(bots)&&bots>=0&&humans>=2)
 const fixture=spawn(process.execPath,['preview.js'],{windowsHide:true,env:{...process.env,PREVIEW_PORT:String(port)},stdio:['ignore','pipe','inherit','ipc']})
 const report=[],errors=[],frames=[]
 fixture.on('message',m=>frames.push(m))
@@ -118,11 +120,11 @@ function probe({seat,slow,ratio}){
 try{
   await once(fixture.stdout,'data')
   browser=await launch()
-  const pages=await Promise.all(Array.from({length:count},(_,i)=>i+1).map(async seat=>{
+  const pages=await Promise.all(Array.from({length:humans},(_,i)=>i+1).map(async seat=>{
     const page=await browser.newPage({viewport:{width:980,height:700}})
     page.on('pageerror',e=>errors.push(e.message))
-    await page.addInitScript(probe,{seat,slow:seat===count,ratio:pivot/depth})
-    await page.goto('http://127.0.0.1:'+port+'/?players='+count+'&seat='+seat)
+    await page.addInitScript(probe,{seat,slow:seat===humans,ratio:pivot/depth})
+    await page.goto('http://127.0.0.1:'+port+'/?players='+count+'&seat='+seat+'&bots='+bots)
     const frame=page.frameLocator('iframe')
     await frame.locator('#level').filter({hasText:'第'}).waitFor({timeout:9000})
     return {page,frame}
@@ -146,19 +148,22 @@ try{
       else same.set(w,s)
       seen.set(w,(seen.get(w)||0)+1)
     }
-    const entry={seat:i+1,viewBytes:stats(samples.map(([,s])=>Buffer.byteLength(s)),true),impaired:i+1===count,drawMs:stats(result.draw),stalls:result.stalls,snapshotMs:stats(interval),clickToMotionMs:stats(result.motion),aimErrorDeg:stats(result.aim,true),clickToShotMs:stats(latency),late}
+    const entry={seat:i+1,viewBytes:stats(samples.map(([,s])=>Buffer.byteLength(s)),true),impaired:i+1===humans,drawMs:stats(result.draw),stalls:result.stalls,snapshotMs:stats(interval),clickToMotionMs:stats(result.motion),aimErrorDeg:stats(result.aim,true),clickToShotMs:stats(latency),late}
     report.push(entry);console.log(JSON.stringify(entry))
     assert(samples.length>60 && fps.length>60)
   }
   const host={tick:stats(frames.slice(1).map(({start},i)=>start-frames[i].start)),worker:stats(frames.map(f=>f.worker)),broadcast:stats(frames.map(f=>f.push))}
   console.log({host})
-  const common=[...seen.values()].filter(n=>n===count).length
+  const common=[...seen.values()].filter(n=>n===humans).length
   const snapshots=[...same.values()].map(v=>JSON.parse(v))
   const waves=[...new Set(snapshots.map(s=>s.wave))].sort()
   const reached=snapshots.find(s=>s.crew.reduce((n,p)=>n+p.cash,0)>=s.target)
   assert(reached && snapshots.at(-1).left<500)
   assert.deepEqual(waves,[0,1,2,3])
   assert(common>=700)
+  const ai=snapshots.at(-1).crew.filter(p=>p.bot)
+  assert.equal(ai.length,bots)
+  assert(ai.every(p=>p.shot>0 && p.earned>0))
   assert.deepEqual(errors,[])
   assert(report.every(r=>r.clickToShotMs.samples>=2))
   assert(report.every(r=>r.clickToMotionMs.samples>=r.clickToShotMs.samples-1))
@@ -167,10 +172,10 @@ try{
     const last=pages.at(-1).frame
     await last.locator('#redress').click()
     await last.locator('#outfits [data-look="2"]').click()
-    await f.locator('#crew .badge[data-seat="6"][data-look="2"]').waitFor({state:'attached'})
+    await f.locator('#crew .badge[data-seat="'+humans+'"][data-look="2"]').waitFor({state:'attached'})
     await Promise.all(pages.map(({frame})=>frame.locator('#ready').click()))
     await f.locator('.dig #leave:enabled').waitFor({timeout:STAGE_MS})
-    assert(await pages[5].frame.locator('#leave').isHidden())
+    assert(await pages.at(-1).frame.locator('#leave').isHidden())
     await pages[0].page.waitForTimeout(1100)
     assert(await f.locator('.dig #leave:enabled').isVisible())
     await f.locator('#leave').click()
@@ -186,7 +191,7 @@ try{
   assert.deepEqual(errors,[])
   console.log({common,mismatches:0})
   mkdirSync('output',{recursive:true})
-  writeFileSync(count===6?'output/network.json':'output/network-5.json',JSON.stringify({report,host,common,mismatches:0,waves,atGoalMs:STAGE_MS-reached.left,final:totals[0]},null,2))
+  writeFileSync(bots?'output/network-'+count+'-'+bots+'ai.json':count===6?'output/network.json':'output/network-5.json',JSON.stringify({report,host,common,mismatches:0,waves,atGoalMs:STAGE_MS-reached.left,final:totals[0]},null,2))
 }finally{
   if(browser)await browser.close()
   fixture.kill()

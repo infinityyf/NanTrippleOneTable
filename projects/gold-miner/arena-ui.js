@@ -3,22 +3,28 @@ import { HEIGHT } from './mine.js'
 
 export function modePicker($,send){
   $('format-back').onclick=()=>$('formats').close()
+  $('ai-room').onclick=()=>{
+    $('formats').close()
+    $('back').click()
+  }
   return (s,enabled)=>{
     const n=s.crew.length
-    $('mode').hidden=n<2
+    const bots=s.crew.filter(p=>p.bot).length
     $('mode').disabled=!enabled
-    $('mode').textContent=formats[s.mode][0]
+    $('mode').textContent=s.mode==='coop'?'玩法 · AI':formats[s.mode][0]
     if(!enabled)$('formats').close()
     $('mode').onclick=()=>{
       if(!enabled)return
-      $('format-count').textContent='本桌 '+n+' 人 · 选定后全桌同步'
+      $('format-count').textContent='本桌 '+(n-bots)+' 位真人 · '+bots+' 位 AI'
+      $('ai-help').hidden=n===6
       const choices=Object.entries(formats).map(([key,[title,count,desc]])=>{
         const b=document.createElement('button'),label=document.createElement('strong')
         const size=document.createElement('span'),copy=document.createElement('small')
         b.dataset.mode=key
         b.disabled=!permits(key,n)
         b.setAttribute('aria-pressed',s.mode===key)
-        size.textContent=count
+        const missing=({ffa:2,duo:4,trio:6}[key]||1)-n
+        size.textContent=missing>0?'差 '+missing+' 人':count
         label.append(title,size)
         copy.textContent=desc
         b.append(label,copy)

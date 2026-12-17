@@ -218,6 +218,10 @@ body{background:radial-gradient(ellipse at 50% 40%,#93643b,#351e18 82%)}
 #mode::after{content:'▾';font-size:.86em}
 #formats{width:500px;padding:clamp(12px,4vw,22px);max-height:94dvh;overflow:auto}
 #formats p{text-align:center;margin:.68em 0;font-size:clamp(13px,3.4vw,15px)}
+#ai-help{margin:14px 0;padding:10px 14px;text-align:left;border-radius:12px;background:#f6e0ab;border:1px solid #c18f4b}
+#ai-help strong{color:#125056;font-size:16px}
+#formats #ai-help p{text-align:left;margin:.25em 0 0;line-height:1.55}
+#formats .row button{font-size:clamp(14px,4vw,18px);min-width:38%}
 #choices{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 #choices button{display:grid;align-content:start;gap:6px;text-align:left;background:linear-gradient(#fff9df,#ffdf9a);border:2px solid #aa6438;color:#602e21;padding:10px;font-size:clamp(15px,4.4vw,19px);min-width:0;white-space:normal}
 #choices button[aria-pressed=true]{background:linear-gradient(#298982,#155155);color:white;border-color:#113c39}
@@ -235,9 +239,9 @@ body{background:radial-gradient(ellipse at 50% 40%,#93643b,#351e18 82%)}
 #crew .badge[data-team="红"]{background:#882e24;border-color:#521912}
 #crew .badge[data-team="蓝"]{background:#18447e;border-color:#152b58}
 @media(max-aspect-ratio:1/1){
- #launch:has(#mode:not([hidden])){display:grid;grid-template-columns:1.26fr .72fr .93fr 1.14fr;gap:1.2cqw;align-content:center}
- #launch:has(#mode:not([hidden])) #mission{grid-area:1/1/2/5;font-size:3.2cqw;white-space:normal}
- #launch:has(#mode:not([hidden])) button{padding:0 .6cqw;min-width:0;font-size:3.55cqw}
+ #launch{display:grid;grid-template-columns:1.26fr .72fr .93fr 1.14fr;gap:1.2cqw;align-content:center}
+ #launch #mission{grid-area:1/1/2/5;font-size:3.2cqw;white-space:normal}
+ #launch button{padding:0 .6cqw;min-width:0;font-size:3.55cqw}
  #game[data-versus=true] #money,#game[data-versus=true] #mark{font-size:3.35cqw}
  #game[data-versus=true] #status{font-size:3.1cqw;line-height:1.25}
  #game[data-versus=true] #level{max-width:25%;font-size:3cqw}

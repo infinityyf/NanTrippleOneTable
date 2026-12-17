@@ -288,7 +288,9 @@ function render(){
   if(current.status!=='active')$('guide').close()
   if(map) {
     $('pick').disabled=$('start').disabled=!owner || pending
-    $('mission').textContent=role||(stretch>1.25?names.length+' 人\n':'金脉探险队　·　'+names.length+' 人　·　')+types[kind(n)]
+    const bots=s.crew.filter(p=>p.bot).length
+    const roster=bots?(names.length-bots)+' 真人 + '+bots+' AI':names.length+' 人'
+    $('mission').textContent=role||roster+' · 合作闯关 · '+types[kind(n)]
     $('start').textContent=owner?'开始探矿':'等待开局'
   }
   const digging=s.status==='dig'

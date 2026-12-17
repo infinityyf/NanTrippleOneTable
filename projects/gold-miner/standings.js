@@ -70,7 +70,12 @@ export function createStandingsUI($) {
       badge.dataset.look=s.crew[row.index].look
       badge.className='badge'+(row.seat===self?' self':'')
       badge.setAttribute('aria-label',rankedNames[row.index]+'，第 '+row.rank+' 名，累计采得 $'+row.earned)
-      badge.append(element('strong','#'+row.rank),minerName(row,rankedNames,self),element('b','$'+row.earned))
+      const name=minerName(row,rankedNames,self)
+      if(s.crew[row.index].bot) {
+        name.textContent='AI '+row.seat
+        badge.dataset.bot='true'
+      }
+      badge.append(element('strong','#'+row.rank),name,element('b','$'+row.earned))
       anchor.append(badge)
       labels[row.index]=anchor
     }

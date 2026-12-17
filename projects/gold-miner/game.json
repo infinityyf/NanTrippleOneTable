@@ -1,8 +1,8 @@
 {
   "id": "gold-miner",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "name": "金脉探险队",
-  "description": "合力掘金或六轮争冠！自由混战、2v2 和 3v3，抢在矿洞涨水前带走宝藏，小心连环炸药桶。",
+  "description": "可在房间空座添加 AI，单人也能组满六席！合作闯关、自由混战、2v2 和 3v3，抢在涨水前挖走宝藏。",
   "genre": "动作竞技",
   "driver": "gold-miner-v1",
   "sdk": 1

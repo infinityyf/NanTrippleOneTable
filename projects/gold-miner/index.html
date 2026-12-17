@@ -40,7 +40,7 @@
     <button class="primary" id="accept">确定关卡</button>
   </section></div>
   <div id="launch" hidden>
-    <button id="mode" aria-haspopup="dialog" aria-label="选择玩法" hidden>合作闯关</button>
+    <button id="mode" aria-haspopup="dialog" aria-label="选择玩法与 AI 说明">玩法 · AI</button>
     <button id="pick">选关</button>
     <button id="dress" aria-haspopup="dialog">选角色</button>
     <span id="mission"></span>
@@ -76,7 +76,11 @@
   <p id="format-count"></p>
   <div id="choices"></div>
   <p class="format-info">对战共六轮，每轮 45 秒。轮换站位，个人购物不扣积分。组队按入座顺序红蓝交替，全程固定队友。</p>
-  <button id="format-back">返回</button>
+  <div id="ai-help">
+    <strong>怎么添加 AI？</strong>
+    <p>回到房间，等本局结束或由房主中止本局。在等待室点空座的「添加 AI」，再点「开始游戏」。</p>
+  </div>
+  <div class="row"><button id="ai-room">返回房间</button><button class="primary" id="format-back">留在矿场</button></div>
 </dialog>
 <dialog id="wardrobe" aria-labelledby="closet-title">
   <h1 id="closet-title">选择矿工</h1>
@@ -93,6 +97,7 @@
 </dialog>
 <dialog id="guide">
   <h1>矿工手册</h1>
+  <p><b>AI 矿工</b>　在房间等待室点空座的「添加 AI」，最多可加 5 位。AI 和真人一起抢矿、买补给，也可以做你的队友。开局后席位固定。</p>
   <p>开局前点「选角色」，补给站里可换装。合作闯关每关 90 秒，全队余额合计达到目标即可过关。挖走一批矿物后会自动补矿，最多补三批。多人共用矿场，先碰到矿物的钩子拿走它。</p>
   <p><b>六轮对战</b>　房主可选自由混战或满员 2v2、3v3。每轮 45 秒，挖空或到时换场。每 $1 采得计 1 分，六轮个人或队伍总分最高获胜，同分并列。队友按座位交替分组，站位每轮轮换。</p>
   <p><b>水淹矿洞</b>　第 3、6 轮留意矿底，涨潮前有 2 秒预警。钩尖入水会空钩折返，已钩住的矿物安全，退潮后深层矿物重新露出。</p>

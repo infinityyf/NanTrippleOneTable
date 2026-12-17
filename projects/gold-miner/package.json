@@ -1,6 +1,6 @@
 {
   "name": "nan-gold-miner",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -8,7 +8,7 @@
   },
   "scripts": {
     "prestart": "npm run build",
-    "test": "node --test rules.test.js",
+    "test": "node --test rules.test.js bot.test.js",
     "build": "node build.js",
     "start": "node preview.js",
     "check": "node scripts/check.mjs . gold-miner release --require-compatibility --require-cover && node scripts/worker-test.mjs",
