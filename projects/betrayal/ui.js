@@ -22,6 +22,13 @@ export const btn = (text, fn, cls = '', title = '') => {
 export const img = (path, cls = '') => {
   const i = el('img', cls)
   i.alt = ''
+  if (path.startsWith('boot/characters/')) {
+    i.onload = () => i.classList.add('ready')
+    i.onerror = () => {
+      i.onerror = null
+      setTimeout(() => { if (i.isConnected) i.src = asset(path) }, 1200)
+    }
+  }
   i.src = asset(path)
   i.draggable = false
   return i

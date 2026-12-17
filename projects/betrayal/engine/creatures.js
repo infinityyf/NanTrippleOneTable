@@ -1,3 +1,4 @@
+import { musicAt } from './cards.js'
 import { dominate } from './abilities.js'
 import { escapes } from './sites.js'
 import { R, C, K, value, stats, name, dir, compass } from '../catalog/public.js'
@@ -442,11 +443,23 @@ function wail(s, m) {
     hit(s, q, v >= 6 ? 1 : v >= 3 ? 2 : 4, true)
   }
 }
+export function distracted(s, m) {
+  if (!m.sanity || !musicAt(s, m.at) || roll(s, m.sanity, m.label + ' · 音乐盒理智检定') >= 4) return false
+  m.steps = 0
+  m.hit = true
+  m.fire = true
+  log(s, m.label + ' 被音乐吸引，停止行动')
+  return true
+}
 function burn(s, m) {
   m.fire = true
   for (const q of living(s)) {
     if (!nearby(s, q.at, m.at) || here(s, q).some((x) => x.shield && !q.bad) || q.shield) continue
-    if (check(s, q, 'speed') < 4) hit(s, q, q.at === m.at ? 4 : 2)
+    if (check(s, q, 'speed') >= 4) continue
+    const n = roll(s, q.at === m.at ? 4 : 2, '巨龙喷火', 0, q)
+    if (n > 0 && q.bag.some((id) => K[id].type === 'item'))
+      ask(s, q, 'dragonFire', '巨龙喷火 · 可弃物减伤', { n })
+    else hurt(s, q, n, false, '巨龙喷火')
   }
 }
 function edges(s, m) {
@@ -551,7 +564,7 @@ export function startGroup(s, p) {
       u.face = null
       if (!u.mode) u.steps = 1
     }
-    h.waiting.push(u.id)
+    if (!distracted(s, u)) h.waiting.push(u.id)
   }
   if (h.n === 38) {
     const total = h.speeds['火蝠'] || 0
@@ -758,8 +771,9 @@ export function groupActions(s, p, add, end) {
     )
   if (m.kind === '蛇头' && m.steps)
     for (const d of exits(s, room(s, m.at))) {
-      const tile = discover(s, room(s, m.at), d)
-      if (tile && tile.id !== 'mystic_elevator')
+      const allowed = { ...s, decks: { room: s.decks.room.filter((id) => id !== 'mystic_elevator') } }
+      const tile = discover(allowed, room(s, m.at), d)
+      if (tile)
         for (const u of tile.options)
           add(
             '向' + compass[d] + '探索 · ' + u.rot * 90 + '°',
@@ -795,6 +809,7 @@ export function groupActions(s, p, add, end) {
           if (m.kind === '蛇头') trail(s, m)
           m.steps--
           m.at = to
+          if (distracted(s, m)) return
           trapZombie(s, m)
           if (m.kind === '女妖') {
             m.face = d >= 0 ? d : null

@@ -1,6 +1,6 @@
 import { C, value, name } from '../catalog/public.js'
 import { links } from './map.js'
-import { adjust, ask, check, convert, hurt, living, log, roll, traits, used } from './core.js'
+import { adjust, ask, check, convert, hurt, living, log, roll, separated, traits, used } from './core.js'
 const isMale = (q) =>
   [
     'brandon_jaspers',
@@ -18,6 +18,7 @@ export function dominate(s, u, add) {
   for (const q of living(s)) {
     if (
       q.bad ||
+      separated(u, q) ||
       male === isMale(q) ||
       (q.at !== u.at && !links(s, u.at).some((e) => e.d >= 0 && e.to === q.at))
     )

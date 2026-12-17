@@ -1,3 +1,5 @@
+import { clue } from './treasure.js'
+import { putKey } from './collars.js'
 import { dog, bell, itemChoice } from './items.js'
 import { C, R, K, stats, name, value, labels } from '../catalog/public.js'
 import { room, links, bring, distances, locations, place } from './map.js'
@@ -13,6 +15,7 @@ import {
   living,
   here,
   adjust,
+  cardStep,
   hurt,
   hit,
   gain,
@@ -44,6 +47,10 @@ function assault(s, p) {
 export function draw(s, p, type, id) {
   const h = s.h
   if (p.frog || p.slime || (p.wolf && type !== 'event')) return
+  if (s.turn === p.seat && s.decks[type].length) {
+    s.steps = 0
+    s.used.push('drewCard')
+  }
   if (
     h?.n === 4 &&
     !p.bad &&
@@ -261,7 +268,7 @@ function event(s, p, n) {
         s.switches.push([p.at, other.id])
         mark(t, '旋转墙')
         mark(other, '旋转墙')
-        arrive(s, p, other)
+        enter(s, p, other, true)
       }
       break
     }
@@ -306,15 +313,9 @@ function event(s, p, n) {
       if (test('knowledge') >= 5) plus('knowledge')
       else {
         v = roll(s, 3, '迷失者', 0, p)
-        moveTo(
-          s,
-          p,
-          v >= 6
-            ? 'entrance_hall'
-            : v >= 4
-              ? 'upper_landing'
-              : fall(s, v >= 2 ? 'upper' : 'basement')?.id || 'entrance_hall',
-        )
+        const discovered = v < 4 && fall(s, v >= 2 ? 'upper' : 'basement')
+        if (discovered) enter(s, p, discovered, true)
+        else moveTo(s, p, v >= 4 && v < 6 ? 'upper_landing' : 'entrance_hall')
       }
       break
     case 40:
@@ -349,8 +350,9 @@ function slide(s, p) {
       .map((r) => r.id)
     if (ids.length) ask(s, p, 'go', '选择滑道出口', { ids })
   } else {
-    const t = fall(s, 'basement') || room(s, 'basement_landing')
-    if (t && !t.gone) arrive(s, p, t)
+    const discovered = fall(s, 'basement')
+    if (discovered) enter(s, p, discovered, true)
+    else moveTo(s, p, 'basement_landing')
     hit(s, p, 1)
   }
 }
@@ -365,10 +367,12 @@ export function relocate(s, p, t, floor) {
   ask(s, p, 'relocate', '选择' + name(t.id) + '的出口', { id: t.id, options })
 }
 export function enter(s, p, t, fresh, d = -1) {
+  if (fresh && s.h?.n === 50) clue(s, t)
+  if (fresh && s.h?.n === 34) putKey(t)
   arrive(s, p, t)
   if (p.dead) return
   p.entry = d < 0 ? -1 : (d + 2) % 4
-  if (fresh && R[t.id].symbol !== 'none') {
+  if (fresh && s.turn === p.seat && R[t.id].symbol !== 'none') {
     s.steps = 0
     if (
       s.h?.n === 16 &&
@@ -382,6 +386,7 @@ export function enter(s, p, t, fresh, d = -1) {
       s.attack = false
     } else if (s.h?.n !== 35) draw(s, p, R[t.id].symbol)
   }
+  if (p.dead || p.at !== t.id) return
   if (s.h?.n === 31 && ['coal_chute', 'collapsed_room'].includes(t.id)) return
   if (t.id === 'coal_chute') moveTo(s, p, 'basement_landing')
   if (t.id === 'collapsed_room' && fresh) {
@@ -389,7 +394,21 @@ export function enter(s, p, t, fresh, d = -1) {
     else s.used.push('avoided')
   }
   if (t.id === 'mystic_elevator' && !used(s, 'lift')) lift(s, p, t)
-  if (here(s, p).some((q) => q.music && has(q, 'music_box')) && check(s, p, 'sanity') < 4) s.steps = 0
+  if (p.at === t.id) checkMusic(s, p)
+}
+export function musicAt(s, at) {
+  return s.musicOpen && (room(s, at)?.drops.includes('music_box') ||
+    living(s).some((q) => q.at === at && has(q, 'music_box')))
+}
+export function checkMusic(s, p) {
+  if (p.dead || s.turn !== p.seat || !musicAt(s, p.at) || check(s, p, 'sanity') >= 4) return
+  if (has(p, 'music_box')) {
+    lose(s, p, 'music_box')
+    room(s, p.at).drops.push('music_box')
+  }
+  s.steps = 0
+  s.musicStop = true
+  log(s, p.seat + ' 号被音乐吸引，结束回合')
 }
 export function lift(s, p, t) {
   if (
@@ -406,11 +425,12 @@ export function lift(s, p, t) {
   relocate(s, p, t, ['basement', 'basement', 'ground', 'upper', null][v])
 }
 export function collapse(s, p) {
-  const u = room(s, s.below) || fall(s, 'basement') || room(s, 'basement_landing')
+  const discovered = !s.below && fall(s, 'basement')
+  const u = discovered || room(s, s.below) || room(s, 'basement_landing')
   if (u && !u.gone) {
     s.below = u.id
     mark(u, '坍塌处下方')
-    arrive(s, p, u)
+    enter(s, p, u, !!discovered)
     hit(s, p, 1)
   }
 }
@@ -429,7 +449,16 @@ export function decide(s, p, b, add) {
       meta,
     )
   const t = room(s, p.at)
-  if (b.type === 'hurt') {
+  if (b.type === 'dragonFire') {
+    const damage = Math.max(0, b.n - Number(has(p, 'armor')))
+    option('承受 ' + damage + ' 点身体伤害', () => hurt(s, p, b.n, false, '巨龙喷火'))
+    for (const id of p.bag.filter((i) => K[i].type === 'item')) {
+      option('弃掉' + name(id) + ' · 减免 2 点', () => {
+        lose(s, p, id)
+        if (b.n > 2 && !p.dead) s.queue.unshift({ ...b, n: b.n - 2 })
+      }, { rank: damage > 0 && id !== 'armor' ? 65 : -1 })
+    }
+  } else if (b.type === 'hurt') {
     const keys = b.mental ? ['knowledge', 'sanity'] : ['speed', 'might']
     for (let i = 0; i <= b.n; i++) {
       const j = b.n - i
@@ -439,12 +468,14 @@ export function decide(s, p, b, add) {
           const floor = b.safe ? 1 : 0
           adjust(s, p, keys[0], -Math.min(i, p.track[keys[0]] - floor))
           adjust(s, p, keys[1], -Math.min(j, p.track[keys[1]] - floor))
+          if (p.dead && !p.bad && s.h?.n === 30 && s.people[b.attacker]?.bad)
+            s.people[b.attacker].vampireKill = true
         },
         { rank: Math.min(p.track[keys[0]] - i, p.track[keys[1]] - j) },
       )
     }
     if (b.mental && has(p, 'skull'))
-      option('头骨 · 改为身体伤害', () => hurt(s, p, b.n, false, b.safe ? '战斗' : '伤害'))
+      option('头骨 · 改为身体伤害', () => hurt(s, p, b.n, false, b.safe ? '战斗' : '伤害', b.attacker))
   } else if (b.type === 'trait') {
     for (const k of b.keys)
       option(stats[k] + (b.by > 0 ? ' +' : ' ') + b.by, () => adjust(s, p, k, b.by), {
@@ -542,6 +573,7 @@ export function decide(s, p, b, add) {
     option(
       '收下' + name(b.card),
       () => {
+        s.used.push('trade')
         lose(s, q, b.card)
         gain(s, p, b.card)
         log(s, p.seat + ' 号收下了' + name(b.card))
@@ -564,7 +596,7 @@ export function decide(s, p, b, add) {
           option(q.seat + ' 号 → ' + name(edge.to), () => moveTo(s, q, edge.to))
   } else if (b.type === 'steal') {
     const q = s.people[b.from]
-    option('造成 ' + b.n + ' 点伤害', () => hurt(s, q, b.n, b.mental, '战斗'))
+    option('造成 ' + b.n + ' 点伤害', () => hurt(s, q, b.n, b.mental, '战斗', p.seat))
     if (s.h?.n === 50)
       for (const clue of q.clues)
         option(
@@ -690,7 +722,7 @@ export function cards(s, p, add) {
         -50,
       )
       for (const q of here(s, p))
-        if (q !== p && !invisible(s, q) && K[id].transfer.trade)
+        if (q !== p && !invisible(s, q) && K[id].transfer.trade && !used(s, 'trade'))
           use(
             id,
             '交给 ' + q.seat + ' 号 · ' + title,
@@ -709,8 +741,8 @@ export function cards(s, p, add) {
         () => {
           if (check(s, p, 'sanity') >= 4) {
             p.mask = !p.mask
-            adjust(s, p, 'knowledge', p.mask ? 2 : -2)
-            adjust(s, p, 'sanity', p.mask ? -2 : 2)
+            cardStep(s, p, id, 'knowledge', p.mask ? 2 : -2, !p.mask)
+            cardStep(s, p, id, 'sanity', p.mask ? -2 : 2, !p.mask)
           }
         },
         0,
@@ -733,11 +765,11 @@ export function cards(s, p, add) {
     if (id === 'music_box')
       activate(
         () => {
-          p.music = !p.music
-          if (p.music && check(s, p, 'sanity') < 4) s.steps = 0
+          s.musicOpen = !s.musicOpen
+          checkMusic(s, p)
         },
         0,
-        p.music ? '关闭音乐盒' : '打开音乐盒',
+        s.musicOpen ? '关闭音乐盒' : '打开音乐盒',
       )
     if (['adrenaline_shot', 'idol'].includes(id) && !p.boost)
       activate(

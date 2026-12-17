@@ -1,4 +1,13 @@
-import { value } from '../catalog/public.js'
+import { R, value } from '../catalog/public.js'
+import { mark } from './core.js'
+
+export function clue(s, t) {
+  if (s.h.clues.length && R[t.id].symbol !== 'none' && !t.searched) {
+    t.clue = s.h.clues.pop()
+    t.searched = true
+    mark(t, '线索')
+  }
+}
 
 const cluePlaces = [
   [],

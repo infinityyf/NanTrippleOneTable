@@ -1,8 +1,8 @@
 import { clueBonus } from './treasure.js'
-import { value } from '../catalog/public.js'
+import { R, value } from '../catalog/public.js'
 import { objective } from './strategy.js'
 import { choice } from './core.js'
-import { links, exits, room } from './map.js'
+import { links, exits, discover, room } from './map.js'
 
 // Only the acting seat's view. Breadth-first search is bounded by 47 visible cells.
 function destination(v, me) {
@@ -59,21 +59,44 @@ function destination(v, me) {
 function movement(v, p) {
   const board = { board: v.board, tunnels: v.scenario?.passages || [] },
     here = v.phase === 'monster' ? (v.scenario.mummy || v.scenario.active)?.at : p.at
+  // Build reverse edges so one-way falls are never mistaken for a way back upstairs.
+  const reverse = new Map()
+  const edge = (from, to) => {
+    if (!reverse.has(to)) reverse.set(to, [])
+    reverse.get(to).push(from)
+  }
+  const tiles = v.board.filter((t) => !t.gone)
+  const snake = v.phase === 'monster' && v.scenario.active?.kind === '蛇头'
+  if (snake) board.tunnels = []
+  const canFall = v.phase !== 'monster' && v.scenario?.number !== 31
+  const below = tiles.find((t) => t.marks.includes('坍塌处下方'))?.id
+  for (const t of tiles) {
+    for (const { to } of links(board, t.id)) {
+      if (snake && to === 'mystic_elevator') continue
+      if (canFall && to === 'coal_chute') edge(t.id, 'basement_landing')
+      else edge(t.id, to)
+    }
+    if (canFall && t.id === 'collapsed_room') edge(t.id, below || 'basement_landing')
+    if (canFall && t.id === 'gallery' && room(board, 'ballroom')) edge(t.id, 'ballroom')
+  }
   const route = (targets) => {
     const dist = new Map(targets.map((id) => [id, 0]))
     for (const [id, n] of dist) {
       if (id === here) break
-      for (const { to } of links(board, id)) if (!dist.has(to)) dist.set(to, n + 1)
+      for (const from of reverse.get(id) || []) if (!dist.has(from)) dist.set(from, n + 1)
     }
     return dist
   }
   const targets = destination(v, p).filter((id) => id && room(board, id) && !room(board, id).gone)
   const dist = route(targets)
-  if (dist.has(here)) return { dist, here }
-  if (v.actions.some((a) => a.group === '探索')) return {}
-  // A visible target can be on a disconnected floor. Seek an accessible frontier instead.
-  const frontier = v.board.filter((t) => !t.gone && t.id !== here && exits(board, t).length)
-  return { dist: route(frontier.map((t) => t.id)), here }
+  if (!dist.has(here) && (v.phase !== 'monster' || v.scenario.active?.kind === '蛇头')) {
+    if (v.actions.some((a) => a.group === '探索')) return {}
+    // Infer possible tiles from the public board, never from the hidden deck or its order.
+    board.decks = { room: Object.keys(R).filter((id) => !room(board, id) && !(snake && id === 'mystic_elevator')) }
+    const frontier = tiles.filter((t) => t.id !== here && exits(board, t).some((d) => discover(board, t, d)))
+    return { dist: route(frontier.map((t) => t.id)), here }
+  }
+  return { dist, here }
 }
 export function bot(v, seat) {
   if (!v.actions.length) return null
@@ -86,7 +109,13 @@ export function bot(v, seat) {
     let score = a.rank ?? 0
     if (a.group === '战斗' && me.track?.might <= 2 && v.phase !== 'monster') score -= 45
     if (a.to && dist?.get(here) === 0 && ['火蝠', '蝙蝠'].includes(v.scenario?.active?.kind)) score = 1
-    if (a.to && dist?.has(a.to) && dist.get(a.to) < (dist.get(here) ?? Infinity)) score = 72
+    if (a.to && dist) {
+      const to = a.to === 'coal_chute' && v.phase !== 'monster' && v.scenario?.number !== 31
+        ? 'basement_landing' : a.to
+      if (dist.has(to) && dist.get(to) < (dist.get(here) ?? Infinity)) score = Math.max(72, score)
+      else if (score < 70 && dist.has(here)) score = 1
+      else if (!dist.has(here) && (v.phase !== 'monster' || v.scenario.active?.kind === '火蝠')) score = 1
+    }
     if (
       dist?.get(here) === 0 &&
       v.scenario &&

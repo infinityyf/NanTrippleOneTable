@@ -1,6 +1,6 @@
 import { random as randomInt, chooseFaces } from './reroll.js'
 
-import { C, K, name, stats, value } from '../catalog/public.js'
+import { C, K, R, name, stats, value } from '../catalog/public.js'
 import { room, nextTo } from './map.js'
 export const choice = (a) => (a.length ? a[randomInt(a.length)] : null)
 export function shuffle(a) {
@@ -13,7 +13,10 @@ export function shuffle(a) {
 export const traits = Object.keys(stats)
 export const all = (s) => s.order.map((i) => s.people[i])
 export const living = (s) => all(s).filter((p) => !p.dead && !p.out)
-export const here = (s, p) => living(s).filter((q) => q.at === p.at)
+export const separated = (p, q) =>
+  p.at === q.at && p.entry >= 0 && q.entry >= 0 && p.entry !== q.entry &&
+  R[p.at].rules_raw.some((r) => r.timing === 'cross_barrier')
+export const here = (s, p) => living(s).filter((q) => q.at === p.at && !separated(p, q))
 export const has = (p, id) => p.bag.includes(id)
 export const used = (s, id) => s.used.includes(id)
 export const invisible = (s, p) => s.h?.n === 41 && p.bad
@@ -101,7 +104,7 @@ export function adjust(s, p, k, by) {
   if (s.h?.n === 19 && p.bad && by < 0 && p.at !== 'gallery') return
   const prior = p.track[k]
   p.track[k] = Math.max(
-    s.h && !p.wolf && !(s.h.n === 4 && !s.h.eggs && s.h.revealer === p.seat) ? 0 : 1,
+    s.h && !p.wolf && !(s.h.n === 18 && p.bad) && !(s.h.n === 4 && !s.h.eggs && s.h.revealer === p.seat) ? 0 : 1,
     Math.min(8, prior + by),
   )
   if (prior !== p.track[k])
@@ -111,7 +114,7 @@ export function adjust(s, p, k, by) {
     else die(s, p)
   }
 }
-export function hurt(s, p, n, mental = false, source = '伤害') {
+export function hurt(s, p, n, mental = false, source = '伤害', attacker = null) {
   if (p.dead) return
   if (
     (s.h?.n === 42 && p.bad) ||
@@ -125,26 +128,41 @@ export function hurt(s, p, n, mental = false, source = '伤害') {
     ask(s, p, 'hurt', source + ' · 分配 ' + n + ' 点' + (mental ? '精神' : '身体') + '伤害', {
       n,
       mental,
+      attacker,
       safe: s.h?.n === 50 && source === '战斗',
     })
 }
 export const hit = (s, p, n, mental = false) =>
   hurt(s, p, roll(s, n, mental ? '精神伤害' : '身体伤害', 0, p), mental)
+// Undo only the steps actually granted by this card, even after later damage.
+export function cardStep(s, p, source, k, steps, removing = false) {
+  const key = source + ':' + k
+  if (removing) {
+    adjust(s, p, k, p.cardSteps?.[key] ?? steps)
+    if (p.cardSteps) delete p.cardSteps[key]
+  } else {
+    const before = p.track[k]
+    adjust(s, p, k, steps)
+    p.cardSteps ??= {}
+    p.cardSteps[key] = before - p.track[k]
+  }
+}
 export function lose(s, p, id) {
   if (!has(p, id)) return
   p.bag.splice(p.bag.indexOf(id), 1)
   if (p.boost === id) delete p.boost
   if (id === 'mask' && p.mask) {
     p.mask = false
-    adjust(s, p, 'sanity', 2)
-    adjust(s, p, 'knowledge', -2)
+    cardStep(s, p, id, 'sanity', 2, true)
+    cardStep(s, p, id, 'knowledge', -2, true)
   }
   if (p.set === 'on' && ['candle', 'bell', 'book'].includes(id)) {
     p.set = 'off'
-    for (const k of traits) adjust(s, p, k, -2)
+    for (const k of traits) cardStep(s, p, 'set', k, -2, true)
   }
   for (const r of K[id].rules_raw)
-    if (r.timing === 'on_loss') for (const [k, v] of Object.entries(r.trait_steps || {})) adjust(s, p, k, v)
+    if (r.timing === 'on_loss')
+      for (const [k, v] of Object.entries(r.trait_steps || {})) cardStep(s, p, id, k, v, true)
 }
 export function gain(s, p, id) {
   if (!id || has(p, id) || p.dead) return
@@ -152,12 +170,12 @@ export function gain(s, p, id) {
   for (const r of K[id].rules_raw)
     if (r.timing === 'on_gain')
       for (const [k, v] of Object.entries(r.trait_steps || {})) {
-        adjust(s, p, k, v)
+        cardStep(s, p, id, k, v)
         if (v > 0 && K[id].type === 'item') p.status = p.status.filter((i) => i !== '坟土')
       }
   if (!p.set && ['candle', 'book', 'bell'].every((i) => has(p, i))) {
     p.set = 'on'
-    for (const k of traits) adjust(s, p, k, 2)
+    for (const k of traits) cardStep(s, p, 'set', k, 2)
   }
   if (id === 'candle') p.status = p.status.filter((t) => t !== '熄灯')
 }

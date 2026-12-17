@@ -30,4 +30,4 @@ export function doors(t) {
 }
 export const value = (p, k) => C[p.hero].traits[k].track[p.track[k]]
 export const name = (id) => R[id]?.name_zh || K[id]?.name_zh || C[id]?.name_zh || id
-export const tileURL = (id) => (R[id].is_starting_room ? 'boot' : 'play') + '/rooms/' + id + '.webp'
+export const tileURL = (id) => 'play/rooms/' + id + '.webp'

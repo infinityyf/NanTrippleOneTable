@@ -1,3 +1,4 @@
+import { nextStep, chance } from './guide.js'
 import { art as cardIndex } from './catalog/art.js'
 import { connect } from './sdk/client.js'
 import host from '/config.js'
@@ -174,6 +175,7 @@ function draft() {
     const taken = d.players.find((p) => p.hero && C[p.hero].color === c.color)
     const b = btn(
       [
+        el('i', 'initial', shortName(c.id).slice(0, 1)),
         portrait(c.id),
         el('span', '', shortName(c.id)),
         ...(taken ? [el('small', '', taken.hero === c.id ? human(v, taken.seat) : '同色已选')] : []),
@@ -227,6 +229,7 @@ function draft() {
       div('', div('eyebrow', 'EXPLORERS  /  01'), el('h2', '', '选择探索者')),
       pill(selected.length + ' / ' + d.players.length + ' 已选'),
     ),
+    el('p', 'draft-note', '先选角色，一起探索。抽到预兆并触发作祟后，才会揭晓剧本和你的目标。'),
     div('candidates', options),
     details,
     btn(
@@ -250,10 +253,6 @@ function draft() {
     panel,
   )
 }
-function objectiveText(h) {
-  const i = h.rules.findIndex((r) => r.kind === 'heading' && /获胜条件|胜利条件|取胜条件/.test(r.text))
-  return i >= 0 ? h.rules[i + 1]?.text?.replace(/^……/, '') : ''
-}
 function handbook() {
   const h = d.scenario
   if (!h) return
@@ -266,8 +265,8 @@ function handbook() {
         ? div(
             'mission-heading',
             chapterArt(h),
-            objectiveText(h)
-              ? div('mission-summary', el('b', '', '本方目标'), el('p', '', objectiveText(h)))
+            h.goal
+              ? div('mission-summary', el('b', '', '本方目标'), el('p', '', h.goal))
               : null,
           )
         : null,
@@ -508,6 +507,7 @@ function brief() {
     div('eyebrow', 'HAUNT　/　' + String(h.number).padStart(2, '0')),
     el('h1', '', h.title),
     div('flags', pill('你的身份 · ' + h.role, 'red'), pill(h.manual ? '手册辅助' : '专项裁定')),
+    h.goal ? div('guidance', el('b', '', '本方目标 · ' + h.goal), div('', h.guide)) : null,
     el('p', '', h.rules[0]?.text || '请等待探索者阅读各自的秘密手册。'),
     h.tokens.length ? div('secret', '暗标　' + h.tokens.join('　')) : null,
     div(
@@ -706,6 +706,33 @@ function journal() {
     ),
   )
 }
+function guidance(active) {
+  const h = d.scenario
+  if (h && (!me || !h.goal)) return null
+  const count = Math.min(13, d.omens + Number(!d.pendingOmen))
+  const heading = h
+    ? h.role + '目标 · ' + h.goal
+    : (d.pendingOmen ? '本回合作祟概率 ' : '下张预兆触发作祟的概率 ') +
+      Number((100 * chance(count)).toFixed(2)) + '%'
+  return div('guidance', el('b', '', heading), div('', nextStep(d, active)))
+}
+function confirmTable(action) {
+  const rev = d.rev
+  show('手动裁定', div('copy',
+    el('p', '', '即将执行「' + action.label + '」。仅在自动规则未覆盖、且同桌已同意时使用。'),
+    el('p', 'muted', '此操作可能直接改变局面。结算投票只统计真人，单人带机器人时你是唯一投票者。'),
+    div('flags',
+      btn('取消', () => sheet.close(), 'outlined'),
+      btn('确认手动裁定', () => {
+        if (d.rev !== rev) {
+          sheet.close()
+          return toast('局面已更新，请重新选择')
+        }
+        choose(action)
+      }, 'gold'),
+    ),
+  ))
+}
 function controls() {
   if (d.phase === 'brief' && d.ask == null)
     return div(
@@ -779,20 +806,12 @@ function controls() {
           'chapter',
         )
       : null,
+    guidance(active),
     line ? el('p', 'muted', line) : null,
     h && me && me.status.length
       ? div(
           'chips',
           me.status.map((t) => pill(t)),
-        )
-      : null,
-    !last && d.phase === 'explore'
-      ? el(
-          'p',
-          'tips',
-          active
-            ? '点击亮起的门探索新房间，或进入相邻房间。探索到有标志的房间后自动抽牌。'
-            : '等待同伴行动时，可切换楼层或点选人物查看物品和属性。',
         )
       : null,
     last && (!h || last.no === d.rev)
@@ -816,7 +835,7 @@ function controls() {
           el('small', '', roll.why),
           div(
             'faces',
-            roll.faces.map((n) => img('boot/tokens/die_face_' + n + '.webp')),
+            roll.faces.map((n) => img('play/tokens/die_face_' + n + '.webp')),
             el('b', '', ' ' + roll.total + ' 点'),
           ),
         )
@@ -826,7 +845,7 @@ function controls() {
           'groups',
           groups.map((g) =>
             btn(
-              g,
+              g === '桌面' ? '手动裁定' : g,
               () => {
                 selectedGroup = g
                 render()
@@ -836,12 +855,15 @@ function controls() {
           ),
         )
       : null,
+    active && selectedGroup === '桌面'
+      ? el('p', 'tips', '仅供同桌协商处理例外。正常游玩请使用移动、探索、任务和战斗。')
+      : null,
     active
       ? div(
           'choices',
           options
             .filter((a) => a.group === selectedGroup)
-            .map((a) => btn(a.label, () => choose(a), 'outlined')),
+            .map((a) => btn(a.label, () => a.group === '桌面' ? confirmTable(a) : choose(a), 'outlined')),
         )
       : null,
     active && end ? btn([end.label, icon('arrow')], () => choose(end), 'gold lock') : null,

@@ -16,7 +16,7 @@ import {
   chooseExtra,
   ritualActions,
 } from './rituals.js'
-import { placeCreatures, updateTiles, hauntClock, startGroup, groupActions } from './creatures.js'
+import { placeCreatures, updateTiles, hauntClock, startGroup, groupActions, distracted } from './creatures.js'
 import { morningMission, missionDecision, missionResults, missionActions, chooseRats } from './missions.js'
 import {
   setupQuest,
@@ -27,14 +27,15 @@ import {
   questTiles,
   questDecision,
 } from './quests.js'
-import { clueBonus } from './treasure.js'
+import { clue, clueBonus } from './treasure.js'
 import { setupCollars, countdown, collarActions, collarDecision, putKey } from './collars.js'
 import table from '../catalog/haunt_chart.json' with { type: 'json' }
 import { chapters } from '../catalog/chapters.js'
-import { C, R, K, stats, name, value, labels } from '../catalog/public.js'
+import { C, R, K, stats, name, value, labels, doors } from '../catalog/public.js'
 import {
   all,
   living,
+  separated,
   has,
   here,
   used,
@@ -57,7 +58,7 @@ import {
   hurt,
   mark,
 } from './core.js'
-import { room, links, distances, bring, nextTo } from './map.js'
+import { room, links, distances, bring, nextTo, opposite } from './map.js'
 export const chart = Object.fromEntries(table.rows.map((x) => [x.room_id, x.haunts_by_omen]))
 export const focus = [1, 9, 22, 34, 41, 43, 50]
 export function selectTraitor(s, seat, r) {
@@ -129,7 +130,7 @@ export function reveal(s, n, seat) {
     h.tomb = p.at
     mark(room(s, p.at), '石棺')
     lose(s, p, 'girl')
-    h.mummy = { at: p.at, bag: [], stun: false }
+    h.mummy = { at: p.at, bag: [], stun: false, sanity: 5, label: '木乃伊' }
   }
   if (n === 9) {
     bring(s, 'stairs_from_basement', 'basement')
@@ -178,17 +179,6 @@ export function reveal(s, n, seat) {
   extraSetup(s)
   setupEncounter(s)
   questTiles(s)
-}
-function clue(s, t) {
-  if (s.h.clues.length && R[t.id].symbol !== 'none' && !t.searched) {
-    t.clue = s.h.clues.pop()
-    t.searched = true
-    mark(t, '线索')
-  }
-}
-export function onNew(s, t) {
-  if (s.h?.n === 50) clue(s, t)
-  if (s.h?.n === 34) putKey(t)
 }
 export function beginHaunt(s) {
   const h = s.h
@@ -293,7 +283,11 @@ export function endHauntTurn(s, p) {
     victory(s, true, '圣徽被毁')
   if (h.n === 22) {
     if (p.bad) h.round++
-    if ((h.round >= 2 || p.bad) && h.round > 0) {
+    if (h.pauseSink) {
+      if (p.seat === h.pauseSink || s.people[h.pauseSink].dead) delete h.pauseSink
+      return
+    }
+    if (p.bad || (!p.dead && h.round >= 2)) {
       const count = h.round <= 2 ? 1 : roll(s, Math.min(4, h.round - 1), '深渊扩张')
       if (count) ask(s, p, 'sink', '选择坍塌房间', { count })
     }
@@ -336,7 +330,10 @@ export function outcome(s) {
   encounterOutcome(s, good, bad)
   if (h.n === 43) {
     if (alive.length && alive.every((p) => p.vaccine) && h.serum) victory(s, false, '所有生者已接种')
-    else if (!good.length) finish(s, h.converted.slice(0, -1), '感染扩散 · 最后转化者落败')
+    else if (!good.length)
+      finish(s, h.converted.slice(0, -1), h.converted.length === 1
+        ? '感染扩散 · 唯一感染者也是末位转化者，无人获胜'
+        : '感染扩散 · 最后转化者落败')
     else if (h.serum && s.people[h.serum].dead) {
       const pos = room(s, s.people[h.serum].at)
       mark(pos, '血清')
@@ -360,6 +357,9 @@ export function outcome(s) {
     if (good.length < Math.ceil(heroes.length / 2)) victory(s, true, '死亡人数超过半数')
     else if (alive.every((q) => !q.collar || q.shown)) victory(s, false, '项圈已全部解除')
   }
+  // The controller has left the board but the monsters still have their own win condition.
+  if (h.n === 13 && h.units.some((u) => u.kind === '梦魇')) return
+  if (h.n === 47 && h.units.some((u) => u.kind === '蛇头')) return
   if (!alive.length && !s.result) finish(s, [], '古宅吞噬了所有人')
 }
 function sinkOptions(s) {
@@ -392,7 +392,7 @@ function sink(s, b, t) {
     }
   if (s.h.n === 50 && !s.board.some((r) => !r.gone && r.floor !== 'basement'))
     for (const q of living(s)) die(s, q)
-  if (b.count > 1 && sinkOptions(s).length) s.queue.push({ ...b, count: b.count - 1 })
+  if (b.count > 1 && sinkOptions(s).length) s.queue.push({ ...b, count: b.count - 1, started: true })
 }
 function gainClue(s, p, r) {
   const n = r.clue
@@ -478,8 +478,22 @@ export function promptHaunt(s, p, b, add) {
     const threshold = Math.min(5, Math.max(...list.map((r) => d[r.id])))
     for (const t of list.filter((r) => d[r.id] >= threshold)) option(name(t.id), () => t.drops.push('girl'))
   }
-  if (b.type === 'sink')
+  if (b.type === 'sink') {
+    if (h.n === 22 && !p.bad && !p.dead && !b.started && has(p, 'holy_symbol')) {
+      const tile = room(s, p.at)
+      // links() intentionally omits collapsed tiles. This check needs both original doors.
+      if (doors(tile).some((d) => {
+        const other = nextTo(s, tile, d)
+        return other?.gone && doors(other).includes(opposite(d))
+      }))
+        option('献祭圣徽 · 暂停坍塌至下回合结束', () => {
+          lose(s, p, 'holy_symbol')
+          h.pauseSink = p.seat
+          log(s, p.seat + ' 号献祭圣徽，坍塌暂停，计时继续')
+        }, { rank: 85 })
+    }
     for (const t of sinkOptions(s)) option(name(t.id), () => sink(s, b, t), { rank: t.id === p.at ? -10 : 0 })
+  }
   if (b.type === 'ceiling')
     for (const k of ['speed', 'might'])
       option(
@@ -510,10 +524,11 @@ export function promptHaunt(s, p, b, add) {
       })
   if (b.type === 'mummyHit') {
     const q = s.people[b.target]
-    option('造成 ' + b.n + ' 点伤害', () => {
-      const v = Math.min(q.track.speed - 1, b.n)
+    const damage = Math.max(0, b.n - Number(has(q, 'armor')))
+    option('造成 ' + damage + ' 点伤害' + (damage < b.n ? ' · 护甲减免 1 点' : ''), () => {
+      const v = Math.min(q.track.speed - 1, damage)
       adjust(s, q, 'speed', -v)
-      adjust(s, q, 'might', v - b.n)
+      adjust(s, q, 'might', v - damage)
     })
     for (const id of q.bag)
       if (b.n >= 2 && (K[id].transfer.steal || id === 'girl'))
@@ -668,7 +683,7 @@ export function objectives(s, p, add, end) {
       )
     if (h.serum === p.seat && s.steps > 0)
       for (const q of all(s)) {
-        if (q.at !== p.at || q.vaccine || (q.dead && !q.transform)) continue
+        if (q.at !== p.at || separated(p, q) || q.vaccine || (q.dead && !q.transform)) continue
         if (!q.alien)
           add(
             '给 ' + q.seat + ' 号接种',
@@ -735,6 +750,7 @@ export function monsterActions(s, p, add, end) {
         () => {
           m.at = id
           m.steps = m.any ? 0 : m.steps - 1
+          if (distracted(s, m)) return
           const t = room(s, id)
           if (t.drops.includes('girl')) {
             m.bag.push('girl')
@@ -769,6 +785,7 @@ export function startMonster(s, p) {
     log(s, '木乃伊结束眩晕')
     return false
   }
+  if (distracted(s, m)) return false
   m.steps = roll(s, 3, '木乃伊移动')
   m.any = m.steps <= 1
   if (m.any) m.steps = 1

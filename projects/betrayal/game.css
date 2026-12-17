@@ -351,6 +351,38 @@ header {
   gap: 3px;
   color: #d3dbdc;
 }
+.draft-note {
+  font-size: 13px;
+  line-height: 1.55;
+  margin: 10px 0 0;
+  color: #c5d1db;
+}
+.guidance {
+  display: grid;
+  gap: 4px;
+  padding: 8px 12px;
+  border-left: 2px solid var(--gold);
+  background: #e3b05e0d;
+  text-align: left;
+  color: #cbd9e4;
+  font: 14px/1.55 system-ui, sans-serif;
+}
+.guidance b {
+  color: var(--gold);
+}
+.candidate .initial {
+  position: absolute;
+  top: 38%;
+  transform: translateY(-50%);
+  color: #c9b99b;
+  font: 24px serif;
+}
+.candidate:has(img.ready) .initial {
+  display: none;
+}
+.candidate img:not(.ready) {
+  visibility: hidden;
+}
 .candidate img {
   width: 90%;
   height: clamp(46px, 6.8vh, 84px);
@@ -1253,6 +1285,9 @@ output:not(:empty),
     font-size: 11px;
     padding: 3px 5px;
   }
+  .table:has(.brief) {
+    grid-template-rows: minmax(300px, 68%) 1fr;
+  }
   .brief {
     gap: 10px;
     padding: 17px;
@@ -1262,7 +1297,7 @@ output:not(:empty),
     font-size: 22px;
   }
   .brief p {
-    max-height: 7em;
+    max-height: 10em;
     overflow: auto;
   }
   .floors button {
@@ -1543,5 +1578,18 @@ output:not(:empty),
   }
   .mission-heading .portrait-ink {
     width: 68px;
+  }
+}
+
+@media (max-width: 860px) {
+  .controls .lock {
+    position: static;
+  }
+  .controls .guidance {
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .controls:has(.chapter) {
+    gap: 7px;
   }
 }

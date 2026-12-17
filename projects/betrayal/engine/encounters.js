@@ -24,6 +24,7 @@ import {
   die,
   traits,
   victory,
+  finish,
 } from './core.js'
 import { spawn } from './creatures.js'
 import { draw } from './cards.js'
@@ -94,6 +95,10 @@ export function setupEncounter(s) {
       h.seen = s.board.map((t) => t.id)
       break
     case 18:
+      if (!room(s, 'stairs_from_basement')) {
+        bring(s, 'stairs_from_basement', 'basement')
+        shuffle(s.decks.room)
+      }
       h.absorbed = 0
       break
     case 20: {
@@ -314,7 +319,7 @@ function water(s, at) {
 }
 export function firstEncounter(s, p) {
   const h = s.h
-  if (h.n === 18 && p.bad) s.steps = roll(s, Math.max(1, s.order.length + 1 - h.absorbed), '怪物移动')
+  if (h.n === 18 && p.bad) s.steps = Math.max(1, roll(s, Math.max(1, s.order.length + 1 - h.absorbed), '怪物移动'))
   if (h.n === 24) {
     const count = h.units.filter((m) => m.cling === p.seat).length
     if (count) {
@@ -540,6 +545,10 @@ export function encounterOutcome(s, good, bad) {
     if (h.eaten === N - 1) victory(s, true, '受害者全部遇害')
     if (h.rescued === N - 1 && good.length === N - 1 && good.every((q) => q.outside))
       victory(s, false, '全员逃脱')
+  }
+  if (n === 30 && !good.length) {
+    const winners = all(s).filter((q) => q.seat === h.traitor || (q.bad && q.vampireKill))
+    return finish(s, winners.map((q) => q.seat), '英雄全灭或转化 · 原叛徒与击杀过英雄的吸血鬼获胜')
   }
   if (!good.length) victory(s, true, '没有生还的英雄')
 }

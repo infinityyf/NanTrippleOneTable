@@ -11,6 +11,7 @@ import { all, log, ask, shuffle, invisible, traits } from './engine/core.js'
 import { decide } from './engine/cards.js'
 import { promptHaunt, handbook, monsterActions, contact } from './engine/haunts.js'
 import { tableDecision, vote } from './engine/table.js'
+import { chapterGuide, objectiveText } from './engine/guide.js'
 import { begin, drain, normal, placement, startHaunt, next } from './engine/turn.js'
 
 const setup = ({ seats, bots = [] }) => {
@@ -246,10 +247,12 @@ function project(s, seat) {
         mummy: h.mummy || null,
         counters: {
           ...h.counters,
+          ...(h.pauseSink ? { 坍塌暂停至回合结束的席位: h.pauseSink } : {}),
           ...(h.offering ? { 祭品: h.offering } : {}),
           ...(h.noise ? { 干扰: h.noise } : {}),
           ...(h.ruined ? { 已毁颜料: h.ruined } : {}),
         },
+        ...(h.n === 18 ? { furnaceLit: !!(h.fuse || h.burning) } : {}),
         weapon: h.weapon,
         ...(h.groom ? { groom: h.groom } : {}),
         herbs: h.herbs || 0,
@@ -260,6 +263,10 @@ function project(s, seat) {
         special: special(s, p),
       }
     : null
+  if (scenario) {
+    scenario.goal = objectiveText(scenario)
+    scenario.guide = chapterGuide(scenario, players.find((q) => q.seat === seat), players)
+  }
   return {
     phase: s.phase,
     turn: s.turn,
@@ -267,6 +274,7 @@ function project(s, seat) {
     rev: s.serial,
     steps: s.steps,
     omens: s.omens,
+    pendingOmen: !!s.pendingOmen,
     counts: Object.fromEntries(Object.entries(s.decks).map(([k, v]) => [k, v.length])),
     players,
     actions,
@@ -306,6 +314,7 @@ const view = z.strictObject({
   rev: natural,
   steps: natural,
   omens: natural,
+  pendingOmen: z.boolean(),
   counts: z.record(z.string(), natural),
   players: z.array(data).min(3).max(6),
   actions: z.array(z.looseObject({ id: natural, label: z.string(), group: z.string() })),

@@ -29,7 +29,7 @@ export function objective(v, me) {
     if (m.kind === '幽灵新娘' && !h.round) return live.filter((q) => q.seat === h.groom).map((q) => q.at)
     if (m.kind === '蛇头')
       return fresh(
-        tiles.map((t) => t.id),
+        tiles.filter((t) => t.id !== m.at).map((t) => t.id),
         '蛇躯',
       )
     return live.filter((q) => q.badge === '英雄').map((q) => q.at)
@@ -41,6 +41,7 @@ export function objective(v, me) {
       case 7:
         return is('除草喷剂') ? ['chasm', 'underground_lake', 'furnace_room'] : same('除草喷剂')
       case 14:
+        return me.bag.length || !enemies.length ? ['pentagram_chamber'] : enemies
       case 26:
         return ['pentagram_chamber']
       case 19:
@@ -119,7 +120,7 @@ export function objective(v, me) {
           )
         : ['kitchen', 'dining_room', 'chapel', 'gallery']
     case 18:
-      return ['furnace_room', 'entrance_hall']
+      return h.furnaceLit ? ['entrance_hall'] : ['furnace_room']
     case 19:
       return is('颜料') ? ['gallery'] : mark('颜料')
     case 20:

@@ -1,11 +1,12 @@
 import { fightCreature } from './creatures.js'
-import { K, R, stats, compass, name, value } from '../catalog/public.js'
+import { K, R, stats, compass, name, value, doors } from '../catalog/public.js'
 
 import { room, links, nextTo, exits, discover, place, distances, canSee } from './map.js'
 import {
   living,
   die,
   here,
+  separated,
   hit,
   hurt,
   ask,
@@ -20,7 +21,7 @@ import {
   invisible,
   restore,
 } from './core.js'
-import { lift, cards, effects, enter, collapse, rescue } from './cards.js'
+import { checkMusic, lift, cards, effects, enter, collapse, rescue } from './cards.js'
 import {
   beginHaunt,
   reveal,
@@ -30,7 +31,6 @@ import {
   startMonster,
   objectives,
   outcome,
-  onNew,
 } from './haunts.js'
 import { table } from './table.js'
 export function begin(s, p) {
@@ -49,7 +49,8 @@ export function begin(s, p) {
   log(s, '第 ' + s.round + ' 轮 · ' + p.seat + ' 号行动')
   if (p.outside) s.steps = 1
   if (p.status.includes('坟土')) hurt(s, p, 1)
-  if (here(s, p).some((q) => q.music && has(q, 'music_box')) && check(s, p, 'sanity') < 4) s.steps = 0
+  s.musicStop = false
+  checkMusic(s, p)
   newTurn(s, p)
 }
 export function next(s) {
@@ -75,6 +76,7 @@ export function next(s) {
     ) {
       s.ending = 'next'
       endHauntTurn(s, q)
+      if (!s.queue.length) outcome(s)
       if (s.queue.length || s.result) return
     }
     if (h && (q.bad || h.n === 12) && startMonster(s, q)) return
@@ -96,11 +98,12 @@ function end(s, p) {
 }
 export function drain(s) {
   if (s.result) return
+  let musicSkips = 0
   for (let n = 0; n < 50; n++) {
     while (
       s.queue.length &&
       s.people[s.queue[0].seat].dead &&
-      !['sink', 'abyss', 'ambush', 'reroll', 'crumble', 'flame'].includes(s.queue[0].type)
+      !['sink', 'abyss', 'ambush', 'reroll', 'crumble', 'flame', 'mummyHit'].includes(s.queue[0].type)
     )
       s.queue.shift()
     if (s.queue.length) return
@@ -124,14 +127,19 @@ export function drain(s) {
       if (s.h && startMonster(s, p)) return
       next(s)
     } else if (stage === 'next' || p.dead) next(s)
-    else return
+    else if (s.musicStop) {
+      // A whole table with low sanity may fail forever. Yield only an end-turn action.
+      if (++musicSkips > s.order.length) return
+      s.musicStop = false
+      end(s, p)
+    } else return
   }
   throw Error('turn guard')
 }
 function strike(s, p, q, k, weapon, remote = false) {
   s.attack = true
   if (weapon) s.used.push(weapon)
-  if (!q) {
+  if (!q || separated(p, q)) {
     log(s, '攻击落空')
     return
   }
@@ -193,7 +201,7 @@ function strike(s, p, q, k, weapon, remote = false) {
     (loser.bag.some((i) => K[i].transfer.steal) || (s.h.n === 50 && loser.clues.length))
   )
     ask(s, winner, 'steal', '造成伤害或夺取物品', { from: loser.seat, n: d, mental: k === 'sanity' })
-  else hurt(s, loser, Math.abs(d), k === 'sanity', '战斗')
+  else hurt(s, loser, Math.abs(d), k === 'sanity', '战斗', winner.seat)
 }
 function combat(s, p, add) {
   if (s.attack || !s.h) return
@@ -223,7 +231,7 @@ function combat(s, p, add) {
       (h.n === 26 && q.at === 'pentagram_chamber')
     )
       continue
-    if (q === p || invisible(s, q) || (p.bad && h.n === 37 && q.at === h.chess)) continue
+    if (q === p || separated(p, q) || invisible(s, q) || (p.bad && h.n === 37 && q.at === h.chess)) continue
     if (!h.hidden && ![50, 31].includes(h.n) && q.bad === p.bad) continue
     const near = q.at === p.at,
       txt = ' · ' + q.seat + ' 号'
@@ -253,7 +261,7 @@ function combat(s, p, add) {
           lose(s, p, 'dynamite')
           for (const q of living(s))
             if (!(p.bad && h.n === 45 && q === p) && q.at === e.to && check(s, q, 'speed') < 5)
-              hurt(s, q, 4, false, '战斗')
+              hurt(s, q, 4, false, '战斗', p.seat)
         },
         '战斗',
       )
@@ -264,15 +272,19 @@ const costs = {
   junk_room: ['might', 3, 'speed'],
   pentagram_chamber: ['knowledge', 4, 'sanity'],
 }
+function cross(s, p, t, d, rule) {
+  if (used(s, 'cross' + t.id)) return false
+  s.used.push('cross' + t.id)
+  if (check(s, p, rule.roll.trait) < rule.outcomes[0].min) {
+    s.steps = 0
+    return false
+  }
+  p.entry = d
+  return true
+}
 function leave(s, p, t, d, cost) {
   const r = R[t.id].rules_raw.find((x) => x.timing === 'cross_barrier')
-  if (r && p.entry >= 0 && p.entry !== d && !used(s, 'cross' + t.id)) {
-    s.used.push('cross' + t.id)
-    if (check(s, p, r.roll.trait) < r.outcomes[0].min) {
-      s.steps = 0
-      return false
-    }
-  }
+  if (r && p.entry >= 0 && d >= 0 && p.entry !== d && !cross(s, p, t, d, r)) return false
   const exit = costs[t.id]
   if (
     exit &&
@@ -308,6 +320,13 @@ export function walk(s, p, add) {
   if (canPay) {
     const spirit = s.h?.n === 49 && !p.bad
     const options = links(s, t.id)
+    const barrier = R[t.id].rules_raw.find((r) => r.timing === 'cross_barrier')
+    if (!spirit && barrier && p.entry >= 0 && !used(s, 'cross' + t.id)) {
+      const side = doors(t).find((d) => d !== p.entry)
+      const opponent = living(s).some((q) => separated(p, q) && !invisible(s, q) && p.bad !== q.bad)
+      add('跨越障碍 · ' + stats[barrier.roll.trait] + ' ' + barrier.outcomes[0].min + '+',
+        () => cross(s, p, t, side, barrier), '移动', { rank: opponent && !s.h?.hidden ? 76 : 0 })
+    }
     if (spirit) {
       for (const d of [0, 1, 2, 3]) {
         const other = nextTo(s, t, d)
@@ -324,6 +343,7 @@ export function walk(s, p, add) {
         }
     }
     for (const e of options) {
+      if (barrier && used(s, 'cross' + t.id) && e.d >= 0 && e.d !== p.entry) continue
       if (
         (s.h?.n === 37 && p.bad && e.to === s.h.chess) ||
         (s.h?.n === 26 && !p.bad && e.to === 'pentagram_chamber')
@@ -357,6 +377,7 @@ export function walk(s, p, add) {
     }
     if (!forced && !p.frog && !p.slime && !p.plane && !(s.h?.n === 49 && !p.bad))
       for (const d of exits(s, t)) {
+        if (barrier && used(s, 'cross' + t.id) && d !== p.entry) continue
         const discovery = discover(s, t, d)
         if (!discovery) continue
         add(
@@ -369,7 +390,11 @@ export function walk(s, p, add) {
             ask(s, p, 'place', '摆放' + name(id), { options, d })
           },
           '探索',
-          { d, rank: 59 },
+          {
+            d,
+            rank: barrier && p.entry >= 0 && d !== p.entry &&
+              value(p, barrier.roll.trait) * 2 < barrier.outcomes[0].min ? 0 : 59,
+          },
         )
       }
     if (!spirit && t.id === 'gallery' && room(s, 'ballroom') && !room(s, 'ballroom').gone)
@@ -383,16 +408,21 @@ export function walk(s, p, add) {
         '移动',
         { to: 'ballroom' },
       )
-    if (!spirit && t.id === 'collapsed_room' && s.h?.n !== 31)
-      add(
-        '跳向地下室',
-        () => {
-          s.steps--
-          collapse(s, p)
-        },
-        '移动',
-      )
   }
+  if (
+    t.id === 'collapsed_room' &&
+    s.h?.n !== 31 &&
+    !(s.h?.n === 49 && !p.bad) &&
+    !forced &&
+    !used(s, 'avoided') &&
+    !used(s, 'drewCard') &&
+    !used(s, 'jumped') &&
+    !room(s, s.below)?.gone
+  )
+    add('跳向地下室', () => {
+      s.used.push('jumped')
+      collapse(s, p)
+    }, '移动', { to: s.below || 'basement_landing' })
   return forced && canPay
 }
 export function placement(s, p, b, add) {
@@ -403,7 +433,6 @@ export function placement(s, p, b, add) {
         s.queue.shift()
         place(s, u)
         enter(s, p, u, true, b.d)
-        onNew(s, u)
       },
       '选择',
       { tile: u, rank: s.bots.includes(p.seat) ? exits({ ...s, board: [...s.board, u] }, u).length : 0 },
@@ -411,6 +440,10 @@ export function placement(s, p, b, add) {
   )
 }
 export function normal(s, p, add) {
+  if (s.musicStop) {
+    add('音乐盒 · 结束回合', () => end(s, p), '回合')
+    return
+  }
   if (p.plane && s.h.pilot !== p.seat) {
     add('结束回合', () => end(s, p), '回合')
     return
