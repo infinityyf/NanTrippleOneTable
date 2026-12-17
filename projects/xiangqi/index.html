@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>中国象棋</title>
+    <link rel="stylesheet" href="./game.css" />
+  </head>
+  <body>
+    <div id="sky" aria-hidden="true"></div>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 70 70" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <circle cx="35" cy="35" r="29" />
+          <path
+            d="M6 35h8m42 0h8M35 6v8m0 42v8M9 44l15-21 9 14 7-10 19 24M16 47l16-10 8 7 5-5 11 11M8 41l12-10m21-12 4-2 3 1 5-3"
+          />
+          <circle cx="39" cy="20" r="4" fill="currentColor" />
+          <path d="M19 50h29m-22 4h12" />
+        </svg>
+        <div>
+          <h1>中国象棋</h1>
+          <small>XIANGQI</small>
+        </div>
+      </div>
+      <nav>
+        <button id="sound" data-icon="volume" title="关闭音效"></button>
+        <button id="help" data-icon="book" title="玩法说明"></button>
+        <button id="full" data-icon="full" title="全屏"></button>
+      </nav>
+    </header>
+    <main>
+      <div class="arena">
+        <canvas id="board" tabindex="0" aria-label="棋盘，使用方向键移动，回车选子及落子"></canvas>
+        <output role="status"></output>
+      </div>
+      <aside>
+        <section class="people">
+          <div class="mode"><span id="mode">连接棋室</span></div>
+          <div class="pair">
+            <div class="player" id="player0">
+              <canvas width="144" height="144"></canvas>
+              <div class="identity">
+                <b></b>
+                <small></small>
+              </div>
+              <span class="turn"></span>
+            </div>
+            <div class="player" id="player1">
+              <canvas width="144" height="144"></canvas>
+              <div class="identity">
+                <b></b>
+                <small></small>
+              </div>
+              <span class="turn"></span>
+            </div>
+          </div>
+        </section>
+        <section class="record">
+          <div class="caption">
+            <strong data-icon="scroll">棋谱</strong>
+            <small id="round"></small>
+          </div>
+          <div id="moves"></div>
+          <div class="review">
+            <button data-icon="first" title="初始局面"></button>
+            <button data-icon="prev" title="上一步"></button>
+            <span id="step"></span>
+            <button data-icon="next" title="下一步"></button>
+            <button data-icon="last" title="回到当前"></button>
+          </div>
+        </section>
+        <section class="actions">
+          <div class="tools">
+            <button id="undo" data-icon="undo">悔棋</button>
+            <button id="hint" data-icon="hint">提示</button>
+            <button id="flip" data-icon="flip">翻转</button>
+            <button id="history" data-icon="scroll">棋谱</button>
+            <button id="resign" data-icon="flag">认输</button>
+          </div>
+          <button class="primary" id="new" data-icon="swords">新对局</button>
+        </section>
+      </aside>
+      <section class="chat" aria-label="对局聊天">
+        <div class="chat-title">
+          <strong data-icon="chat">对局聊天</strong>
+          <small id="scope"></small>
+        </div>
+        <div id="messages" role="log" aria-live="polite"></div>
+        <form id="speak">
+          <input
+            type="text"
+            maxlength="120"
+            aria-label="聊天内容"
+            placeholder="说点什么…"
+            autocomplete="off"
+            enterkeyhint="send"
+          />
+          <button data-icon="send" type="submit" title="发送消息"></button>
+        </form>
+      </section>
+    </main>
+    <dialog aria-labelledby="headline">
+      <div class="inside">
+        <button id="close" data-icon="close" title="关闭"></button>
+        <h2 id="headline"></h2>
+        <div id="content"></div>
+      </div>
+    </dialog>
+    <script type="module" src="./client.js"></script>
+  </body>
+</html>

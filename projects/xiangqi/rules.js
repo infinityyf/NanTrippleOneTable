@@ -1,0 +1,31 @@
+import { z } from 'zod'
+import { create, apply } from './match.js'
+import { choose } from './bot.js'
+
+const cell = z.int().min(0).max(89)
+const step = { from: cell, to: cell }
+const piece = z.string().length(1)
+export default {
+  min: 2,
+  max: 2,
+  action: z.union([
+    z.strictObject({ type: z.literal('move'), ...step }),
+    z.strictObject({ type: z.literal('resign') }),
+    z.strictObject({ type: z.literal('say'), text: z.string().min(1).max(120) }),
+  ]),
+  view: z.strictObject({
+    seats: z.array(z.int()).length(2),
+    board: z.array(piece).length(90),
+    turn: z.int().min(0).max(1),
+    quiet: z.int(),
+
+    messages: z.array(z.strictObject({ seat: z.int(), text: z.string().max(120) })).max(40),
+    check: z.boolean(),
+    history: z.array(z.strictObject({ ...step, text: z.string(), taken: piece, check: z.boolean() })),
+    result: z.strictObject({ winner: z.int(), why: z.string() }).nullable(),
+  }),
+  setup: ({ seats }) => create(seats),
+  project: ({ keys, ...view }) => view,
+  reduce: (state, { seat, action }) => apply(state, seat, action),
+  bot: (v, seat) => (v.seats[v.turn] === seat ? choose(v, 3) : null),
+}
