@@ -1,11 +1,12 @@
 import { z } from 'zod'
 import { randomInt } from 'node:crypto'
 import { ensure } from './runtime.js'
-import { PIVOT, fieldWidth, HEIGHT, REST, SELECT_MAX, STAGE_MS, WAVES, pack, refill, oreList, nextGoal, precious, canPass, looks, goods, minerals, field, moving, point, sweep, speed, total } from './mine.js'
+import { PIVOT, fieldWidth, OUT_RATE, reelRate, ropeEnd, REST, SELECT_MAX, STAGE_MS, WAVES, pack, refill, oreList, nextGoal, precious, canPass, looks, goods, minerals, field, moving, point, sweep, speed, total } from './mine.js'
 
 const number = z.number(), int = z.int(), bool = z.boolean()
 const pick = z.int().min(1).max(SELECT_MAX)
-const item = z.strictObject({id:int,t:z.enum(Object.keys(minerals)),x:int,y:int,dir:int})
+const mineral=z.enum(Object.keys(minerals))
+const item = z.strictObject({id:int,t:mineral,x:int,y:int,dir:int})
 const look = z.int().min(0).max(looks.length-1)
 const product = z.enum(Object.keys(goods))
 const action = z.discriminatedUnion('type',[
@@ -24,7 +25,10 @@ const view = z.strictObject({
   wave:int, highLeft:int, stage:int, status:z.enum(['map','count','dig','shop','done']), left:int,
   crew:z.array(miner), ore:z.string().max(512), target:int, stars:int, cleared:int,
   offers:z.array(z.strictObject({key:product,price:int})),
-  effects:z.array(z.strictObject({id:int,x:number,y:number,age:int,text:z.string(),type:z.string()}))
+  effects:z.array(z.strictObject({
+    id:int,x:number,y:number,age:int,text:z.string(),type:z.string(),
+    toss:z.strictObject({seat:int,shot:int,item:mineral}).optional(),after:int.optional()
+  }))
 })
 // Private RNG state is serialized so that retries, restoration and worker replacement agree.
 function roll(s) {
@@ -32,8 +36,10 @@ function roll(s) {
   return s.rng/4294967296
 }
 function event(s,type,x,y,text='') {
-  s.effects.push({id:++s.sequence,type,x,y,text,age:0})
+  const effect={id:++s.sequence,type,x,y,text,age:0}
+  s.effects.push(effect)
   if(s.effects.length>20) s.effects.shift()
+  return effect
 }
 function enter(s,stage) {
   s.stage=stage
@@ -93,11 +99,17 @@ function collect(s,p) {
   p.stageEarned+=value
   event(s,'pay',p.x,PIVOT+70,msg+(value?'+$'+value:''))
 }
-function boom(s,x,y,radius) {
+function boom(s,x,y,radius,toss) {
   // Remove ignited barrels before expanding the next ring. Held items belong to their owners.
-  const queue=[[x,y,radius]]
+  const queue=[[x,y,radius]],first=s.sequence+1
   for(const [cx,cy,r] of queue) {
-    event(s,'boom',cx,cy)
+    const effect=event(s,'boom',cx,cy)
+    // Manual TNT has a throw animation. Link secondary barrels to the same
+    // impact without delaying the actual blast or advancing extra physics.
+    if(toss){
+      if(effect.id===first)effect.toss=toss
+      else effect.after=first
+    }
     s.objects=s.objects.filter(o=>{
       const ox=moving(o,STAGE_MS-s.left)
       if(Math.hypot(ox-cx,o.y-cy)>r+minerals[o.t][0]) return true
@@ -126,9 +138,9 @@ function step(s,ms) {
       p.angle=sweep(p.phase)
     } else if(p.hook==='out') {
       const dx=Math.sin(p.angle),dy=Math.cos(p.angle)
-      const end=Math.min((HEIGHT-10-PIVOT)/dy,(dx>0?fieldWidth(s.crew.length)-10-p.x:p.x-10)/Math.abs(dx))
+      const end=ropeEnd(p.x,dx,dy,s.crew.length)
       const old=p.len
-      p.len=Math.min(end,p.len+ms*.78)
+      p.len=Math.min(end,p.len+ms*OUT_RATE)
       // Discard rows outside the swept segment before evaluating moving
       // targets and exact contact distances. The hook always flies down.
       const top=old*dy, bottom=p.len*dy
@@ -147,8 +159,7 @@ function step(s,ms) {
       }
       if(p.len>=end) p.hook='in'
     } else {
-      const rate=p.load ? minerals[p.load.t][2]*(p.boosts.includes('power')?1.8:1) : 810
-      p.len=Math.max(REST,p.len-rate*ms*.001)
+      p.len=Math.max(REST,p.len-reelRate(p.load,p.boosts)*ms)
       if(p.len<=REST) {
         if(p.load) collect(s,p)
         p.load=null
@@ -181,7 +192,10 @@ function step(s,ms) {
 }
 function advance(s,duration) {
   while(duration>0 && s.status!=='done') {
-    const ms=Math.min(duration,s.left,s.status==='dig'?10:Infinity)
+    // Only active flights need substeps. During idle swings integrate to
+    // the next input or clock boundary without running collision slices.
+    const flight=s.status==='dig' && s.crew.some(p=>p.hook!=='aim')
+    const ms=Math.min(duration,s.left,flight?10:Infinity)
     duration-=ms
     s.left-=ms
     for(const e of s.effects) e.age+=ms
@@ -229,10 +243,11 @@ function apply(s,p,a,hostSeat) {
     event(s,'fire',p.x,PIVOT)
   }
   if(a.type==='blast' && p.load && p.bombs>0) {
+    const toss={seat:p.seat,shot:p.shot,item:p.load.t}
     p.bombs--
     p.load=null
     const before=s.objects.length
-    boom(s,...point(p),70)
+    boom(s,...point(p),70,toss)
     restock(s,before)
   }
 }

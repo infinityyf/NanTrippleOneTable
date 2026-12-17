@@ -1,6 +1,6 @@
 {
   "name": "nan-gold-miner",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "private": true,
   "type": "module",
   "engines": {
@@ -14,6 +14,7 @@
     "check": "node scripts/check.mjs . gold-miner release --require-compatibility --require-cover && node scripts/worker-test.mjs",
     "balance": "node scripts/balance.mjs --full",
     "network": "node scripts/net-test.mjs",
+    "gap": "node scripts/gap-test.mjs",
     "smoke": "node scripts/smoke.mjs",
     "cover": "node scripts/cover.mjs",
     "keygen": "node sign.js keygen",

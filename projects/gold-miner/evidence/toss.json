@@ -1,0 +1,24 @@
+[
+  {
+    "id": 3,
+    "inputs": 1,
+    "flightFrames": 33,
+    "burstFrames": 27,
+    "impactMs": 549,
+    "point": [
+      930,
+      305
+    ]
+  },
+  {
+    "id": 3,
+    "inputs": 0,
+    "flightFrames": 30,
+    "burstFrames": 28,
+    "impactMs": 500,
+    "point": [
+      930,
+      305
+    ]
+  }
+]

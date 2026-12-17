@@ -1,5 +1,7 @@
 // Measure the built iframe and SDK via the loopback host. Instrumentation is test-only.
 import { STAGE_MS } from '../mine.js'
+import { fieldLayout } from '../scene.js'
+const {pivot,depth}=fieldLayout()
 import { launch } from './browser.mjs'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -17,7 +19,7 @@ const stats=(xs,bytes=false)=>{
   const percentile=f=>Math.round(sorted[Math.ceil(f*sorted.length)-1]*10)/10
   return {samples:xs.length,p50:percentile(.5),p95:percentile(.95),max:percentile(1),...(!bytes&&{over100:xs.filter(t=>t>100).length})}
 }
-function probe({seat,slow}){
+function probe({seat,slow,ratio}){
   if(window===window.top){
     if(!slow)return
     const post=MessagePort.prototype.postMessage,send=window.fetch
@@ -48,7 +50,7 @@ function probe({seat,slow}){
   }
   proto.lineTo=function(x,y){
     if(originY && this.canvas.id==='field'){
-      const dx=x-pivotX,dy=(y-originY)*151/originY
+      const dx=x-pivotX,dy=(y-originY)*ratio/originY
       originY=0
       const length=Math.hypot(dx,dy)
       if(length>=42.99 && dy>0){
@@ -119,7 +121,7 @@ try{
   const pages=await Promise.all(Array.from({length:count},(_,i)=>i+1).map(async seat=>{
     const page=await browser.newPage({viewport:{width:980,height:700}})
     page.on('pageerror',e=>errors.push(e.message))
-    await page.addInitScript(probe,{seat,slow:seat===count})
+    await page.addInitScript(probe,{seat,slow:seat===count,ratio:pivot/depth})
     await page.goto('http://127.0.0.1:'+port+'/?players='+count+'&seat='+seat)
     const frame=page.frameLocator('iframe')
     await frame.locator('#level').filter({hasText:'第'}).waitFor({timeout:9000})

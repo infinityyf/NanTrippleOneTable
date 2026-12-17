@@ -175,7 +175,7 @@ function headgear(c,look) {
   }
 }
 // A prospector with a felt hat, a bandanna, a waistcoat and a crank-driven timber winch.
-export function miner(c,x,y,k,color,time=0,pull=false,look=0) {
+export function miner(c,x,y,k,color,time=0,pull=false,look=0,hand) {
   const {at,path,oval,box,grad,glint}=pens(c)
   const ink='#40261e',[skin,light,hair,shade,shirt,sleeve]=costumes[look]
   const beard=look===0||look===2||look===4
@@ -195,8 +195,10 @@ export function miner(c,x,y,k,color,time=0,pull=false,look=0) {
       for(let side of [-1,1]){
         c.save();c.scale(side,1)
         path('M33 -42 Q65 -39 61 -10 L45 -4 L30 -21Z',sleeve,ink,4)
-        path([53,-14,58,-1],null,ink,19)
-        path([53,-13,58,-1],null,skin,13)
+        if(hand?.side!==side){
+          path([53,-14,58,-1],null,ink,19)
+          path([53,-13,58,-1],null,skin,13)
+        }
         path('M12 -39 L30 -44 L33 -4 L12 2Z','#884024',ink,3)
         c.restore()
       }
@@ -261,8 +263,13 @@ export function miner(c,x,y,k,color,time=0,pull=false,look=0) {
     for(const side of [-1,1]){
       oval(side*25,3,7,18,'#9b5329',ink,3)
       oval(side*26,3,3,7,'#ffd079',ink,2)
-      const hx=side*53,hy=Math.cos(winding)*side*10
-      path([side*43,0,hx,hy],null,ink,6)
+      const throwing=hand?.side===side
+      const hx=throwing?hand.x:side*53,hy=throwing?hand.y:Math.cos(winding)*side*10
+      if(throwing){
+        const arm=[side*51,-21,side*69,-11+hy*.52,hx,hy]
+        path(arm,null,ink,18)
+        path(arm,null,skin,12)
+      }else path([side*43,0,hx,hy],null,ink,6)
       oval(hx,hy,10,9,skin,ink,3)
       path([hx-4,hy,hx-4,hy+5,hx-4,hy+1,hx+1,hy+1,hx+1,hy+6],null,'#9a4729',1.5)
     }

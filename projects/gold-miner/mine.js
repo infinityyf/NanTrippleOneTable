@@ -163,6 +163,15 @@ export function refill(s) {
     }
   }
 }
+// Shared distances and speeds, in world units per millisecond. Only the
+// rule worker can assign a load, remove an item or credit an income.
+export const OUT_RATE=.78
+export function reelRate(item,boosts) {
+  return item?minerals[item.t][2]*(boosts.includes('power')?1.8:1)*.001:.81
+}
+export function ropeEnd(x,dx,dy,count) {
+  return Math.min((HEIGHT-10-PIVOT)/dy,(dx>0?fieldWidth(count)-10-x:x-10)/Math.abs(dx))
+}
 export function point(p) {
   return [p.x+Math.sin(p.angle)*p.len,PIVOT+Math.cos(p.angle)*p.len]
 }

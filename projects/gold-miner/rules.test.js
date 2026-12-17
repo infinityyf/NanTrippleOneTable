@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { canPass, colors, field, fieldWidth, goal, minerals, pack, PIVOT, refill, SELECT_MAX, STAGE_MS, total, WAVES } from './mine.js'
 import { fieldReader, oreList, REST, speed, sweep } from './mine.js'
+import { createThrows, throwingHand, projectile, WINDUP } from './toss.js'
+import { fieldLayout } from './scene.js'
 import { createResponse } from './response.js'
 import driver from './rules.js'
 import { run } from './runtime.js'
@@ -276,6 +278,72 @@ test('two nonconsecutive seats race for one item, restart without any private st
   assert.equal(s.objects.length,0)
   assert.deepEqual(tick(s,STAGE_MS).scores.sort((a,b)=>a-b),[0,600])
 })
+test('larger mine maps the rope, ore centres and effects together without rescaling any mineral',()=>{
+  for(const stretch of [.8,1,1.5,2.8,4.2])for(const width of [1120,1300,1480,1660]){
+    const {size,pivot,screenY,depth,room}=fieldLayout(stretch,width,30)
+    assert.equal(size,Math.min(width>1120?1.65:1.35,Math.sqrt(stretch)))
+    assert(pivot<PIVOT*stretch && depth>stretch && 168*room<=pivot-30+.0001)
+    assert.equal(screenY(PIVOT),pivot)
+    assert(Math.abs(screenY(680)-680*stretch)<1e-8)
+    const angle=.31,len=289
+    assert(Math.abs(screenY(PIVOT+Math.cos(angle)*len)-(pivot+Math.cos(angle)*len*depth))<1e-8)
+  }
+})
+test('six throws in a batch have independent origins, hand poses, arcs and confirmed impacts',()=>{
+  const s=setup([1,2,3,4,5,6]),fx=createThrows(),layout=fieldLayout()
+  s.objects=[]
+  for(const p of s.crew)Object.assign(p,{load:ore('R'),hook:'in',angle:p.seat%2?.25:-.25,len:375,shot:2})
+  const press=fx.start(s.crew[0],0)
+  assert(!fx.start(s.crew[0],1))
+  const inputs=s.crew.map(p=>({seat:p.seat,received:s.clock,action:{stage:1,shot:2,type:'blast'}}))
+  tick(s,50,[...inputs,...inputs])
+  assert(s.crew.every(p=>!p.load && p.bombs===0 && p.cash===0))
+  const events=driver.view.parse(driver.project(s)).effects
+  assert.equal(events.length,6)
+  for(const e of events)fx.confirm(e,s.crew,80)
+  assert(!fx.waiting() && !fx.cancel(press))
+  let sounds=0
+  const hit=()=>sounds++
+  const live=fx.frame(110,hit)
+  assert.equal(live.length,6)
+  for(const t of live){
+    assert.equal(t.side,t.seat%2?1:-1)
+    assert.equal(t.item,'R')
+    assert(throwingHand(t,t.at+90).y<-55)
+    const release=t.at+WINDUP
+    const a=projectile(t,release,.7,layout)
+    const b=projectile(t,release+t.flight*.5,.7,layout)
+    const c=projectile(t,t.impact,.7,layout)
+    assert(b.y<(a.y+c.y)*.5)
+    assert(Math.abs(c.x-t.x)<1e-7 && Math.abs(c.y-layout.screenY(t.y))<1e-7)
+  }
+  assert.equal(sounds,0)
+  fx.frame(590,hit);fx.frame(610,hit)
+  assert.equal(sounds,6)
+  assert.equal(fx.frame(1200,hit).length,0)
+})
+test('rejected, unconfirmed and stale TNT cannot invent a blast and chain effects share one impact',()=>{
+  const s=setup(),p=s.crew[0],fx=createThrows()
+  Object.assign(p,{load:ore('G'),hook:'in',len:169})
+  s.objects=[ore('x',560,320),ore('x',670,320,1)]
+  const press=fx.start(p,0)
+  fx.frame(800,()=>assert.fail('unconfirmed impact'))
+  assert(fx.cancel(press))
+  const next=fx.start(p,900)
+  assert(!fx.cancel(press) && fx.waiting()===next)
+  fx.reconcile(p,2000)
+  assert(!fx.waiting())
+  send(s,'blast',{shot:2})
+  assert.equal(s.effects.length,0)
+  send(s,'blast',{shot:0})
+  const [root,...chain]=s.effects
+  assert.equal(chain.length,2)
+  assert(chain.every(e=>e.after===root.id && !e.toss))
+  for(const e of s.effects)fx.confirm(e,s.crew,2100)
+  assert.equal(fx.frame(2200,assert.fail)[0].chain.length,2)
+  fx.reset()
+  assert.equal(fx.frame(2600,assert.fail).length,0)
+})
 test('blasting creates a chain reaction but leaves distant ones intact',()=>{
   const s=setup()
   s.objects=[ore('x'),ore('x',690,320,1),ore('d',810,320,2),ore('O',250,320,3)]
@@ -385,51 +453,129 @@ test('a cold client can recover every deposit from a single view even after miss
     }
   }
 })
-test('visual feedback immediately extends the rope without acting twice or predicting a catch',()=>{
-  const controls=createResponse(),s=setup(),p=s.crew[0]
+test('one press renders a complete outbound, return and swing without a second packet',()=>{
+  const control=createResponse(),s=setup(),p=s.crew[0]
+  s.objects=[]
+  control.sync(s,1,0)
   const frozen=structuredClone(s)
-  const visual=controls.pose(p,s.stage,10,10)
-  const press=controls.start(p,s.stage,15)
-  assert.equal(controls.start(p,s.stage,16),undefined)
-  const first=controls.pose(p,s.stage,17,17)
-  assert(first.len>REST && first.angle===visual.angle)
-  controls.sync(p,s.stage,30)
-  assert(controls.waiting())
-  const pending=controls.pose(p,s.stage,195,10)
-  assert(pending.len<=REST+55 && pending.angle===visual.angle)
+  const visual=control.pose(p,0)
+  const press=control.start(p,1,1)
+  assert.equal(control.start(p,1,2),undefined)
+  assert(control.pose(p,2).len>REST)
+  const outgoing=control.pose(p,300)
+  assert.equal(outgoing.hook,'out')
+  assert.equal(outgoing.angle,visual.angle)
+  assert(outgoing.len>250)
+  const peak=control.pose(p,605)
+  assert(peak.len>510)
+  const back=control.pose(p,800)
+  assert.equal(back.hook,'in')
+  assert(back.len<peak.len)
+  assert.equal(control.pose(p,1300).hook,'aim')
+  assert.equal(control.pose(p,1400).len,REST)
   assert.deepEqual(s,frozen)
-  tick(s,110)
-  send(s,'drop',{shot:0})
-  tick(s,5)
-  controls.sync(p,s.stage,205)
-  assert(!controls.waiting())
-  assert(controls.pose(p,s.stage,206,1).len>=pending.len)
-  p.hook='in'
-  controls.sync(p,s.stage,210)
-  assert.equal(controls.pose(p,s.stage,210,0),undefined)
-  p.hook='aim';p.len=REST
-  const next=controls.pose(p,s.stage,260,0)
-  assert(Math.abs(next.angle-sweep(p.phase+.1*speed(s.stage)))<1e-8)
-  const second=controls.start(p,s.stage,260)
-  assert(!controls.cancel(press))
-  assert(controls.cancel(second))
-  assert(!controls.waiting())
+  assert(control.cancel(press))
 })
-test('lost control, cancellation, a stage change and a late reply cannot leave a phantom launch',()=>{
-  const controls=createResponse(), p=setup().crew[0]
-  for(const [who,stage] of [[null,1],[{...p,seat:5},1],[p,2]]){
-    controls.start(p,1,0)
-    controls.sync(who,stage,1)
-    assert(!controls.waiting())
+test('an in-flight echo cannot halt the rope, confirmation preserves the launch time and adjusts aim',()=>{
+  const control=createResponse(),s=setup(),p=s.crew[0]
+  s.objects=[]
+  control.sync(s,1,0)
+  const a=control.pose(p,10)
+  control.start(p,1,15)
+  control.sync({...s,crew:[{...p,phase:.05}]},1,50)
+  assert(control.waiting())
+  assert.equal(control.pose(p,95).angle,a.angle)
+  const at200=control.pose(p,200)
+  const out={...p,shot:1,phase:.17,angle:sweep(.17),hook:'out',len:65}
+  control.sync({...s,crew:[out]},1,200)
+  assert(!control.waiting())
+  assert(Math.abs(control.pose(out,200).angle-at200.angle)<.001)
+  assert(control.pose(out,220).len>at200.len)
+  assert.equal(control.pose(out,300).angle,out.angle)
+  control.sync({...s,crew:[{...out,len:155}]},1,340)
+  assert(control.pose(out,350).len>at200.len+100)
+})
+test('a late turnaround on the expected item cannot extend a returning rope a second time',()=>{
+  const motion=createResponse(),s=setup(),p=s.crew[0]
+  s.objects=[ore('G',560,300)]
+  motion.sync(s,1,0)
+  motion.pose(p,0)
+  motion.start(p,1,0)
+  const before=motion.pose(p,200)
+  assert.equal(before.hook,'in')
+  const back={...p,shot:1,hook:'in',load:s.objects[0],len:116}
+  motion.sync({...s,objects:[],crew:[back]},1,200)
+  assert.equal(motion.pose(back,200).len,before.len)
+  const later=motion.pose(back,230)
+  assert(later.len<before.len)
+  assert(motion.pose(back,260).len<later.len)
+})
+test('an unanswered input stays locked until a fresh view rules out the pending shot',()=>{
+  const motion=createResponse(),s=setup(),p=s.crew[0]
+  s.objects=[]
+  motion.sync(s,1,0)
+  const press=motion.start(p,1,0)
+  motion.sync(s,1,999)
+  assert.equal(motion.pose(p,1050).hook,'in')
+  assert.equal(motion.pose(p,1400).hook,'aim')
+  assert.equal(motion.waiting(),press)
+  assert(!motion.start(p,1,1410))
+  motion.sync(s,1,1600)
+  assert(!motion.waiting())
+  assert(motion.start(p,1,1610))
+})
+test('a contested item can reverse a visual prediction but cannot produce a phantom award',()=>{
+  const motion=createResponse(),s=setup(),p=s.crew[0]
+  s.objects=[ore('G',560,300)]
+  motion.sync(s,1,0)
+  motion.pose(p,0)
+  motion.start(p,1,0)
+  assert.equal(motion.pose(p,125).hook,'in')
+  assert.equal(p.cash,0)
+  assert.equal(p.load,null)
+  const out={...p,shot:1,hook:'out',len:120}
+  motion.sync({...s,objects:[],crew:[out]},1,125)
+  const continued=motion.pose(out,260)
+  assert.equal(continued.hook,'out')
+  assert(continued.len>230)
+  const back={...out,hook:'in',load:ore('G'),len:265}
+  motion.sync({...s,objects:[],crew:[back]},1,280)
+  assert.equal(motion.pose(back,440).len,235.4)
+  const blasted={...back,len:230,load:null}
+  motion.sync({...s,objects:[],crew:[blasted]},1,450)
+  assert.equal(motion.pose(blasted,750).hook,'aim')
+  assert.equal(total(s),0)
+})
+test('other seats and spectators animate between packets and stop predicting on stage exit',()=>{
+  const motion=createResponse(),s=setup([2,5])
+  const [p,q]=s.crew
+  s.objects=[]
+  p.angle=0;p.hook='out'
+  motion.sync(s,null,0)
+  const aim=motion.pose(q,0)
+  assert(motion.pose(p,300).len>250)
+  assert.notEqual(motion.pose(q,310).angle,aim.angle)
+  assert(!motion.start(q,1,310))
+  motion.sync({...s,status:'shop'},null,330)
+  assert(!motion.pose(q,340))
+})
+test('lost control, cancellation, stage changes and a late reply cannot leave a phantom launch',()=>{
+  const motion=createResponse(),s=setup(),p=s.crew[0]
+  for(const [view,seat] of [[null,1],[s,null],[{...s,stage:2},1]]){
+    motion.sync(s,1,0)
+    assert(motion.start(p,1,1))
+    motion.sync(view,seat,2)
+    assert(!motion.waiting())
   }
-  const old=controls.start(p,1,10)
-  controls.reset()
-  const fresh=controls.start(p,1,1000)
-  assert(!controls.cancel(old))
-  assert(controls.waiting())
-  controls.sync({...p,hook:'aim',shot:1},1,1010)
-  assert(!controls.cancel(fresh))
-  assert(!controls.waiting())
+  motion.sync(s,1,0)
+  const old=motion.start(p,1,10)
+  motion.reset()
+  motion.sync(s,1,500)
+  const fresh=motion.start(p,1,501)
+  assert(!motion.cancel(old))
+  assert.equal(motion.waiting(),fresh)
+  assert(motion.cancel(fresh))
+  assert.equal(motion.pose(p,510).hook,'aim')
 })
 test('projection and runner size limits, no random seed or server timestamp in any view',()=>{
   const seats=[1,2,3,4,5,6], state=setup(seats,65)

@@ -2,13 +2,14 @@ import host from '/config.js'
 import { createGameLogger } from './sdk/log.js'
 import { connect } from './sdk/client.js'
 import { regions, types, theme, kind, goal, goods, total, fieldReader, STAGE_MS, SELECT_MAX, fieldWidth, WIDTH, HEIGHT, WAVES, canPass, nextGoal, looks, colors } from './mine.js'
-import { board, landscape, deposits } from './scene.js'
+import { board, landscape, deposits, fieldLayout } from './scene.js'
 import { jewel, miner } from './paint.js'
 import { createStandingsUI } from './standings.js'
 
 import { createResponse } from './response.js'
+import { createThrows } from './toss.js'
 
-const response=createResponse(), readField=fieldReader()
+const response=createResponse(), throws=createThrows(), readField=fieldReader()
 const $=id=>document.getElementById(id)
 const updateStandings=createStandingsUI($)
 const surface=$('field'), ctx=surface.getContext('2d')
@@ -16,7 +17,7 @@ const background=document.createElement('canvas')
 const target=background.getContext('2d')
 const terrain=document.createElement('canvas')
 const ground=terrain.getContext('2d')
-let stretch=1, world=WIDTH
+let stretch=1, world=WIDTH, layout=fieldLayout()
 let current, mine, names, picture, stamp=0, zone=-1, layer='', lastDraw=-Infinity, muted=false, audio
 let connection=true, pending=false, candidate=1, page=0, toastTimer, lastSound=0
 const allowed=()=>!!(connection && current?.canAct && mine && current.status==='active' && current.game.realtime===1)
@@ -31,6 +32,9 @@ function resize() {
   if(!surface.clientWidth||!surface.clientHeight)return
   const width=Math.round(Math.max(840,Math.min(2240,surface.clientWidth*devicePixelRatio)))
   stretch=Math.max(.8,surface.clientHeight/surface.clientWidth*world/HEIGHT)
+  const field=surface.getBoundingClientRect()
+  const badges=Math.max(0,$('crew').getBoundingClientRect().bottom-field.top)
+  layout=fieldLayout(stretch,world,badges*HEIGHT*stretch/field.height)
   for(const [canvas,c] of [[surface,ctx],[background,target]]) {
     canvas.width=width;canvas.height=Math.round(width*HEIGHT*stretch/world)
     c.scale(width/world,width/world)
@@ -43,7 +47,9 @@ function resize() {
   zone=-1
   layer=''
 }
-new ResizeObserver(resize).observe(surface)
+const sizes=new ResizeObserver(resize)
+sizes.observe(surface)
+sizes.observe($('crew'))
 resize()
 function animate(now) {
   requestAnimationFrame(animate)
@@ -54,22 +60,21 @@ function animate(now) {
     const key=picture.objects
     if(region!==zone){
       ground.save()
-      landscape(ground,region,stretch,world)
+      landscape(ground,region,layout)
       ground.restore()
       zone=region
     }
     if(key!==layer){
       target.drawImage(terrain,0,0,world,HEIGHT*stretch)
-      deposits(target,picture.objects,stretch,world)
+      deposits(target,picture.objects,layout)
       layer=key
     }
     ctx.drawImage(background,0,0,world,HEIGHT*stretch)
     if(picture.status==='map'){
       for(const [i,p] of picture.crew.entries())p.phase=now*.00145+i*.33
     }
-    const lag=picture.status==='dig' && connection ? Math.max(0,Math.min(now-stamp,95)):0
-    const pose=picture.status==='dig' && allowed()?response.pose(mine,picture.stage,now,lag):null
-    board(ctx,picture,mine?.seat,now,lag,stretch,pose)
+    const lag=picture.status==='dig' && connection ? Math.max(0,now-stamp):0
+    board(ctx,picture,mine?.seat,now,lag,layout,response,throws.frame(now,impactSound))
   }
 }
 requestAnimationFrame(animate)
@@ -86,9 +91,10 @@ function chime(f,end,len=.12,shape='sine',delay=0) {
   gain.gain.setValueAtTime(.07,at);gain.gain.exponentialRampToValueAtTime(.0001,at+len)
   osc.connect(gain).connect(audio.destination);osc.start(at);osc.stop(at+len)
 }
+function impactSound(){ chime(158,24,.43,'sawtooth') }
 function sound(e) {
   if(e.type==='fire')chime(650,126,.16,'triangle')
-  if(e.type==='boom')chime(158,24,.43,'sawtooth')
+  if(e.type==='boom')impactSound()
   if(e.type==='hit')chime(260,430,.08,'square')
   if(e.type==='pay'){chime(760,980);chime(1200,1450,.24,'sine',.087)}
 }
@@ -177,24 +183,26 @@ $('sound').onclick=()=>{
 }
 function play(type){
   if(!allowed() || picture.status!=='dig' || mine.ready || $('guide').open || $('scoreboard').open)return
-  if(type==='blast' && (!mine.load || !mine.bombs))return
   let press
-  if(type==='drop'){
+  if(type==='blast'){
+    press=throws.start(mine,performance.now())
+    if(!press)return
+  }else{
     press=response.start(mine,picture.stage,performance.now())
     if(!press)return
     // A batch receipt does not guarantee acceptance. Never replay the input.
     setTimeout(()=>{
       if(response.waiting()===press){press.slow=true;render()}
     },280)
-    setTimeout(()=>{
-      if(response.cancel(press)){render();say('还没收到出钩结果，请留意矿钩状态')}
-    },1000)
-    lastDraw=-Infinity
   }
+  lastDraw=-Infinity
   send(type,{shot:mine.shot},press)
-  if(press){render();chime(650,126,.16,'triangle')}
+  render()
+  if(type==='drop')chime(650,126,.16,'triangle')
+  else chime(290,640,.16,'triangle')
 }
-$('blast').onclick=()=>play('blast')
+$('blast').onpointerdown=e=>{if(e.button===0&&e.isPrimary)play('blast')}
+$('blast').onclick=e=>{if(e.detail===0)play('blast')}
 // Fire on contact, even if the player holds the button. Keep keyboard/AT
 // activation, but never fire again from the pointer's later click event.
 function pressDrop(e){if(e.button===0&&e.isPrimary)play('drop')}
@@ -244,7 +252,7 @@ async function send(type,extra={},press) {
         }
       }catch(e){err=e}
     }
-    if(press && !response.cancel(press))return
+    if(press && !(type==='blast'?throws:response).cancel(press))return
     if(press)render()
     say(err.code==='NO_RECEIPT'?'操作尚未确认，请检查局面':err.message)
     sdk.refresh().then(accept).catch(()=>{})
@@ -286,7 +294,7 @@ function render(){
     const launching=response.waiting()
     $('drop').textContent=launching?.slow?'等待同步':mine?.hook==='in'?'收钩中':launching||mine?.hook==='out'?'放钩中':'放钩 ↓'
     $('drop').disabled=!active||mine.ready||mine.hook!=='aim'||launching
-    $('blast').disabled=!active||!mine.load||!mine.bombs
+    $('blast').disabled=!active||!mine.load||!mine.bombs||!!throws.waiting()
     $('blast').querySelector('span').textContent='雷管 ×'+(mine?.bombs||0)+' ↑'
     const cleared=canPass(s)
     $('leave').hidden=!owner
@@ -342,7 +350,7 @@ function accept(v){
   const changed=!current || v.matchId!==current.matchId
   const previous=current,oldNames=names
   if(changed){lastSound=0;say('')}
-  if(changed || !v.canAct || v.me.seat!==current?.me.seat)response.reset()
+  if(changed || v.me.seat!==current?.me.seat){response.reset();throws.reset()}
   if(v.game.realtime!==1)say('当前大厅不支持实时对局',0)
   stamp=performance.now()
   current=v
@@ -357,16 +365,24 @@ function accept(v){
   const map=s.status==='map'
   const objects=readField(s.stage,s.crew.length,map?undefined:s.ore)
   picture=map?{...s,crew:s.crew.map(p=>({...p})),objects,left:STAGE_MS}:{...s,objects}
-  response.sync(allowed() && s.status==='dig'?mine:null,s.stage,stamp)
+  const wasWaiting=response.waiting(), throwing=throws.waiting()
+  const digging=connection && s.status==='dig' && current.status==='active'
+  if(!digging) throws.reset()
+  response.sync(connection?picture:null,allowed()?mine.seat:null,stamp)
   for(const e of s.effects) if(e.id>lastSound){
     lastSound=e.id
+    if(e.toss || e.after){
+      if(digging) throws.confirm(e,s.crew,stamp)
+      continue
+    }
     if(!changed && e.age<280 && !(e.type==='fire' && mine?.x===e.x && allowed()))sound(e)
   }
-  if(!sameHud(previous,v,oldNames))render()
+  throws.reconcile(allowed()?mine:null,stamp)
+  if(wasWaiting!==response.waiting() || throwing!==throws.waiting() || !sameHud(previous,v,oldNames))render()
 }
 const sdk=connect({host,onView:accept,onStatus:online=>{
   if(connection===online)return
-  connection=online;response.reset();render()
+  connection=online;response.reset();throws.reset();render()
   say(online?'':'连接中断，正在重连',0)
 }})
 createGameLogger({sdk,captureGlobal:true})

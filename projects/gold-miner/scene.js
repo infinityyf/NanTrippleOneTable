@@ -1,67 +1,130 @@
+import { throwingHand, projectile, BURST } from './toss.js'
 import { pens, miner, jewel, dark, claw } from './paint.js'
-import { random, regions, colors, theme, speed, sweep, PIVOT, minerals, moving, STAGE_MS, fieldWidth, WIDTH } from './mine.js'
+import { random, regions, colors, theme, sweep, PIVOT, minerals, moving, STAGE_MS, fieldWidth, WIDTH, HEIGHT } from './mine.js'
 
-export function deposits(c,items,sy,width=WIDTH) {
+// Stretch distances below the winch, never the artwork or the hit radii.
+// Count the actual nameplates above the miner on narrow and square screens.
+export function fieldLayout(stretch=1,width=WIDTH,badges=0){
+  const pivot=130*stretch, depth=(HEIGHT*stretch-pivot)/(HEIGHT-PIVOT)
+  const size=Math.min(width>WIDTH?1.65:1.35,Math.sqrt(stretch))
+  return {pivot,depth,size,width,stretch,room:Math.max(0,pivot-badges)/168,
+    screenY:y=>pivot+(y-PIVOT)*depth}
+}
+
+export function deposits(c,items,{size,screenY}) {
   const {oval}=pens(c)
-  const size=Math.min(width>WIDTH?1.65:1.35,Math.sqrt(sy))
   for(const o of items)if(!o.dir) {
     const center=65+Math.round((o.x-65)/90)*90
     const r=Math.min(minerals[o.t][0]*size,44-Math.abs(center-o.x))
-    oval(o.x,o.y*sy+5,r+3,r*.86,'#210e214f')
-    jewel(c,o.t,o.x,o.y*sy,r/31,o.id)
+    oval(o.x,screenY(o.y)+5,r+3,r*.86,'#210e214f')
+    jewel(c,o.t,o.x,screenY(o.y),r/31,o.id)
   }
 }
-export function board(c,s,seat,now,lag,sy=1,local) {
+function drawThrows(c,throws,now,layout,scale){
+  const {at,glint,oval,path}=pens(c)
+  const {size,screenY}=layout
+  function burst(x,y,age,radius){
+    const t=age/BURST
+    if(t<0 || t>=1)return
+    const r=radius*size,spread=Math.sqrt(t)
+    at(x,screenY(y),1,()=>{
+      c.globalAlpha=1-t
+      oval(0,0,r*spread,r*spread,'#f34b1922','#ffcd59',5*(1-t))
+      for(let i=0;i<10;i++){
+        const a=i*2.4,dx=Math.cos(a),dy=Math.sin(a)
+        const d=r*spread*(.8+.18*(i%3))
+        if(i%2===0){
+          const k=r*(.17+.13*t)
+          oval(dx*d*.65,dy*d*.6-t*22,k,k,'#633231b5','#421c2966',2)
+        }
+        path([dx*d*.73,dy*d*.73,dx*d,dy*d],null,i%2?'#ffef9a':'#ff9327',4*(1-t))
+      }
+      if(t<.66){
+        const k=r*(.27+.6*Math.sin(t*5))*(1-t)
+        const points=[]
+        for(let j=0;j<22;j++){
+          const a=j*Math.PI/11,d=k*(j%2?.63:1.34)
+          points.push(Math.cos(a)*d,Math.sin(a)*d)
+        }
+        path(points,'#ffcc38','#f34612',5)
+        oval(0,0,k*.46,k*.46,'#fff9ca')
+      }
+    })
+  }
+  for(const t of throws){
+    if(t.id && now>=t.impact){
+      burst(t.x,t.y,now-t.impact,77)
+      for(const e of t.chain)burst(e.x,e.y,now-t.impact-35,105)
+      continue
+    }
+    const {x,y,u,angle}=projectile(t,now,scale,layout)
+    // Hold the discarded load at the blast point until the fuse arrives.
+    if(t.id)jewel(c,t.item,t.x,screenY(t.y),minerals[t.item][0]*size/31,now*.001)
+    if(u>=1)continue
+    const k=size*(.59+.14*Math.sin(u*Math.PI))
+    at(x,y,k,()=>{
+      jewel(c,'bomb',0,0,1)
+      for(let i=0;i<5;i++){
+        const a=now*.022+i*2.4,r=8+i*3
+        glint(19+Math.cos(a)*r,-31+Math.sin(a)*r,4+i,i%2?'#ff9a22':'#fff189')
+      }
+    },angle)
+  }
+}
+export function board(c,s,seat,now,lag,layout,motion,throws) {
   const {path,at,glint,label,oval}=pens(c)
-  const width=fieldWidth(s.crew.length)
-  const size=Math.min(width>WIDTH?1.65:1.35,Math.sqrt(sy)), pivot=PIVOT*sy
+  const {size,pivot,width,depth,screenY,room}=layout
   const time=now/1000, elapsed=STAGE_MS-s.left+lag
   for(const o of s.objects) {
     const x=moving(o,elapsed)
     const r=minerals[o.t][0]*size
     if(o.dir) {
-      oval(x,o.y*sy+5,r+3,r*.86,'#210e214f')
-      jewel(c,o.t,x,o.y*sy,r/31,time+o.id)
+      oval(x,screenY(o.y)+5,r+3,r*.86,'#210e214f')
+      jewel(c,o.t,x,screenY(o.y),r/31,time+o.id)
     }
-    if('dGO'.includes(o.t) && Math.sin(time*2+o.id)>.72) glint(x+r*.51,o.y*sy-r*.61,10*Math.sin(time*2+o.id))
+    if('dGO'.includes(o.t) && Math.sin(time*2+o.id)>.72) glint(x+r*.51,screenY(o.y)-r*.61,10*Math.sin(time*2+o.id))
   }
   const self=s.crew.find(p=>p.seat===seat)
+  const scale=Math.min(s.crew.length===1?1.95:1.04*width/WIDTH,room)
   for(const p of [...s.crew.filter(p=>p!==self),...(self?[self]:[])]) {
     const i=s.crew.indexOf(p),color=colors[i],mine=p===self
-    const pose=mine?local:null
-    const angle=pose?.angle??(p.hook==='aim'?sweep(p.phase+lag*.001*speed(s.stage)):p.angle)
+    const pose=motion?.pose(p,now)
+    const angle=pose?.angle??(p.hook==='aim'?sweep(p.phase):p.angle)
+    const hook=pose?.hook??p.hook
     const sin=Math.sin(angle),cos=Math.cos(angle)
-    const len=pose?.len??(p.hook==='aim'?p.len:p.hook==='out'?p.len+lag*.78:
-      Math.max(43,p.len-lag*(p.load?minerals[p.load.t][2]*(p.boosts.includes('power')?1.8:1):810)*.001))
-    const x=p.x+sin*len,y=pivot+cos*len*sy
-    const scale=s.crew.length===1?Math.min(1.95,.91*sy):Math.min(1.04*width/WIDTH,.68*sy)
-    miner(c,p.x,pivot-scale*26,scale,color,time+i,p.hook==='in',p.look)
+    const len=pose?.len??p.len
+    const x=p.x+sin*len,y=pivot+cos*len*depth
+    const opening=throws.length && throws.findLast(t=>t.seat===p.seat)
+    miner(c,p.x,pivot-scale*26,scale,color,time+i,hook==='in',p.look,opening&&throwingHand(opening,now))
 
     c.save()
     if(!mine&&self)c.globalAlpha=.73
-    if(mine&&p.hook==='aim'&&!p.ready&&!pose?.launching) {
-      for(let j=77;j<235;j+=16) oval(p.x+sin*j,pivot+cos*j*sy,3*size,3*size,'#fffcbd','#713e31',1)
+    if(mine&&p.hook==='aim'&&hook==='aim'&&!p.ready&&!motion?.waiting()) {
+      for(let j=77;j<235;j+=16) oval(p.x+sin*j,pivot+cos*j*depth,3*size,3*size,'#fffcbd','#713e31',1)
     }
     path([p.x,pivot,x,y],null,dark,7)
     path([p.x,pivot,x,y],null,s.crew.length===1?'#efc982':color,3.6)
-    if(p.load) jewel(c,p.load.t,x+sin*18,y+cos*18*size,minerals[p.load.t][0]*size/31,time)
-    claw(c,x,y,(mine?1:.84)*size,-Math.atan2(sin,cos*sy),!!p.load,color)
+    if(p.load && hook==='in') jewel(c,p.load.t,x+sin*18,y+cos*18*size,minerals[p.load.t][0]*size/31,time)
+    claw(c,x,y,(mine?1:.84)*size,-Math.atan2(sin,cos*depth),!!p.load && hook==='in',color)
     c.restore()
   }
+  if(throws.length)drawThrows(c,throws,now,layout,scale)
   for(const e of s.effects) {
+    if(e.toss || e.after)continue
     const t=(e.age+lag)/950
+    if(t>=1)continue
     c.save()
     c.globalAlpha=Math.max(0,1-t*t)
     if(e.type==='pay') {
       const owner=s.crew.findIndex(p=>p.x===e.x)
       const tint=s.crew.length>1?colors[owner]:'#ffea52'
       const font=Math.min(32*size, (s.crew.length>1?170:295)/e.text.length)
-      label(e.text,e.x,e.y*sy-46*t,font,tint,dark,7)
+      label(e.text,e.x,screenY(e.y)-46*t,font,tint,dark,7)
     }
     if(e.type==='hit'||e.type==='boom') {
       const r=e.type==='boom'?100:29
-      if(e.type==='boom') oval(e.x,e.y*sy,4+t*r,4+t*r,'#ffa41255','#ffda66',6)
-      for(let j=0;j<11;j++) at(e.x,e.y*sy,1,()=>glint(0,r*Math.sqrt(t),r*.16,'#fff178'),j*2.4)
+      if(e.type==='boom') oval(e.x,screenY(e.y),4+t*r,4+t*r,'#ffa41255','#ffda66',6)
+      for(let j=0;j<11;j++) at(e.x,screenY(e.y),1,()=>glint(0,r*Math.sqrt(t),r*.16,'#fff178'),j*2.4)
     }
     c.restore()
   }
@@ -116,11 +179,14 @@ function west(c,zone,base,width) {
     path([-22,-97,-22,-129,15,-120,-22,-113],'#cf4020','#774021',3)
   })
 }
-export function landscape(c,zone,stretch=1,width=WIDTH) {
+export function landscape(c,zone,{stretch,width,pivot,depth}) {
   const {path,box,oval,grad,at}=pens(c)
   const roll=random(972+zone),p=sky[zone]
-  west(c,zone,154*stretch,width)
-  c.scale(1,stretch)
+  west(c,zone,pivot+3*stretch,width)
+  c.save()
+  c.translate(0,pivot)
+  c.scale(1,depth)
+  c.translate(0,-PIVOT)
   box(0,152,width,528,0,grad(152,528,p[4],p[5]))
   for(let y=158;y<680;y+=62+roll()*34) {
     const dots=[-10,690]
@@ -140,8 +206,8 @@ export function landscape(c,zone,stretch=1,width=WIDTH) {
     path([x,y,x+17,y+18,x+12,y+33,x+35,y+55],null,'#6428052b',2)
     path([x+17,y+18,x+39,y+15],null,'#6428052b',1.5)
   }
-  c.scale(1,1/stretch)
-  c.translate(0,151*(stretch-1))
+  c.restore()
+  c.translate(0,pivot-PIVOT)
   for(let x=0;x<width+30;x+=28){
     oval(x,154,23,10+roll()*13,'#753819')
     oval(x,149,22,6+roll()*11,'#ae5e2a')
