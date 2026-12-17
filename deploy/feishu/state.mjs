@@ -53,6 +53,10 @@ export class State {
     this.run('INSERT INTO cards VALUES (?,?,?,?)', message, chat, Date.now() + ttl, JSON.stringify(payload))
   }
   accept(event) {
+    // The v2 callback header can carry a microsecond Unix timestamp.
+    const stamp = String(event.create_time)
+    if (!/^\d{13}(?:\d{3})?$/.test(stamp)) return
+    const created = Number(stamp.slice(0, 13))
     const now = Date.now(),
       context = event.context,
       key = event.action?.value?.key
@@ -61,8 +65,7 @@ export class State {
       typeof key !== 'string' ||
       typeof event.event_id !== 'string' ||
       !event.event_id ||
-      !Number.isSafeInteger(Number(event.create_time)) ||
-      Math.abs(now - Number(event.create_time)) > 120000 ||
+      Math.abs(now - created) > 120000 ||
       typeof context.open_message_id !== 'string' ||
       !isChat(context.open_chat_id)
     )

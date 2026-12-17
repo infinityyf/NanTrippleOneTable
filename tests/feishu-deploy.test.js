@@ -136,7 +136,7 @@ async function setup(options = {}) {
     return {
       app_id: app,
       event_id: randomUUID(),
-      create_time: String(Date.now()),
+      create_time: String(Date.now()) + '678',
       operator: { open_id: who },
       context: { open_message_id: row.message, open_chat_id: row.chat },
       action: { tag: 'button', value: button.value },
@@ -158,6 +158,19 @@ for (const [i, mode] of ['idle', 'reconnect'].entries())
     for (const e of [event, f.event(i)]) assert.equal(f.handle(e).toast.type, 'error')
     assert.equal(f.state.flag('active'), undefined)
   })
+test('回调同时兼容微秒和毫秒，拒绝过期、未来和错误精度的时间戳', async () => {
+  const f = await setup({ live: false })
+  const at = (create_time) => f.handle({ ...f.event(0), create_time })
+  for (const suffix of ['123', '']) {
+    const current = at(String(Date.now()) + suffix)
+    assert.ok(current.task)
+    await current.task
+    assert.equal(at(String(Date.now() - 125000) + suffix).toast.type, 'error')
+    assert.equal(at(String(Date.now() + 125000) + suffix).toast.type, 'error')
+  }
+  for (const suffix of ['1', '00', 'abc', '0000'])
+    assert.equal(at(String(Date.now()) + suffix).toast.type, 'error')
+})
 test('拒绝转发、跨应用、过期回调、伪造按钮、同名群员和非管理员管理请求', async () => {
   const f = await setup()
   for (const event of [
