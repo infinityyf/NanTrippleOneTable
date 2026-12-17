@@ -276,6 +276,14 @@ export function createRuntime(db, { mode = process.env.NAN_RUNNER || 'local', ti
               g.version,
             )
             ensure(row && !row.paused, 'RULE_UNAVAILABLE', '该版本规则服务已暂停或未安装', 503)
+            if (generation !== undefined && generation !== row.revision) {
+              // Only a chain of atomic preserve transitions may cross an in-flight computation.
+              // Setup re-runs against the new version via the digest-bound cache key below.
+              const n = db.one(`SELECT count(DISTINCT revision) n FROM deployment_events
+                WHERE game=? AND revision>? AND revision<=? AND kind IN ('maintain','promote','rollback')
+                AND json_extract(details,'$.input.preserve')=1`, g.id, generation, row.revision).n
+              if (row.revision > generation && n === row.revision - generation) generation = row.revision
+            }
             generation ??= row.revision
             ensure(generation === row.revision, 'RELEASE_CHANGED', '维护状态已变化，请刷新')
             const key = hash(JSON.stringify([g.id, g.version, row.digest, match, input, serialized]))

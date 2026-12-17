@@ -40,6 +40,8 @@ test('定时全量检查每天只在香港时间 06:00 触发，公开时间表�
   const { updates } = JSON.parse(readFileSync('docs/discovery.json'))
   assert.equal(updates.intervalHours, 24)
   assert.equal(updates.scheduled.window, 'Asia/Hong_Kong 06')
+  assert.equal(updates.scheduled.noticeSeconds, 0)
+  assert.equal(updates.scheduled.activeMatches, 'keep-version')
 })
 
 const media = readFileSync('web/covers/gem-ateliers.webp')
@@ -271,23 +273,19 @@ test('独立审批签名可唤醒全新游戏，普通密钥不能冒充，重�
     db.one('SELECT public_key FROM automatic_keys WHERE game=?', id).public_key,
   )
 })
-test('即时更新只等待，定时补偿提前十分钟通知，只释放该游戏，签名身份隔离', async (t) => {
+test('已批准的即时更新保留房间，定时复查幂等，签名身份隔离', async (t) => {
   const { db, manual, io } = await busyGames(t)
   const keep = plan(db, 'beta')
   await synchronize(db, manual, io, new Set(['alpha']))
   assert.equal(plan(db, 'alpha').mode, 'online')
-  assert.equal(db.one("SELECT state FROM delivery_jobs WHERE game='alpha'").state, 'waiting')
-  const before = Date.now()
-  await synchronize(db, manual, { ...io, poll: true })
+  assert.equal(db.one("SELECT state FROM delivery_jobs WHERE game='alpha'").state, 'online')
   const p = plan(db, 'alpha')
-  assert.equal(p.mode, 'draining')
-  assert(p.deadline >= before + 600000)
+  assert.equal(p.current, '3.0.0')
+  assert.equal(p.deadline, null)
   await synchronize(db, manual, { ...io, poll: true })
-  assert.equal(plan(db, 'alpha').deadline, p.deadline)
-  advance(db, p.deadline - 1)
+  advance(db, Date.now() + 601000)
+  assert.equal(plan(db, 'alpha').revision, p.revision)
   assert.equal(plan(db, 'alpha').rooms, 1)
-  advance(db, p.deadline)
-  assert.equal(plan(db, 'alpha').rooms, 0)
   assert.equal(plan(db, 'alpha').current, '3.0.0')
   assert.equal(plan(db, 'alpha').mode, 'online')
   await synchronize(db, manual, io)
@@ -298,14 +296,14 @@ test('即时更新只等待，定时补偿提前十分钟通知，只释放该�
     keys.alpha.publicKey.export({ format: 'pem', type: 'spki' }),
   )
 })
-test('维护前撤销和目标损坏都保留原局', async (t) => {
-  for (const fail of [false, true]) {
-    const { db, manual, io } = await busyGames(t)
-    await synchronize(db, manual, { ...io, poll: true })
-    const p = plan(db, 'alpha')
-    if (fail) db.run("UPDATE engines SET paused=1 WHERE game='alpha' AND version='3.0.0'")
-    else db.transaction(() => cancelGamePlan(db, 'alpha', 'CANCELED'))
-    advance(db, p.deadline)
+test('旧版更新器遗留的定时维护到期或撤销都保留原房间', async (t) => {
+  for (const cancel of [false, true]) {
+    const { db } = await busyGames(t)
+    db.run("UPDATE game_ops SET mode='draining', job='auto-42-drain', deadline=100, revision=2 WHERE game='alpha'")
+    db.run("INSERT INTO maintenance_plans VALUES('alpha','auto-42','3.0.0','1.0.0',2,1000,42,?)", 'a'.repeat(32))
+    if (cancel) db.transaction(() => cancelGamePlan(db, 'alpha', 'CANCELED'))
+    advance(db, 101)
+    assert.equal(db.one('SELECT count(*) n FROM maintenance_plans').n, 0)
     assert.equal(plan(db, 'alpha').rooms, 1)
     assert.equal(plan(db, 'alpha').mode, 'online')
     assert.equal(plan(db, 'alpha').current, '1.0.0')

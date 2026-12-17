@@ -86,7 +86,22 @@ export function transition(db, id, action, options) {
 
 // Recheck bindings, revision and both transitions under one write lock.
 // No player can join between the idle check and cutover, even across processes.
-export function switchIdle(db, id, { version, revision, request, rollback = false }, committed) {
+export function switchIdle(db, id, options, committed) {
+  return switchVersion(db, id, options, committed, null)
+}
+
+// Only the separately signed automatic channel is allowed to overlap versions.
+export function switchApproved(db, g, rollbackRevision, committed) {
+  const rollback = rollbackRevision !== null
+  return switchVersion(db, g.id, {
+    version: rollback ? g.previous : g.version,
+    revision: rollbackRevision ?? g.revision,
+    request: 'auto-' + g.generation + (rollback ? '-back' : ''),
+    rollback,
+  }, committed, g.policy === 'scheduled' && g.previous ? g : null)
+}
+
+function switchVersion(db, id, { version, revision, request, rollback = false }, committed, approval) {
   return db.transaction(() => {
     ensure(!db.one('SELECT 1 FROM site_maintenance WHERE deadline>0'), 'BUSY', '平台升级中')
     const op = plan(db, id)
@@ -96,12 +111,34 @@ export function switchIdle(db, id, { version, revision, request, rollback = fals
       'STALE_DEPLOYMENT',
       '发布状态已变化',
     )
-    ensure(!op.rooms && !op.matches, 'ROOMS_PENDING', '等待房间和对局全部空闲')
+    if (approval) {
+      ensure(rollback || approval.expires > Date.now(), 'EXPIRED', '授权过期')
+      ensure(
+        op.current === (rollback ? approval.version : approval.previous) &&
+          op.releases.some(r => r.version === approval.version && r.bundleId === approval.bundleId),
+        'STALE_DEPLOYMENT',
+        '目标版本已变化',
+      )
+      ensure(!db.one('SELECT 1 FROM site_maintenance') &&
+        !db.one('SELECT 1 FROM maintenance_plans WHERE game=?', id), 'BUSY', '已有维护计划')
+    }
+    const preserve = !!approval && !!(op.rooms || op.matches)
+    if (!approval) ensure(!op.rooms && !op.matches, 'ROOMS_PENDING', '等待房间和对局全部空闲')
+    if (preserve && op.matches) {
+      // An older match can still create the first save after promotion.
+      const target = JSON.parse(op.releases.find(r => r.version === version)?.compatibility ?? 'null')
+      const serving = db.all(`SELECT DISTINCT c.compatibility FROM matches m
+        LEFT JOIN release_checks c USING(game,version) WHERE m.game=? AND m.ended IS NULL`, id)
+      ensure(target && serving.every(row => {
+        const old = JSON.parse(row.compatibility)
+        return old && old.reads.includes(target.saveSchema) && target.reads.includes(old.saveSchema)
+      }), 'SAVE_OVERLAP', '并存版本不能互读存档，等待旧局结束')
+    }
     if (op.mode === 'online') {
-      change(db, id, 'maintain', { version, revision, request: request + '-hold' })
+      change(db, id, 'maintain', { version, revision, request: request + '-hold' }, preserve)
       revision++
     }
-    const result = change(db, id, rollback ? 'rollback' : 'promote', { version, revision, request })
+    const result = change(db, id, rollback ? 'rollback' : 'promote', { version, revision, request }, preserve)
     committed?.(result)
     return result
   })
@@ -112,6 +149,7 @@ function change(
   id,
   action,
   { version = null, revision, seconds = 0, notice = '', reviewed = false, request = uid(), now = Date.now() },
+  preserve = false,
 ) {
   ensure(
     Number.isSafeInteger(revision) &&
@@ -121,7 +159,7 @@ function change(
     'INVALID',
     '需要发布修订号和有效操作标识',
   )
-  const input = { action, version, revision, seconds, notice, reviewed }
+  const input = { action, version, revision, seconds, notice, reviewed, ...(preserve ? { preserve: true } : {}) }
   const prior = db.one('SELECT details FROM deployment_events WHERE game=? AND request=?', id, request)
   if (prior) {
     const d = JSON.parse(prior.details)
@@ -177,7 +215,7 @@ function change(
       'NEED_MAINTENANCE',
       '请先维护，并等待旧房释放',
     )
-    ensure(
+    if (!preserve) ensure(
       !db.one('SELECT 1 FROM rooms WHERE game=? AND closed IS NULL', id) &&
         !db.one('SELECT 1 FROM matches WHERE game=? AND ended IS NULL', id),
       'ROOMS_PENDING',
@@ -221,11 +259,8 @@ export function advance(db, now = Date.now(), size = 32, only = null) {
   for (const { game: id } of pending.filter((p) => !only || p.game === only)) {
     const scheduled = db.one('SELECT * FROM maintenance_plans WHERE game=?', id)
     if (scheduled) {
-      try {
-        db.transaction(() => finishGamePlan(db, scheduled, now))
-      } catch (e) {
-        db.transaction(() => cancelGamePlan(db, id, e.code || 'SCHEDULE_FAILED'))
-      }
+      // A pending countdown left by the old updater must never release players.
+      db.transaction(() => cancelGamePlan(db, id, 'REAPPROVAL_REQUIRED'))
       continue
     }
     db.transaction(() => {
@@ -268,44 +303,6 @@ function releaseRooms(db, id, now, size) {
   }
 }
 
-// A signed game release can drain only its own rooms, only from the six-hour
-// reconciliation pass and only after stage, certificate and health checks.
-export function scheduleGame(db, g, now = Date.now()) {
-  return db.transaction(() => {
-    const p = plan(db, g.id)
-    ensure(
-      g.policy === 'scheduled' &&
-        g.previous === p.current &&
-        p.mode === 'online' &&
-        p.revision === g.revision &&
-        g.expires > now + 12 * 60000 &&
-        !db.one('SELECT 1 FROM site_maintenance'),
-      'STALE_DEPLOYMENT',
-      '不能安排自动维护',
-    )
-    const request = 'auto-' + g.generation
-    const version = g.version
-    change(db, g.id, 'maintain', {
-      version,
-      revision: p.revision,
-      seconds: 600,
-      now,
-      request: request + '-drain',
-      notice: '游戏更新，截止时未完成对局将中止，玩家返回好友房。',
-    })
-    db.run(
-      'INSERT INTO maintenance_plans VALUES(?,?,?,?,?,?,?,?)',
-      g.id,
-      request,
-      version,
-      p.current,
-      p.revision + 1,
-      g.expires,
-      g.generation,
-      g.bundleId,
-    )
-  })
-}
 function reopen(db, id, job, reason) {
   const changed = db.run(
     "UPDATE game_ops SET mode='online',revision=revision+1,notice='',deadline=NULL,job=NULL,target=NULL WHERE game=? AND job=? AND mode IN ('draining','maintenance')",
@@ -326,47 +323,6 @@ export function cancelGamePlan(db, id, reason) {
     id,
   )
 }
-function finishGamePlan(db, p, now) {
-  const row = plan(db, p.game)
-  ensure(
-    row.job === p.request + '-drain' &&
-      row.target === p.version &&
-      row.revision === p.revision &&
-      row.current === p.previous &&
-      p.expires > now,
-    'STALE_DEPLOYMENT',
-    '维护批准已变更或过期',
-  )
-  checked(db, p.game, p.version)
-  ensure(
-    db.one(
-      "SELECT 1 FROM release_checks c JOIN releases r USING(game,version) WHERE c.game=? AND c.version=? AND json_extract(r.manifest,'$.bundleId')=?",
-      p.game,
-      p.version,
-      p.bundle,
-    ),
-    'BAD_CANDIDATE',
-    '版本不匹配',
-  )
-  // The caller releases the rooms and promotes within the same transaction.
-  ensure(
-    row.mode === 'draining' && row.deadline <= now && row.deadline + 120000 >= now,
-    'DEADLINE',
-    '维护通知期未结束',
-  )
-  db.run("UPDATE game_ops SET mode='maintenance',revision=revision+1 WHERE game=?", p.game)
-  record(db, p.game, 'deadline', { job: row.job })
-  releaseRooms(db, p.game, now, -1)
-  change(db, p.game, 'promote', { version: p.version, revision: p.revision + 1, request: p.request, now })
-  db.run('DELETE FROM maintenance_plans WHERE game=?', p.game)
-  db.run(
-    "UPDATE delivery_jobs SET state='checking',detail='',retry=?,updated=? WHERE game=?",
-    now,
-    now,
-    p.game,
-  )
-}
-
 // A site-wide window is never inferred from game approvals or repository
 // changes. A separate local operator command pins an exact reviewed build.
 export function siteMaintenance(db, action, sha, now = Date.now()) {

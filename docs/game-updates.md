@@ -6,7 +6,7 @@
 
 当 discovery.updates.automatic 为 true，标准规则游戏通过相应审核后，Publish approved game 自动核对 CI 产物、分游戏签名、批准并即时唤醒服务器。`infinityyf` 和 `jiangzuojiben` 从本仓库分支提交时，审核器核验数字账号 ID、当前写权限、触发人及最新提交。两人可在全仓库走机器人独立批准和自动合并，范围包括平台、审批、CI、依赖、权限和签发机制。游戏新增语音、实时通道或 AI 席位可凭逐款构建证明自动签发。其他作者的敏感变更仍需所有者审核。平台部署始终单独审批。同一 PR 可含多款游戏，全部通过后整体合并，按 ID 独立签发。普通作者的标准新游戏由另一位有写权限的成员批准最新提交。未获单独授权的账号新增上述能力也须所有者审核。规则游戏修改运行内容须递增版本，通过 `gate` 和 `nan-review`。开发者无需 SSH、个人令牌或签名私钥。游戏授权不包含修改平台、他人游戏或发布分支的权限。静态网页和外站的开放另行审核。
 
-首次上架自动校验并登记新游戏。空闲时立即尝试上线，忙时先等候。每日香港时间 06:00 定时检查，已批准的 scheduled 更新在必要时对该游戏提前十分钟通知，届时中止未结束对局，玩家回好友房。全站维护只允许所有者另行批准。notify 是隔离签发器的专用唤醒动作，普通开发者不调用。上线以 /api/v1/games/status 实际版本为准。
+首次上架自动校验并登记新游戏。已批准的 scheduled 更新在签发通知、开发者主动检查或香港时间每日 06:00 定时检查时按同一流程切换。旧局和重连沿用开局版本，原房间下一局和新房间使用最新开放版本。不会清场或要求刷新。并存版本须能互读存档。若人数上限或机器人支持有变化，房主可能需要重新选桌或调整座位。高负载时暂缓重试。旧 when-idle 通道仍须等待空闲。全站维护只允许所有者另行批准。notify 是隔离签发器的专用唤醒动作，普通开发者不调用。上线以 /api/v1/games/status 实际版本为准。
 
 ## 开发者主动同步
 
@@ -25,7 +25,7 @@ node "$KIT/scripts/sync.mjs" status my-game "$PROJECT_KEY" https://play.example.
 
 请求 `POST /api/v1/games/sync`，Content-Type 为 application/json，Origin 与大厅规范来源一致。正文严格为 `{gameId,action,issuedAt,signature}`。action 取 check 或 status。对 `JSON.stringify(["nan-sync-v1",origin,gameId,action,issuedAt])` 的 UTF-8 字节做 Ed25519 签名，使用标准 Base64。issuedAt 是毫秒时间戳，允许时钟差 120 秒。check 必须晚于上次时间戳且每个项目每分钟限一次。签名错误 403，重放 409，限速 429，未配置 503。无需账号 Cookie。不能指定 URL、版本、生产命令或跳过审批。
 
-响应包含 gameId、pending、state、target、updated、detail。pending 仅表示请求尚未消费，status 不触发下载。队列约每分钟消费，定时全量检查仅在每日香港时间 06:00 执行。current 为基线一致，staging 为暂存中，certificate 为等待版本证书，waiting 为等待空闲，checking 为切换后检查，online 为成功，retry 为待重试，rolled-back 为已回退，manual 请联系维护者。正式可玩版本始终查 games/status。授权有效期 7 天，到期未切换需重新批准。
+响应包含 gameId、pending、state、target、updated、detail。pending 仅表示请求尚未消费，status 不触发下载。队列约每分钟消费，定时全量检查仅在每日香港时间 06:00 执行。current 为基线一致，staging 为暂存中，certificate 为等待版本证书，waiting 为等待空闲或等待不兼容的旧局结束（SAVE_OVERLAP），checking 为切换后检查，online 为成功，retry 为待重试，rolled-back 为已回退，manual 请联系维护者。正式可玩版本始终查 games/status。授权有效期 7 天，到期未切换需重新批准。
 
 自动流程仅在绑定房间和未结束对局都为零时切换。以下倒计时和释放说明适用于维护者明确授权的手工维护。自动流程不会替你清退玩家。
 
