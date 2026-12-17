@@ -2,15 +2,17 @@ import {think} from './bots.js'
 import {z} from 'zod'
 import {randomInt} from 'node:crypto'
 import {ensure} from './runtime.js'
-import {opening,goods,routes,phases,prices,finish,advance,repay,price,credit,breaksBid,moorage,vacancies,net,canBoard,hazard,totalRounds,legalMoves} from './market.js'
+import {opening,goods,routes,phases,prices,finish,advance,repay,price,credit,loansNeeded,paymentDue,breaksBid,moorage,vacancies,net,canBoard,hazard,totalRounds,legalMoves} from './market.js'
 const n=z.int(),p=n.positive(),id=n.min(0).max(3),nums=z.array(n),record=z.record(z.string(),n)
 const dest=z.enum(['dock','yard'])
 const a=(type,fields={})=>z.strictObject({type:z.literal(type),...fields})
+const collateral=z.array(n.min(0).max(opening.sharesPerCargo)).length(goods.length)
 const action=z.discriminatedUnion('type',[
- a('bid',{amount:n.nonnegative()}),a('buy',{cargo:id.nullable()}),
+ a('bid',{amount:n.nonnegative()}),a('buy',{cargo:id.nullable(),collateral:collateral.optional()}),
+ a('pay',{collateral}),
  a('plan',{cargo:z.array(id).length(3),starts:z.array(n.min(0).max(5)).length(3)}),
- a('place',{spot:z.string().max(15)}),a('roll'),a('board',{lane:n.min(0).max(2).nullable()}),
- a('pilot',{moves:z.array(n.min(-2).max(2)).length(3)}),a('raid',{dest}),a('next'),a('redeem',{cargo:id.optional()}),a('loan',{cargo:id.optional()})
+ a('place',{spot:z.string().max(15),collateral:collateral.optional()}),a('roll'),a('board',{lane:n.min(0).max(2).nullable()}),
+ a('pilot',{moves:z.array(n.min(-2).max(2)).length(3)}),a('raid',{dest}),a('next'),a('redeem',{cargo:id.optional()}),a('loan',{cargo:id})
 ])
 const boat=z.strictObject({cargo:id,pos:n,crew:nums,dest:z.enum(['sea','dock','yard']),raided:z.boolean()})
 const view=z.strictObject({
@@ -51,20 +53,19 @@ function project(s,seat){
  return {...pub,stock:seat===null?null:hands[seat],pledged:seat===null?null:mortgages[seat]}
 }
 // Public logs only show the count. The collateral is private, even for forced loans.
-function mortgage(s,p,amount=1,cargo){
- const held=s.hands[p],pledged=s.mortgages[p]
- for(let i=0;i<amount;i++){
-   const k=cargo??held.findIndex((n,j)=>n>pledged[j])
-   ensure(held[k]>pledged[k],'DEBT','没有这类股票可抵押')
-   pledged[k]++
- }
+function mortgage(s,p,amount,chosen){
+ ensure(chosen?.reduce((sum,n)=>sum+n,0)===amount,'DEBT','请选择 '+amount+' 股抵押')
+ const pledged=s.mortgages[p]
+ ensure(chosen.every((n,k)=>n+pledged[k]<=s.hands[p][k]),'DEBT','没有足够的这类股票可抵押')
+ chosen.forEach((n,k)=>{pledged[k]+=n})
  s.debt[p]+=amount;s.cash[p]+=advance*amount
  note(s,p,'抵押 '+amount+' 股，借入 '+amount*advance+' 金')
 }
-function charge(s,p,cost){
+function charge(s,p,cost,chosen){
  ensure(cost<=credit(s,p),'FUNDS','现金与可用抵押额度不足')
- const loans=Math.max(0,Math.ceil((cost-s.cash[p])/advance))
- if(loans)mortgage(s,p,loans)
+ const loans=loansNeeded(s,p,cost)
+ if(loans)mortgage(s,p,loans,chosen)
+ else ensure(!chosen,'DEBT','这笔付款无需抵押')
  s.cash[p]-=cost
 }
 function bid(s,p,b){
@@ -74,18 +75,20 @@ function bid(s,p,b){
  const next=order(s,p).slice(1).find(k=>!s.pass.includes(k)&&k!==s.bidder)
  if(next){s.turn=next;return}
  s.captain=s.bidder??s.first
- charge(s,s.captain,s.bid)
- s.pass=[];go(s,'buy',s.captain)
+ s.pass=[]
  note(s,s.captain,s.bid?'以 '+s.bid+' 金当选港务长':'无人出价，免费'+(s.round===1?'担任':'留任')+'港务长')
+ if(s.cash[s.captain]<s.bid)return go(s,'payBid',s.captain)
+ charge(s,s.captain,s.bid)
+ go(s,'buy',s.captain)
 }
-function purchase(s,p,k){
+function purchase(s,p,k,chosen){
  if(k!==null){
    ensure(s.bank[k]>0,'EMPTY','该股已售罄')
    const fee=price(s,k)
-   charge(s,p,fee)
+   charge(s,p,fee,chosen)
    s.hands[p][k]++;s.counts[p]++;s.bank[k]--
    note(s,p,'以 '+fee+' 金买入 1 股'+goods[k].name)
- }else note(s,p,'本航不购股')
+ }else{ensure(!chosen,'DEBT','不购股无需抵押');note(s,p,'本航不购股')}
  go(s,'plan',p)
 }
 function plan(s,p,a){
@@ -105,12 +108,12 @@ function nextCrew(s){
  if(s.placement===totalRounds(s))pilot(s,1)
  else go(s,'roll',s.captain)
 }
-function place(s,p,key){
- if(key==='pass'){s.pass.push(p);note(s,p,'放弃本航余下派人机会')}
+function place(s,p,key,chosen){
+ if(key==='pass'){ensure(!chosen,'DEBT','停派无需抵押');s.pass.push(p);note(s,p,'放弃本航余下派人机会')}
  else{
   const v=vacancies(s,p).find(i=>i.key===key)
   ensure(v,'POSITION','此位置不可用')
-  charge(s,p,v.cost)
+   charge(s,p,v.cost,chosen)
   if(key.startsWith('boat'))s.boats[+key.at(-1)].crew.push(p)
   else if(key==='pirate')s.pirates.push(p)
   else s.jobs[key]=p
@@ -194,14 +197,20 @@ function settle(s){
     if(insurer)s.repairs+=moorage[k]
    }
  }
+ // Pause after distributing income. Resuming payment must never repeat the payouts.
+ if(insurer&&Math.min(credit(s,insurer),s.repairs)>s.cash[insurer])return go(s,'payInsurance',insurer)
+ return finishVoyage(s)
+}
+function finishVoyage(s,chosen){
+ const insurer=s.jobs.insure,docks=s.boats.filter(b=>b.dest==='dock')
  if(insurer&&s.repairs){
    const cost=Math.min(credit(s,insurer),s.repairs)
-   charge(s,insurer,cost);s.covered=s.repairs-cost
+   charge(s,insurer,cost,chosen);s.covered=s.repairs-cost
    s.gains[insurer]=(s.gains[insurer]??0)-cost
    note(s,insurer,`保险赔付 ${cost} 金${s.covered?'，公库补 '+s.covered+' 金':''}`)
  }
  for(const {cargo} of docks)s.prices[cargo]=prices[prices.indexOf(s.prices[cargo])+1]
- note(s,null,`到港 ${docks.length} 艘 · 送修 ${yards} 艘`)
+ note(s,null,`到港 ${docks.length} 艘 · 送修 ${s.boats.length-docks.length} 艘`)
  if(Math.max(...s.prices)>=finish){
    go(s,'end',null)
    s.results=s.seats.map(seat=>({seat,stock:s.hands[seat],score:net(s.cash[seat],s.debt[seat],s.hands[seat],s.prices)}))
@@ -217,8 +226,9 @@ export function makeDriver(d6=()=>randomInt(1,7),pickFirst=randomInt){
  },
  reduce(s,{seat:p,action:a}){
   ensure(s.seats.includes(p)&&s.phase!=='end','TURN','不是可操作的座位')
+  if(p===s.turn&&paymentDue(s))ensure(a.type==='pay','PAYMENT','请先选择抵押股票并完成付款')
   if(a.type==='loan'){
-   mortgage(s,p,1,a.cargo);return {}
+   mortgage(s,p,1,goods.map((_,k)=>Number(k===a.cargo)));return {}
   }
   if(a.type==='redeem'){
    ensure(s.debt[p]>0&&s.cash[p]>=repay,'DEBT','当前不能赎回')
@@ -228,13 +238,16 @@ export function makeDriver(d6=()=>randomInt(1,7),pickFirst=randomInt){
    s.mortgages[p][k]--;s.debt[p]--;s.cash[p]-=repay;note(s,p,'支付 '+repay+' 金赎回一股');return {}
   }
   ensure(p===s.turn,'TURN','请等候你的行动')
-  ensure(a.type===({auction:'bid',buy:'buy',plan:'plan',place:'place',roll:'roll',board:'board',pilot:'pilot',raid:'raid',ledger:'next'})[s.phase],'PHASE','当前阶段不能执行该动作')
+  ensure(a.type===({auction:'bid',payBid:'pay',payInsurance:'pay',buy:'buy',plan:'plan',place:'place',roll:'roll',board:'board',pilot:'pilot',raid:'raid',ledger:'next'})[s.phase],'PHASE','当前阶段不能执行该动作')
   s.turnId++
   switch(a.type){
    case 'bid':bid(s,p,a.amount);break
-   case 'buy':purchase(s,p,a.cargo);break
+   case 'pay':
+    if(s.phase==='payInsurance')return finishVoyage(s,a.collateral)??{}
+    charge(s,p,s.bid,a.collateral);go(s,'buy',p);break
+   case 'buy':purchase(s,p,a.cargo,a.collateral);break
    case 'plan':plan(s,p,a);break
-   case 'place':place(s,p,a.spot);break
+   case 'place':place(s,p,a.spot,a.collateral);break
    case 'roll':return roll(s,d6)??{}
    case 'board':board(s,p,a.lane);break
    case 'pilot':steer(s,p,a.moves);break

@@ -1,9 +1,19 @@
 // The room and practice host both supply the acting seat’s projection only.
-import {prices,payouts,advance,goods,routes,price,vacancies,canBoard,freight} from './market.js'
+import {prices,payouts,advance,goods,routes,price,vacancies,canBoard,freight,loansNeeded,paymentDue} from './market.js'
 export function think(s,r=Math.random){
  const p=s.turn,cash=s.cash[p],fav=k=>s.stock[k]*(1+prices[prices.indexOf(s.prices[k])+1]-s.prices[k])+r()
  const order=goods.map((_,i)=>[i,fav(i)]).sort((a,b)=>b[1]-a[1]).map(a=>a[0])
  switch(s.phase){
+  case 'payBid':
+  case 'payInsurance':{
+   let need=loansNeeded(s,p,paymentDue(s))
+   const collateral=s.stock.map((n,k)=>{
+    const take=Math.min(need,n-s.pledged[k])
+    need-=take
+    return take
+   })
+   return {type:'pay',collateral}
+  }
   case 'auction':return {type:'bid',amount:s.bid<Math.min(cash-5,2+Math.max(...s.stock))?s.bid+1:0}
   case 'buy':return {type:'buy',cargo:order.find(k=>s.bank[k]&&cash>=price(s,k)+advance&&s.prices[k]<prices.at(-1))??null}
   case 'plan':return {type:'plan',cargo:[order[1],order[0],order[2]],starts:[2,5,2]}

@@ -7,6 +7,8 @@ export const stockValue=(shares,prices)=>shares.reduce((total,count,i)=>total+co
 export const net=(cash,debt,shares,prices)=>cash+stockValue(shares,prices)-repay*debt
 export const price=(s,id)=>Math.max(minimumPrice,s.prices[id])
 export const credit=(s,p)=>s.cash[p]+(s.counts[p]-s.debt[p])*advance
+export const loansNeeded=(s,p,cost)=>Math.max(0,Math.ceil((cost-s.cash[p])/advance))
+export const paymentDue=s=>s.phase==='payBid'?s.bid:s.phase==='payInsurance'?Math.min(s.repairs,credit(s,s.turn)):0
 // A redeemed share can be pledged again. Only the interest reduces available credit.
 export const breaksBid=(s,p)=>s.phase==='auction'&&s.bidder===p&&credit(s,p)-repay+advance<s.bid
 export const freight=(s,i)=>goods[s.boats[i].cargo].purse
@@ -45,7 +47,7 @@ export function vacancies(s,p){
 export const canBoard=(s,i)=>s.boats[i].dest==='sea'&&s.boats[i].pos===routes[i].line&&s.boats[i].crew.length<capacity(s.boats[i])
 export const hazard=(s,i)=>s.boats[i].dest==='sea'&&s.boats[i].pos===routes[i].line
 export const inc=(n)=>n>0?'+'+n:String(n)
-export const phases={auction:'竞拍港务长',buy:'购入股份',plan:'装货排船',place:'派遣帮手',roll:'掷骰行船',board:'海盗登船',pilot:'领航调船',raid:'决定被劫船去向',ledger:'本航结算',end:'最终结算'}
+export const phases={auction:'竞拍港务长',payBid:'支付竞拍款',payInsurance:'支付保险赔款',buy:'购入股份',plan:'装货排船',place:'派遣帮手',roll:'掷骰行船',board:'海盗登船',pilot:'领航调船',raid:'决定被劫船去向',ledger:'本航结算',end:'最终结算'}
 export const totalRounds=s=>s.seats.length===3?4:3
 export function legalMoves(s,moves){
  return moves.length===3&&moves.every((d,i)=>Number.isInteger(d)&&(!d||(s.boats[i].dest==='sea'&&s.boats[i].pos+d>=0&&s.boats[i].pos+d<=routes[i].line+1)))&&moves.reduce((n,d)=>n+Math.abs(d),0)<=s.pilot

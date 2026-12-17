@@ -5,7 +5,8 @@ import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 import {mkdirSync} from 'node:fs'
 import {once} from 'node:events'
-const out='output/playwright/1.8.0',root='http://127.0.0.1:30483/'
+import manifest from '../game.json' with {type:'json'}
+const out='output/playwright/'+manifest.version,root='http://127.0.0.1:30483/'
 mkdirSync(out,{recursive:true})
 const srv=spawn(process.execPath,['preview.js'],{windowsHide:true,env:{...process.env,LOCAL_ONLY:'1',PORT:'30483'},stdio:['ignore','pipe','inherit']})
 let browser,errors=[],pages=[]
@@ -32,6 +33,11 @@ async function auctionOrder(seats){
  return [...seats.slice(i),...seats.slice(0,i)]
 }
 const financeButton=(p,cmd)=>frame(p).locator('[data-cmd^="'+cmd+':"]:enabled').first()
+async function checkShares(p,seat,total,pledged=0){
+ const counter=button(p,'user:'+seat).getByRole('img',{name:`持股 ${total} 股，其中抵押 ${pledged} 股`,exact:true})
+ await counter.waitFor()
+ assert.equal(await counter.textContent(),total+'股'+(pledged?'押'+pledged:''))
+}
 async function layout(){
  const p=await add(390,844,root)
  await p.fill('#nick','翻山越海的小船长')
@@ -41,6 +47,8 @@ async function layout(){
   await p.locator('.people>div').nth(i-1).waitFor()
  }
  await click(p,'start');await until(p,'auction');await ready(p)
+ await act(p,'wallet');await financeButton(p,'loan').click()
+ await checkShares(p,1,opening.handSize,1)
  for(const [width,height] of [[320,640],[360,740],[390,844],[430,932],[768,1024],[667,375],[844,390],[1024,768],[1366,768],[1920,1080]]){
    await p.setViewportSize({width,height});await p.waitForTimeout(220)
    if(await button(p,'tab:berths').isVisible())await act(p,'tab:berths')
@@ -57,6 +65,14 @@ async function layout(){
      })
      const box=k=>el.querySelector(k).getBoundingClientRect()
      const cut=[...el.querySelectorAll('.wharf,.slips .post,.berth-head span,.roles .post,.manifest,.stock,.crew,.person .money')].filter(node=>node.clientWidth&&node.scrollWidth>node.clientWidth+2).map(n=>n.className)
+     for(const player of el.querySelectorAll('.person')){
+       const cell=player.getBoundingClientRect(),text=player.querySelector('.persontext').getBoundingClientRect()
+       for(const item of player.querySelectorAll('.funds .money,.share-count')){
+         const r=item.getBoundingClientRect()
+         const bounds=getComputedStyle(item).position==='absolute'?cell:text
+         if(!r.width||r.left<bounds.left-1||r.right>bounds.right+1||r.top<cell.top-1||r.bottom>cell.bottom+1)cut.push(item.className)
+       }
+     }
      const headings=[...el.querySelectorAll('.berth-head span')].map(n=>n.innerText)
      const aligned=[...el.querySelectorAll('.berth-head span')].every((h,i)=>{
        const x=h.getBoundingClientRect().left
@@ -98,11 +114,15 @@ async function full(){
  await shot(p,'match-auction');await shot(b,'mobile-auction');await shot(d,'spectator')
  assert.equal(await button(d,'offer').count(),0)
  assert(!((await frame(d).locator('#stocks').innerText()).includes('我的')))
+ assert.deepEqual(await frame(p).locator('.reserves').evaluateAll(nodes=>nodes.map(n=>n.children.length)),[4,4,4])
+ for(const seat of [1,2,3])await checkShares(d,seat,opening.handSize)
  await act(first,'bid:+')
  await act(b,'wallet');await financeButton(b,'loan').click()
  await frame(b).locator('#stocks').getByText('抵押 1 股').waitFor({state:'attached'})
+ await Promise.all([p,b,d].map(q=>checkShares(q,2,opening.handSize,1)))
  await act(b,'wallet');await financeButton(b,'redeem').click()
  await frame(b).locator('#stocks').getByText('抵押 0 股').waitFor({state:'attached'})
+ await checkShares(d,2,opening.handSize)
  // Wait for the bidder's own SDK window to catch up with the other seat's redemption.
  await frame(first).locator('#players .person').nth(1).getByText(String(opening.cash+advance-repay)).waitFor()
  assert.equal(await frame(first).locator('.stepper b').innerText(),'2')
@@ -112,6 +132,7 @@ async function full(){
  await until(b,'buy');await shot(b,'mobile-buy')
  await act(b,'buy:0');await act(b,'purchase')
  await until(b,'plan');await shot(b,'mobile-plan')
+ await Promise.all([p,b,d].map(q=>checkShares(q,2,opening.handSize+1)))
  await act(b,'lane:2')
  await act(b,'start:0:+');assert(await button(b,'plan').isDisabled())
  await act(c,'wallet');await financeButton(c,'loan').click()
@@ -119,6 +140,7 @@ async function full(){
  assert.equal(await frame(b).locator('.lane .stepper b').first().innerText(),'4')
  await act(b,'start:1:-');await act(b,'plan')
  await until(b,'place');await shot(b,'mobile-place');await until(p,'place');await shot(p,'match-place')
+ await frame(p).locator('#players').screenshot({path:out+'/players.png'})
  assert.equal(await frame(b).locator('.crew .seat-fee').count(),[0,1,3].reduce((n,i)=>n+goods[i].fees.length,0))
  assert.equal(await frame(b).locator('.crew-rounds i.current').count(),1)
  assert.equal(await frame(d).locator('.certs').count(),0)
@@ -127,6 +149,7 @@ async function full(){
  await ready(c);await act(c,'job:pilot1');await act(c,'send')
  await ready(p);await act(p,'job:pirate');await act(p,'send')
  await ready(b);await b.reload();await ready(b);await shot(b,"mobile-second")
+ await checkShares(b,2,opening.handSize+1);await checkShares(b,3,opening.handSize,1)
  await act(b,'job:dock1')
  assert.match(await frame(b).locator('#action').innerText(),/至少 2 艘到港/)
  assert((await frame(b).locator('#action').innerText()).includes('净赚 '+(moorage[1]-berthFee[1])+' 金'))
@@ -301,6 +324,50 @@ async function pieces(four=false){
  console.log(stem+' OK')
 }
 
+const selectShare=p=>frame(p).locator('[data-cmd^="pledge:"][data-cmd$=":+"]:enabled').last().click()
+async function finance(){
+ const a=await add(1366,820,root)
+ await a.fill('#nick','阿林');await click(a,'create');await click(a,'invite')
+ const link=await a.inputValue('#link')
+ await click(a,'hide')
+ const seats=[a]
+ for(const name of ['南星','云帆']){
+  const p=await add(390,844,link)
+  await p.fill('#nick',name);await click(p,'join');seats.push(p)
+  await a.locator('.people>div').nth(seats.length-1).waitFor()
+ }
+ await click(a,'start')
+ const [p,b,c]=await auctionOrder(seats),seat=seats.indexOf(p)+1
+ await p.setViewportSize({width:320,height:640})
+ await ready(p)
+ await frame(p).locator('#action').evaluate(el=>{
+  for(let n=1;n<30;n++)el.querySelector('[data-cmd="bid:+"]').click()
+ })
+ await act(p,'offer')
+ for(const q of [b,c]){await ready(q);await act(q,'pass')}
+ await until(p,'buy');await act(p,'buy:0');await act(p,'purchase')
+ assert(await button(p,'confirmPay').isDisabled())
+ await selectShare(p);await shot(p,'pledge-buy')
+ assert(await frame(p).locator('#modal').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+ await act(p,'close');await checkShares(p,seat,2)
+ await act(p,'purchase');assert(await button(p,'confirmPay').isDisabled())
+ await selectShare(p);await act(p,'confirmPay')
+ await until(p,'plan');await checkShares(b,seat,3,1)
+ await act(p,'plan');await until(p,'place')
+ await act(p,'tab:roles');await act(p,'job:pirate');await act(p,'send')
+ for(const q of [b,c]){
+  await ready(q);await act(q,'stop')
+  await frame(q).getByText(/剩下的 4 个帮手/).waitFor()
+  await act(q,'send')
+ }
+ await ready(p);await act(p,'tab:berths');await act(p,'job:dock0');await act(p,'send')
+ await selectShare(p);await shot(p,'pledge-place')
+ await act(p,'close');await checkShares(p,seat,3,1)
+ await act(p,'send');await selectShare(p);await act(p,'confirmPay')
+ await until(p,'roll');await checkShares(c,seat,3,2)
+ assert.equal(Number(await button(p,'user:'+seat).locator('.funds .money').textContent()),10)
+ console.log('buy, place, cancel, choose collateral and pass OK')
+}
 async function auction(){
  const host=await add(1366,820,root)
  await host.fill('#nick','白帆');await click(host,'create')
@@ -326,6 +393,9 @@ async function auction(){
  })
  assert.equal(await frame(mobile).locator('.stepper b').innerText(),'54')
  await act(mobile,'offer')
+ await shot(mobile,'bid-confirm')
+ await act(mobile,'close');await checkShares(mobile,2,2,1)
+ await act(mobile,'offer');await act(mobile,'confirmPay')
  await ready(host)
  await mobile.reload();await until(mobile,'auction')
  await act(mobile,'wallet')
@@ -333,7 +403,12 @@ async function auction(){
  await shot(mobile,'reserved')
  await frame(mobile).getByText(/需要保留 54 金/).waitFor()
  await act(mobile,'close')
- await act(host,'pass');await until(mobile,'buy');await ready(mobile)
+ await act(host,'pass');await until(mobile,'payBid');await checkShares(host,2,2,1)
+ await selectShare(mobile);await mobile.reload();await until(mobile,'payBid')
+ assert(await button(mobile,'confirmPay').isDisabled())
+ await act(mobile,'close');await act(mobile,'pay');await selectShare(mobile)
+ await shot(mobile,'bid-payment');await act(mobile,'confirmPay')
+ await until(mobile,'buy');await ready(mobile)
  await frame(mobile).locator('#players .person').nth(1).getByText('0',{exact:true}).waitFor()
  await frame(mobile).locator('#stocks').getByText('抵押 2 股').waitFor({state:'attached'})
  await act(mobile,'skipBuy');await until(host,'plan')
@@ -353,6 +428,7 @@ try{
  await once(srv.stdout,'data')
  browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server']})
  if(process.argv.includes('--auction'))await auction()
+ else if(process.argv.includes('--finance'))await finance()
  else if(process.argv.includes('--layout'))await layout()
  else if(process.argv.includes('--pieces'))await pieces()
  else if(process.argv.includes('--four'))await pieces(true)

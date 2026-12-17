@@ -2,7 +2,7 @@ import {destinations,thresholds,berthInfo,berthChoice,berthHelp} from './berths.
 import {ic,safe,avatar} from './shared.js'
 import {instructions} from './play-guide.js'
 import {asset} from './sdk/resources.js'
-import {prices,finish,minimumPrice,goods,routes,positions,phases,credit,breaksBid,advance,repay,price,freight,vacancies,canBoard,legalMoves,inc,stockValue,totalRounds,arrived} from './market.js'
+import {prices,finish,minimumPrice,goods,routes,positions,phases,credit,breaksBid,advance,repay,price,freight,vacancies,canBoard,legalMoves,inc,stockValue,totalRounds,arrived,loansNeeded,paymentDue} from './market.js'
 
 const $=id=>document.getElementById(id)
 // Small counters are pictorial. Prices stay readable at a glance, including in the account dialog.
@@ -26,7 +26,7 @@ function glyphKey(){
  </details>`
 }
 const btn=(cmd,body,cls='plain',disabled=false,title='')=>`<button type="button" data-cmd="${cmd}" class="${cls}" ${disabled?'disabled':''} ${title?`title="${title}" aria-label="${title}"`:''}>${body}</button>`
-const stepper=(cmd,val,lo,hi)=>`<div class="stepper">${btn(cmd+':-',ic('minus'),'plain',lo,'减少')}<b>${val}</b>${btn(cmd+':+',ic('plus'),'plain',hi,'增加')}</div>`
+const stepper=(cmd,val,lo,hi,label='')=>`<div class="stepper">${btn(cmd+':-',ic('minus'),'plain',lo,'减少'+label)}<b>${val}</b>${btn(cmd+':+',ic('plus'),'plain',hi,'增加'+label)}</div>`
 const motion=()=>!matchMedia('(prefers-reduced-motion: reduce)').matches
 const paint=(id,html)=>{if($(id)._content!==html){$(id).innerHTML=html;$(id)._content=html}}
 const art=i=>`<span class="cargo-art g${i}" aria-hidden="true"></span>`
@@ -57,6 +57,7 @@ function cube(n){
 export function mount(submit,back){
  let shelf='market',v,s,me,active,locked,online,selected='',amount,starts,loads,moves,open='',timer,sound=true,unlocked=false,allowed=[]
  const dlg=$('modal')
+ let payment=null
  const findPlayer=p=>v.players.find(a=>a.seat===p)
  const name=p=>safe(findPlayer(p)?.name??'港务处')
  const pawn=p=>{
@@ -75,7 +76,7 @@ export function mount(submit,back){
  const trade=k=>goods[k].name
  const shipName=i=>trade(s.boats[i].cargo)
  const available=()=>credit(s,me)
- const manage=()=>me!==null&&v.canAct&&v.status==='active'&&!locked&&online
+ const manage=()=>me!==null&&v.canAct&&v.status==='active'&&!locked&&online&&!(s.turn===me&&paymentDue(s))
  const plan=()=>s.phase==='plan'&&s.turn===me
  function sounds(key){
   if(!sound||!unlocked)return
@@ -87,14 +88,42 @@ export function mount(submit,back){
  }
  function borrow(cost){
   if(me===null||cost<=s.cash[me])return ''
-  const n=Math.ceil((cost-s.cash[me])/advance)
-  return `<small class="warn">将抵押 ${n} 股，借入 ${advance*n} 金。</small>`
+  return `<small class="warn">${s.phase==='auction'?'中标后':''}需自选抵押 ${loansNeeded(s,me,cost)} 股。</small>`
+ }
+ function requestPayment(action,cost,label){
+  if(cost<=s.cash[me])return submit(action)
+  payment={action,cost,label,chosen:goods.map(()=>0)}
+  dialog('payment')
+ }
+ function paymentForm(){
+  const {action,cost,label,chosen}=payment
+  const need=loansNeeded(s,me,cost),cash=s.cash[me]
+  const info=`${label} ${cost} 金，现有 ${cash} 金，还差 <b>${cost-cash}&nbsp;金</b>。`
+  const cancel=btn('close','取消','outline')
+  if(action.type==='bid')return `<h2>现金不足，继续出价？</h2><p>${info}</p>
+   <p>若以此价中标，你必须付款。按当前现金，届时需自选 ${need} 股抵押。未中标不借款。</p>
+   <div class="cta">${cancel}${btn('confirmPay','确认出价','gold')}</div>`
+  const count=chosen.reduce((sum,n)=>sum+n,0)
+  const rows=chosen.map((n,k)=>{
+   const free=s.stock[k]-s.pledged[k]
+   if(!free)return ''
+   return `<div class="collateral"><span><b>${title(k)}</b>　可押 ${free} 股</span>
+    ${stepper('pledge:'+k,n,!n,n>=free||count>=need,trade(k)+'抵押股数')}</div>`
+  }).join('')
+  const covered=s.phase==='payInsurance'&&s.repairs>cost?`赔款共 ${s.repairs} 金，公库补 ${s.repairs-cost} 金。`:''
+  const required=action.type==='pay'
+  return `<h2>${required?'选择抵押股票':'抵押股票并付款？'}</h2><p>${covered}${info}</p>
+   <p>抵押 ${need} 股可借 ${need*advance} 金，付款后剩 ${cash+need*advance-cost} 金。每股赎回需 ${repay} 金。</p>
+   ${rows}<p aria-live="polite">已选 <b>${count} / ${need}</b> 股</p>
+   <div class="cta">${required?'':cancel}${btn('confirmPay','确认抵押并付款','gold',count!==need)}</div>`
  }
  function dialog(key){
   open=key
+  if(key!=='payment')payment=null
   if(!open){dlg.close();return}
   let body
-  if(key==='guide')body=instructions.replace('</article>',glyphKey()+'</article>')
+  if(key==='payment')body=paymentForm()
+  else if(key==='guide')body=instructions.replace('</article>',glyphKey()+'</article>')
   else if(key==='berths')body=berthHelp
   else if(key==='log')body=`<h2>航行记录</h2><div class="log">${s.log.slice().reverse().map(e=>`<p>${e.seat?'<b>'+name(e.seat)+'</b>':''}${safe(e.text)}</p>`).join('')}</div>`
   else if(key==='stock')body=`<h2>商会持股</h2>${me?`<div class="wallet-line"><span>现金 ${money(s.cash[me])}</span><span>可再借 ${money(available()-s.cash[me])}</span><span>欠款 ${money(s.debt[me]*repay)}</span></div>`:''}${account()}${finance()}`
@@ -119,7 +148,7 @@ export function mount(submit,back){
   dlg.innerHTML=btn('close',ic('x'),'close',false,'关闭')+body
   if(!dlg.open){dlg.showModal();dlg.scrollTop=0}
  }
- dlg.oncancel=()=>open=''
+ dlg.oncancel=()=>{open='';payment=null}
  function header(){
   const dice=s.dice.length
   return `<div class="nav brand">${btn('back',ic('arrow-left'),'plain',false,'返回房间')}<b>${ic('steering-wheel')}千帆港</b></div>
@@ -129,8 +158,11 @@ export function mount(submit,back){
  function people(){
   return v.players.map(p=>{
    const i=p.seat,cap=i===s.captain
+   const total=s.counts[i],pledged=s.debt[i]
+   const summary=`持股 ${total} 股，其中抵押 ${pledged} 股`
+   const shares=`<span class="share-count" role="img" aria-label="${summary}" title="${summary}">${total}股${pledged?`<span>押${pledged}</span>`:''}</span>`
    const tag=['ledger','end'].includes(s.phase)?'':s.pass.includes(i)?(s.phase==='auction'?'退出':'停派'):s.bidder===i&&s.phase==='auction'?money(s.bid):cap?'港务长':''
-   return btn('user:'+i,`<span class="portrait">${avatar(p.avatar)}${pawn(i)}${cap?ic('crown'):''}</span><span class="persontext"><b>${name(i)}${me===i?'<em>我</em>':''}</b>${money(s.cash[i])}</span>
+   return btn('user:'+i,`<span class="portrait">${avatar(p.avatar)}${pawn(i)}${cap?ic('crown'):''}</span><span class="persontext"><b>${name(i)}${me===i?'<em>我</em>':''}</b><span class="funds">${money(s.cash[i])}${shares}</span></span>
     ${reserves(i)}<span class="badge ${cap?'cap':''}">${tag|| (i===s.turn?'行动中':'')}</span>`,'person'+(i===s.turn?' now':'')+(me===i?' self':''))
   }).join('')
  }
@@ -169,6 +201,7 @@ export function mount(submit,back){
  }
  function finance(){
   if(!me)return '<p>每位玩家只能查看自己抵押的股票种类。</p>'
+  if(s.turn===me&&paymentDue(s))return '<p>请先选择抵押股票并完成付款。</p>'+btn('pay','选择抵押股票','gold',!active)
   const reserved=breaksBid(s,me)
   const rows=s.stock.map((n,k)=>{
    if(!n)return ''
@@ -292,12 +325,16 @@ export function mount(submit,back){
   if(phase==='end'||phase==='ledger'){
     return `${settlement()}<div class="cta">${btn('ledger','明细','outline')}${phase==='end'?btn('back','返回房间','gold'):active?btn('next','下一航 '+ic('arrow-right'),'gold'):`<small>${prompt}</small>`}</div>`
   }
-  const sym=({auction:'gavel',buy:'trending-up',plan:'ship',place:'users',roll:'dice',board:'skull',pilot:'steering-wheel',raid:'skull'})[phase]
+  const sym=({auction:'gavel',payBid:'gavel',payInsurance:'shield-check',buy:'trending-up',plan:'ship',place:'users',roll:'dice',board:'skull',pilot:'steering-wheel',raid:'skull'})[phase]
   const small=`<div class="caption"><strong>${ic(sym)}${phases[phase]+suffix}</strong><em>${prompt}</em></div>`
   if(phase==='auction'){
     const offer=s.bidder?`${name(s.bidder)} 领先，已出 ${s.bid} 金。`:`若全员退出，${s.first} 号位免费${s.round===1?'就任':'留任'}。`
     detail=offer+(active&&amount<=available()?borrow(amount):'')
     if(active)buttons=btn('pass','退出竞拍','outline')+(amount<=available()?stepper('bid',amount,amount<=s.bid+1,amount>=available())+btn('offer','出价','gold'):'')
+  }
+  if(paymentDue(s)){
+    detail=active?`需付 ${paymentDue(s)} 金，请选择抵押 ${loansNeeded(s,me,paymentDue(s))} 股后付款。`:`等待${name(s.turn)}选择抵押股票并付款。`
+    if(active)buttons=btn('pay','选择抵押股票','gold')
   }
   if(phase==='buy'){
    const k=selected?+selected.at(-1):-1
@@ -315,7 +352,7 @@ export function mount(submit,back){
      if(a.relief)detail='<b>'+a.name+'</b> · 救济登船，付完余款 '+a.cost+' 金。到港后照常分账。'
      buttons=btn('undo','取消','outline')+btn('send',a.pay?'付 '+a.cost+' 金派人':a.cost<0?'领取 '+prize(-a.cost):(a.relief?'救济登船 ':'派人 ')+money(a.cost),'gold')
     }else if(selected==='pass'){
-     detail='停派后，本航剩余的帮手都不能再上场。'
+     detail=`你剩下的 ${totalRounds(s)-s.placement+1} 个帮手本航都不再上场。已派的照常结算，其他玩家仍可派人。`
      buttons=btn('undo','取消','outline')+btn('send','确认停派','gold')
     }else{
      detail='从港务长开始，每人依次派一位帮手。'
@@ -353,7 +390,7 @@ export function mount(submit,back){
   return `${small}<p>${detail}</p>${auction}<div class="cta">${buttons}</div>${list}`
  }
  function draw(view,pending,connected){
-   const before=s,previousMatch=v?.matchId,changed=!v||v.window!==view.window||v.matchId!==view.matchId
+   const before=s,wasActive=active,previousMatch=v?.matchId,changed=!v||v.window!==view.window||v.matchId!==view.matchId
    v=view;s=v.data;me=v.me.seat;locked=pending;online=connected
    active=!!(v.canAct&&v.status==='active'&&s.turn===me&&me!==null&&!pending&&online)
    allowed=active&&s.phase==='place'?vacancies(s,me):[]
@@ -403,7 +440,9 @@ export function mount(submit,back){
       if(rolled)for(const el of document.querySelectorAll('.die'))el.animate([{transform:'rotate(-245deg) scale(1.5)'},{transform:'none'}],{duration:480})
      }
    }
-   if(open&&open!=='guide')dialog(open)
+   if(payment&&(!active||changed&&(!financeOnly||before.cash[me]!==s.cash[me])))dialog('')
+   if(active&&paymentDue(s)&&(!wasActive||changed&&!financeOnly))requestPayment({type:'pay'},paymentDue(s),phases[s.phase])
+   else if(open&&open!=='guide')dialog(open)
  }
  function click(k){
   unlocked=true
@@ -431,16 +470,36 @@ export function mount(submit,back){
   }
   if(manage()&&(cmd==='redeem'||cmd==='loan')){dialog('');return submit({type:cmd,cargo:id})}
   if(!active)return
+  if(cmd==='pay')return requestPayment({type:'pay'},paymentDue(s),phases[s.phase])
+  if(cmd==='pledge'&&payment){
+   payment.chosen[id]+=d
+   return dialog('payment')
+  }
+  if(cmd==='confirmPay'&&payment){
+   const {action,chosen}=payment
+   dialog('')
+   return submit(action.type==='bid'?action:{...action,collateral:chosen})
+  }
   if(cmd==='bid')amount+=arg==='+'?1:-1
-  if(cmd==='pass'||cmd==='offer')return submit({type:'bid',amount:cmd==='pass'?0:amount})
+  if(cmd==='pass')return submit({type:'bid',amount:0})
+  if(cmd==='offer')return requestPayment({type:'bid',amount},amount,'出价')
   if(cmd==='buy')selected='buy'+arg
-  if(cmd==='skipBuy'||cmd==='purchase')return submit({type:'buy',cargo:cmd==='skipBuy'?null:+selected.at(-1)})
+  if(cmd==='skipBuy')return submit({type:'buy',cargo:null})
+  if(cmd==='purchase'){
+   const cargo=+selected.at(-1)
+   return requestPayment({type:'buy',cargo},price(s,cargo),'买入 1 股'+trade(cargo)+'需付')
+  }
   if(cmd==='start')starts[id]+=d
   if(cmd==='restore'){loads=[0,1,2,3];starts=[3,3,3]}
   if(cmd==='plan')return submit({type:'plan',cargo:loads.slice(0,3),starts})
   if(cmd==='stop')selected='pass'
   if(cmd==='undo')selected=''
-  if(cmd==='send')return submit({type:'place',spot:selected})
+  if(cmd==='send'){
+   const a=currentVacancy()
+   if(selected==='pass')return submit({type:'place',spot:'pass'})
+   if(a)return requestPayment({type:'place',spot:selected},a.cost,'派往'+a.name+'需付')
+   return
+  }
   if(cmd==='roll'||cmd==='next')return submit({type:cmd})
   if(cmd==='stay'||cmd==='board')return submit({type:'board',lane:cmd==='stay'?null:id})
   if(cmd==='move')moves[id]+=d

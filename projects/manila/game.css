@@ -48,6 +48,10 @@ svg{width:19px;height:19px}
 .person.now{background:linear-gradient(90deg,#ffe5a824,#e5ad5217);box-shadow:inset 0 -3px #ffd17b,inset 0 0 0 1px #ffdc805c}
 .person:hover{background-color:#ffffff0c}
 .persontext{display:flex;flex-direction:column;align-items:start;max-width:52%;overflow:hidden}
+.funds,.share-count{display:flex;align-items:center;gap:6px}
+.funds{max-width:100%;flex-wrap:wrap;gap:0 9px}
+.share-count{color:#b4ede2;font-size:13px;font-weight:600;line-height:1.3}
+.share-count span{color:#ffbd98}
 .person b,.tally b,.caption em,.sea-info span,.badge{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:100%}
 .person em{font-size:11px;color:#96dfd8;margin-left:6px}
 .portrait{position:relative;flex-shrink:0}
@@ -520,6 +524,23 @@ dialog .book{margin-top:13px}
 .reserves .pawn+.pawn{margin-left:-3px}
 @media(max-width:1050px),(max-height:610px){.reserves{display:none}.portrait .pawn{height:17px;right:-6px}}
 @media(max-width:1300px){#players:has(.person:nth-child(5)) .reserves{display:none}}
+.person{container-type:inline-size}
+@container (max-width:310px){
+ .persontext{min-width:52px;line-height:1.2}
+ .reserves{padding-inline:4px;gap:2px}
+ .reserves>*{height:16px}
+ .share-count{font-size:12px;gap:4px}
+}
+@container (max-width:170px){
+ .persontext{min-width:0;line-height:1.1}
+ .funds{flex-direction:column;align-items:start}
+ .share-count{font-size:11px;gap:3px;line-height:1.1}
+}
+@container (max-width:85px){
+ .persontext,.portrait{margin-bottom:13px}
+ .persontext{overflow:visible}
+ .share-count{position:absolute;left:50%;top:calc(50% + 7px);transform:translateX(-50%)}
+}
 .g0{--cargo:#a63121;--xy:left top;--tone:#f1bca8;--enamel:#c93924}
 .g1{--cargo:#295f69;--xy:right top;--tone:#bde2e0;--enamel:#16838d}
 .g2{--cargo:#234985;--xy:left bottom;--tone:#c1d2f5;--enamel:#2f56b4}
