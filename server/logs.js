@@ -138,6 +138,16 @@ export function querySignedLogs(
   return { ...result, serverTime: now }
 }
 
+const INVITE_FRAGMENT = /#invite\/[A-Za-z0-9_-]+/g
+function redactInviteTokens(text) {
+  return typeof text === 'string' ? text.replace(INVITE_FRAGMENT, '#invite/[REDACTED]') : text
+}
+function safeRoute(route) {
+  if (typeof route !== 'string') return undefined
+  const stripped = route.split(/[?#]/)[0].trim().slice(0, 120)
+  return stripped || undefined
+}
+
 export function ingestClientLog(
   db,
   logger,
@@ -188,6 +198,7 @@ export function ingestClientLog(
   }
 
   const allowInfo = isInfoAllowed(db, game, clientLevel, now)
+  const route = safeRoute(input.route)
   let accepted = 0
   let dropped = 0
   for (const item of input.entries) {
@@ -205,12 +216,12 @@ export function ingestClientLog(
       userId: user,
       reqId,
       code: item.code,
-      msg: item.message,
+      msg: redactInviteTokens(item.message),
       meta: {
         clientSource: input.source,
-        ...(input.route ? { route: input.route } : {}),
+        ...(route ? { route } : {}),
         ...(item.event ? { clientEvent: item.event } : {}),
-        ...(item.stack ? { stack: item.stack } : {}),
+        ...(item.stack ? { stack: redactInviteTokens(item.stack) } : {}),
         ...(item.detail ? { detail: item.detail } : {}),
       },
     })

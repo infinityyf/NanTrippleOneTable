@@ -400,6 +400,25 @@ test('分层 Ed25519 远程拉取、跨游戏隔离、客户端上报、动态 i
   })
   assert.equal(spoof.status, 403)
 
+  // Host route containing #invite/<token> must strip hash/query and redact invite tokens
+  const secretInvite = 'SecretInviteToken12345678901234567890123456'
+  const hostReport = await alice('logs/client', {
+    source: 'host',
+    route: '/#invite/' + secretInvite,
+    entries: [
+      {
+        level: 'error',
+        kind: 'error',
+        message: 'crash at /#invite/' + secretInvite,
+        stack: 'at https://play.example.com/#invite/' + secretInvite,
+      },
+    ],
+  })
+  assert.equal(hostReport.status, 200)
+  const hostLogs = app.logger.query({ categories: ['client'], limit: 20 }).entries
+  assert.equal(JSON.stringify(hostLogs).includes(secretInvite), false, '邀请令牌绝不可落盘到日志')
+  assert.ok(hostLogs.some((e) => e.meta?.route === '/' && e.msg?.includes('#invite/[REDACTED]')))
+
   // Alice sends warn + info before info override: warn accepted, info dropped
   const c1 = await alice('logs/client', {
     source: 'game',

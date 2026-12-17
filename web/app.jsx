@@ -1235,7 +1235,7 @@ const matchId = location.pathname.split('/play/')[1]
       {
         source: 'host',
         ...(matchId ? { matchId } : {}),
-        route: (location.pathname + location.hash).slice(0, 120),
+        route: (matchId ? '/play' : location.pathname).slice(0, 120),
         entries: [
           {
             level: 'error',
