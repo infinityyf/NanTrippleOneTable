@@ -1,0 +1,146 @@
+async (page) => {
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.setDefaultTimeout(3000)
+  const assert = (ok, msg) => {
+    if (!ok) throw Error(msg)
+  }
+  const url = 'http://127.0.0.1:22147/'
+  await page.goto(url)
+  const loc = (root, key) => root.locator('#' + key)
+  async function tap(root, i, flip = false, dragTo = null) {
+    const box = await loc(root, 'board').boundingBox()
+    const xy = (i) => {
+      const cell = flip ? 63 - i : i
+      return [
+        box.x + (box.width * (94 + (cell % 8) * 100)) / 888,
+        box.y + (box.height * (94 + Math.floor(cell / 8) * 100)) / 888,
+      ]
+    }
+    await page.mouse.move(...xy(i))
+    await page.mouse.down()
+    if (dragTo !== null) await page.mouse.move(...xy(dragTo), { steps: 9 })
+    await page.mouse.up()
+  }
+  const step = async (root, n) =>
+    root
+      .locator('#step')
+      .getByText(n + ' / ' + n, { exact: true })
+      .waitFor({ state: 'attached' })
+  async function say(root, msg) {
+    const input = root.getByRole('textbox', { name: '聊天内容' })
+    await input.fill(msg)
+    await input.press('Enter')
+    await root.locator('#messages').getByText(msg, { exact: false }).waitFor()
+  }
+  const [from, to, reply, target] = [52, 36, 12, 28]
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await tap(page, from)
+  await say(page, '请多指教 <img>')
+  assert((await page.locator('#messages img').count()) === 0, '消息必须为文本')
+  await tap(page, to)
+  await step(page, 2)
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: 'output/playwright/play.png' })
+  await loc(page, 'undo').click()
+  await step(page, 0)
+  await loc(page, 'hint').click()
+  await loc(page, 'flip').click()
+  await tap(page, from, true, to)
+  await step(page, 2)
+  await loc(page, 'new').click()
+  await page.getByRole('button', { name: '同屏双人' }).click()
+  await page.getByRole('button', { name: '开始对局' }).click()
+  await step(page, 0)
+  await tap(page, from, false, to)
+  await tap(page, reply, false, target)
+  await step(page, 2)
+  await page.getByRole('button', { name: '上一步' }).click()
+  assert((await loc(page, 'mode').textContent()) === '棋谱回看', '回看失败')
+  await page.getByRole('button', { name: '回到当前' }).click()
+  await loc(page, 'resign').click()
+  await page.getByRole('button', { name: '确认认输' }).click()
+  await page.getByRole('button', { name: '再来一局' }).click()
+  await step(page, 0)
+  const sizes = [
+    [320, 568],
+    [360, 640],
+    [390, 844],
+    [412, 915],
+    [568, 320],
+    [667, 375],
+    [844, 390],
+    [760, 540],
+    [768, 1024],
+    [800, 750],
+    [856, 690],
+    [1024, 768],
+    [1280, 720],
+    [1440, 900],
+    [1920, 1080],
+  ]
+  let overlaps = []
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height })
+    const boxes = await page.evaluate(() => {
+      const rect = (key) => document.querySelector(key).getBoundingClientRect()
+      const board = rect('#board')
+      const bad = []
+      for (const key of ['.chat', '.people', '.actions', 'nav', '#speak', '#messages']) {
+        const b = rect(key)
+        if (
+          !b.width ||
+          b.height < 10 ||
+          b.bottom > innerHeight + 1 ||
+          b.top < 0 ||
+          b.x < 0 ||
+          b.right > innerWidth + 1
+        )
+          bad.push(key + ' outside')
+        if (board.x < b.right && board.right > b.x && board.y < b.bottom && board.bottom > b.y)
+          bad.push(key + ' overlap')
+      }
+      return bad
+    })
+    if (boxes.length) overlaps.push([width, height, boxes])
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await tap(page, from, false, to)
+  await step(page, 1)
+  await say(page, '轮到我啦')
+  await page.waitForTimeout(260)
+  await page.screenshot({ path: 'output/playwright/phone-play.png' })
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto(url + 'lab')
+  const frame = page.frameLocator('iframe')
+  await loc(frame, 'board').waitFor()
+  const swap = async (i) => {
+    await page.locator('select').first().selectOption(String(i))
+    await page.waitForTimeout(130)
+  }
+  await page.locator('#reset').click()
+  await page.waitForTimeout(140)
+  await swap(2)
+  await say(frame, '第二席发言')
+  await swap(1)
+  await tap(frame, from)
+  await say(frame, '第一席回应')
+  await tap(frame, to)
+  await step(frame, 1)
+  await swap(-1)
+  assert(await frame.locator('#speak input').isDisabled(), '旁观者发言')
+  assert(await frame.locator('#resign').isDisabled(), '旁观者认输')
+  await swap(2)
+  await tap(frame, reply, true, target)
+  await step(frame, 2)
+  await page.reload()
+  await step(frame, 2)
+  await frame.getByText('第二席发言', { exact: false }).waitFor()
+  await loc(frame, 'resign').click()
+  await frame.getByRole('button', { name: '确认认输' }).click()
+  await frame.getByRole('button', { name: '返回房间' }).last().waitFor()
+  await frame.getByRole('heading', { name: '黑方胜' }).waitFor()
+  assert(!overlaps.length, JSON.stringify(overlaps))
+  assert(!errors.length, errors.join(','))
+  return { overlaps, errors, offline: 'passed', sdk: 'passed' }
+}

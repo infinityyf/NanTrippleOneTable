@@ -1,0 +1,9 @@
+{
+  "id": "chess",
+  "version": "1.0.1",
+  "name": "国际象棋",
+  "description": "月下古堡，黑白对弈。执白先行，运用易位、升变和吃过路兵，将死对手。",
+  "genre": "棋类对弈",
+  "driver": "chess-v1",
+  "sdk": 1
+}
