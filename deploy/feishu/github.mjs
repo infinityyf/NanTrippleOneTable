@@ -110,13 +110,27 @@ export async function finished(api, target, mode, id) {
 
 // Scheduled authority is limited to an independently reviewed, merged PR.
 // Query public GitHub metadata, never give the bridge additional write scopes.
-export async function approvedMain(api, sha) {
+export async function approvedMain(api, sha, metadata = api) {
   if (!/^[a-f0-9]{40}$/.test(sha)) return false
   const merged = (await api('commits/' + sha + '/pulls')).filter(p =>
     p.merged_at && p.base?.repo?.id === repoId && p.base.ref === 'main' &&
-    p.merge_commit_sha === sha && valid(p.number) && /^[a-f0-9]{40}$/.test(p.head?.sha))
+    valid(p.number) && /^[a-f0-9]{40}$/.test(p.head?.sha))
   if (merged.length !== 1) return false
   const [pr] = merged
+  if (pr.draft || !valid(pr.user?.id) || !Array.isArray(pr.labels) ||
+      pr.labels.some(l => l.name === 'manual-review')) return false
+  // The PR list may omit merge_commit_sha. Require GitHub's merged event
+  // for this exact main commit, not just a commit associated with a PR.
+  let matched = false
+  for (let page = 1; page <= 3; page++) {
+    const events = await api('issues/' + pr.number + '/events?per_page=100&page=' + page)
+    if (events.some(e => e.event === 'merged' && e.commit_id === sha)) {
+      matched = true
+      break
+    }
+    if (events.length < 100) break
+  }
+  if (!matched) return false
   const head = 'commits/' + pr.head.sha
   const { statuses } = await api(head + '/status')
   if (statuses.find(s => s.context === 'nan-review')?.state !== 'success') return false
@@ -125,10 +139,26 @@ export async function approvedMain(api, sha) {
     return false
   const votes = await api('pulls/' + pr.number + '/reviews?per_page=100')
   if (votes.length >= 100) return false
+  // Mirror effectiveReviews, reviewBlocked and decide in .github/publish-policy.mjs.
+  // This standalone service cannot import the CI checkout or its dependencies.
   const last = new Map()
   for (const r of votes) {
-    if (r.commit_id === pr.head.sha && valid(r.user?.id) && r.user.id !== pr.user?.id &&
-      ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) last.set(r.user.id, r.state)
+    if (!['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) continue
+    if (!valid(r.user?.id)) return false
+    last.set(r.user.id, r)
   }
-  return [...last.values()].includes('APPROVED') && ![...last.values()].includes('CHANGES_REQUESTED')
+  const effective = [...last.values()]
+  if (effective.some(r => r.state === 'CHANGES_REQUESTED' ||
+    (r.state === 'DISMISSED' && r.commit_id === pr.head.sha))) return false
+  const independent = effective.filter(r =>
+    r.state === 'APPROVED' && r.commit_id === pr.head.sha && r.user.id !== pr.user.id)
+  if (independent.some(({ user }) =>
+    user.type === 'Bot' && user.login === 'github-actions[bot]' && user.id === 41898282)) return true
+  for (const { user } of independent) {
+    if (user.type !== 'User' || !/^[a-zA-Z0-9-]+$/.test(user.login)) continue
+    const result = await metadata('collaborators/' + encodeURIComponent(user.login) + '/permission')
+    if (result.user?.id === user.id && ['write', 'admin', 'maintain'].includes(result.permission))
+      return true
+  }
+  return false
 }

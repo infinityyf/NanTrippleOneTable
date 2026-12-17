@@ -98,11 +98,11 @@ async function start() {
   if (command === 'check') {
     const t = await candidate(api)
     console.log('Connected. Owner in group. Eligible build:', t?.build ?? 'none')
-    if (config.daily && t) check(await approvedMain(github(), t.sha), 'stale')
+    if (config.daily && t) check(await approvedMain(github(), t.sha, api), 'stale')
     return
   }
   const controller = bridge({ config, state, api, chat: bot, report: log,
-    approved: sha => approvedMain(github(), sha) })
+    approved: sha => approvedMain(github(), sha, api) })
   let started = false
   return connect(
     (event) => {

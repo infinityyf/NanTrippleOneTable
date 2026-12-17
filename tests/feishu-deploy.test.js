@@ -212,19 +212,46 @@ test('06:00 缺包只补一次平台构建，预检中审批失效不切换', as
 })
 test('定时审批绑定实际合并和同一 head 上的独立批准、gate、nan-review', async () => {
   const head = 'c'.repeat(40)
-  const pr = { number: 30, merged_at: 'time', merge_commit_sha: sha, head: {sha:head},
-    user: { id: 42 }, base: {ref: 'main', repo} }
-  const vote = { commit_id: head, user: {id: 18}, state: 'APPROVED' }
+  const merge = { event: 'merged', commit_id: sha }
+  const pr = { number: 30, merged_at: 'time', head: {sha:head},
+    labels: [], user: { id: 42 }, base: {ref: 'main', repo} }
+  const vote = { commit_id: head, user: {id: 18, login: 'alice', type: 'User'}, state: 'APPROVED' }
   const items = [[pr], {statuses:[{context:'nan-review',state:'success'}]},
     {check_runs:[{app:{slug:'github-actions'},name:'gate',conclusion:'success'}]}, [vote]]
-  const check = () => { const queue = [...items]; return approvedMain(async () => queue.shift(), sha) }
+  const permissions = { user: { id: 18 }, permission: 'write' }
+  const check = () => {
+    const queue = [items[0], [merge], ...items.slice(1)]
+    return approvedMain(async () => queue.shift(), sha, async path => {
+      assert.equal(path, 'collaborators/alice/permission')
+      return permissions
+    })
+  }
   assert.ok(await check())
+  permissions.user.id = 99
+  assert.equal(await check(), false)
+  permissions.user.id = 18
+  permissions.permission = 'read'
+  assert.equal(await check(), false)
+  const bot = { ...vote, user: { type: 'Bot', login: 'github-actions[bot]', id: 41898282 } }
+  items[3].push(bot)
+  assert.ok(await check())
+  const blocked = { ...vote, user: { id: 90 }, state: 'CHANGES_REQUESTED', commit_id: sha }
+  items[3].push(blocked)
+  assert.equal(await check(), false)
+  items[3].pop()
+  bot.state = 'DISMISSED'
+  permissions.permission = 'write'
+  assert.equal(await check(), false)
+  items[3].pop()
+  pr.labels = [{ name: 'manual-review' }]
+  assert.equal(await check(), false)
+  pr.labels = []
   vote.commit_id = sha
   assert.equal(await check(), false)
   vote.commit_id = head
   vote.user.id = 42
   assert.equal(await check(), false)
-  pr.merge_commit_sha = head
+  merge.commit_id = head
   assert.equal(await check(), false)
 })
 test('无感上线等待空闲，重复点击和轮询不重复部署，空闲后复核并恢复', async () => {
