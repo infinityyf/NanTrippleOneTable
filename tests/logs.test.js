@@ -137,6 +137,40 @@ test('滚动 JSONL 存储、自动清理、敏感字段脱敏与多源分页查�
     cur = res.nextCursor
   }
   assert.equal(foundNeedle, true, '分页应能跨越扫描上限到达更早的保留日志')
+
+  // Even a single oversized file exceeding maxScanBytes must be read in bounded slices and paginate cleanly
+  const bigDir = makeTemp(t, 'nan-logs-bigfile-')
+  const bigLog = createLogger({ source: 'site', dir: bigDir, maxBytes: 1024 * 1024, maxFiles: 5, stdout: false })
+  const bigBase = Date.now() - 200000
+  for (let i = 0; i < 40; i++) {
+    bigLog.info('http', i === 0 ? 'big_oldest' : 'big_row', {
+      ts: bigBase + i * 100,
+      msg: `row-${i}-` + 'x'.repeat(80),
+    })
+  }
+  assert.equal(readdirSync(bigDir).length, 1, '全部 40 条应位于单个文件中')
+  let bigCur
+  let foundBigOldest = false
+  let sawTruncated = false
+  for (let step = 0; step < 30; step++) {
+    const res = queryLogDir(bigDir, {
+      order: 'desc',
+      limit: 50,
+      cursor: bigCur,
+      maxScanBytes: 2400,
+      maxScanLines: 500,
+    })
+    if (res.truncated) sawTruncated = true
+    if (res.entries.some((e) => e.event === 'big_oldest')) {
+      foundBigOldest = true
+      break
+    }
+    if (!res.hasMore) break
+    assert.ok(res.nextCursor && res.nextCursor !== bigCur)
+    bigCur = res.nextCursor
+  }
+  assert.equal(sawTruncated, true, '首个大文件超出 maxScanBytes 时必须触发有界切片并标记 truncated')
+  assert.equal(foundBigOldest, true, '大单文件应能通过游标翻页到达最早日志')
 })
 
 test('规则子进程 NAN_LOG 结构化通道、崩溃保留、限流与慢规则告警', async () => {

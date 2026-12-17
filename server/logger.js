@@ -5,7 +5,6 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
-  readFileSync,
   readSync,
   statSync,
   unlinkSync,
@@ -223,6 +222,83 @@ function fileBounds(filePath, size) {
   }
 }
 
+function readLineAfter(fd, size, offset) {
+  const len = Math.min(size - offset, 8192)
+  if (len <= 0) return null
+  const buf = Buffer.allocUnsafe(len)
+  readSync(fd, buf, 0, len, offset)
+  const text = buf.toString('utf8')
+  const start = offset === 0 ? 0 : text.indexOf('\n') + 1
+  if (offset > 0 && start === 0) return null
+  const lines = text.slice(start).split('\n')
+  for (const line of lines) {
+    const parsed = parseLineCursor(line)
+    if (parsed) return parsed
+  }
+  return null
+}
+
+function findCursorOffsets(fd, size, cursor) {
+  let lo = 0
+  let hi = size
+  while (hi - lo > 512) {
+    const mid = Math.floor((lo + hi) / 2)
+    const entry = readLineAfter(fd, size, mid)
+    if (!entry) {
+      hi = mid
+      continue
+    }
+    if (compareEntries(entry, cursor) < 0) lo = mid
+    else hi = mid
+  }
+  return { lo, hi }
+}
+
+function readBoundedFile(filePath, size, budget, order, cursor) {
+  const fd = openSync(filePath, 'r')
+  try {
+    if (size <= budget) {
+      const buf = Buffer.allocUnsafe(size)
+      const n = readSync(fd, buf, 0, size, 0)
+      return { text: buf.toString('utf8', 0, n), bytesRead: n, partial: false }
+    }
+    const slack = Math.min(4096, Math.floor(budget / 4))
+    let start, end
+    if (cursor) {
+      const { lo, hi } = findCursorOffsets(fd, size, cursor)
+      if (order === 'desc') {
+        end = Math.min(size, hi + slack)
+        start = Math.max(0, end - budget)
+      } else {
+        start = Math.max(0, lo - slack)
+        end = Math.min(size, start + budget)
+      }
+    } else if (order === 'desc') {
+      end = size
+      start = Math.max(0, size - budget)
+    } else {
+      start = 0
+      end = Math.min(size, budget)
+    }
+    const len = end - start
+    const buf = Buffer.allocUnsafe(len)
+    const n = readSync(fd, buf, 0, len, start)
+    let text = buf.toString('utf8', 0, n)
+    if (start > 0) {
+      const nl = text.indexOf('\n')
+      text = nl === -1 ? '' : text.slice(nl + 1)
+    }
+    if (end < size) {
+      const nl = text.lastIndexOf('\n')
+      text = nl === -1 ? '' : text.slice(0, nl)
+    }
+    const partial = order === 'desc' ? start > 0 : end < size
+    return { text, bytesRead: n, partial }
+  } finally {
+    closeSync(fd)
+  }
+}
+
 export function queryLogDir(dir, options = {}, memoryEntries = null) {
   const order = options.order === 'asc' ? 'asc' : 'desc'
   const limit = Math.max(1, Math.min(200, Number(options.limit) || 50))
@@ -285,12 +361,15 @@ export function queryLogDir(dir, options = {}, memoryEntries = null) {
             if (order === 'asc' && compareEntries(bounds.last, cursor) <= 0) continue
           }
         }
-        if (scannedBytes + st.size > maxScanBytes && scannedBytes > 0) {
+        const remaining = maxScanBytes - scannedBytes
+        if (remaining <= 0 || (st.size > remaining && scannedBytes > 0)) {
           truncated = true
           break
         }
-        scannedBytes += st.size
-        text = readFileSync(file.path, 'utf8')
+        const slice = readBoundedFile(file.path, st.size, remaining, order, cursor)
+        scannedBytes += slice.bytesRead
+        if (slice.partial) truncated = true
+        text = slice.text
       } catch {
         continue
       }
@@ -353,7 +432,7 @@ export function createLogger({
   dbPath,
   level = process.env.NAN_LOG_LEVEL || 'info',
   stdout = process.env.NAN_LOG_STDOUT === '1',
-  maxBytes = envInt('NAN_LOG_MAX_BYTES', 10 * 1024 * 1024, 1024, 512 * 1024 * 1024),
+  maxBytes = envInt('NAN_LOG_MAX_BYTES', 10 * 1024 * 1024, 1024, MAX_SCAN_BYTES),
   maxFiles = envInt('NAN_LOG_MAX_FILES', 20, 1, 500),
   maxDays = envInt('NAN_LOG_MAX_DAYS', 14, 1, 365),
   memoryLimit = 2000,
