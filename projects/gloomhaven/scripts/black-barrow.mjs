@@ -8,10 +8,10 @@ import assert from 'node:assert/strict'
 import {writeFileSync,mkdirSync} from 'node:fs'
 const seats=[1,2]
 const attempt=()=>{
- let r=run(driver,{op:'setup',seats}),history=[]
+ let r=run(driver,{op:'setup',hostSeat:seats[0],seats}),history=[]
  const send=(seat,type,options={})=>{
   const action={hero:'h'+(seat-1),type,...options}
-  const next=run(driver,{op:'act',state:r.state,seats,seat,action})
+  const next=run(driver,{op:'act',hostSeat:seats[0],state:r.state,seats,seat,action})
   assert.ok(!next.error,JSON.stringify([action,next.error]))
   history.push({seat,action,log:next.state.log[0]})
   r=next

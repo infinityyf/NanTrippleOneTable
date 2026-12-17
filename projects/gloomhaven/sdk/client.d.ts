@@ -23,6 +23,7 @@ export interface GameView<T> {
   me: Player
   players: Player[]
   status: 'active' | 'finished' | 'aborted'
+  hostSeat?: number | null
   canAct: boolean
   data: T
   results: { seat: number; score: number | null }[]

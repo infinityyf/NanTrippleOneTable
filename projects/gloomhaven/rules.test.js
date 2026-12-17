@@ -11,9 +11,9 @@ import {achieved} from './campaign.js'
 import {readFileSync,existsSync} from 'node:fs'
 const restore=v=>JSON.parse(JSON.stringify(v))
 function table(seats=[1,3],codes=['BR','SW','SC','TI'],id=1) {
- let r=run(driver,{op:'setup',seats})
+ let r=run(driver,{op:'setup',hostSeat:seats[0],seats})
  const send=(type,x={},seat=seats[0])=>{
-  const next=run(driver,{op:'act',seats,state:restore(r.state),seat,action:{type,...x}})
+  const next=run(driver,{op:'act',hostSeat:seats[0],seats,state:restore(r.state),seat,action:{type,...x}})
   assert.ok(!next.error,JSON.stringify([next.error,type,x]));r=next
   return r
  }
@@ -27,7 +27,7 @@ function table(seats=[1,3],codes=['BR','SW','SC','TI'],id=1) {
   const start=Object.values(r.state.cells).find(c=>c.t==='s'&&!at(r.state,c.k))
   cmd(i,'deploy',{key:start.k,n:h(i).goalOptions[0]})
  }
- return {cmd,send,h,get r(){return r},get s(){return r.state},bad:(seat,action)=>run(driver,{op:'act',seats,state:r.state,seat,action}).error}
+ return {cmd,send,h,get r(){return r},get s(){return r.state},bad:(seat,action)=>run(driver,{op:'act',hostSeat:seats[0],seats,state:r.state,seat,action}).error}
 }
 function pair(b){b.cmd(0,'plan',{ids:['BR5','BR2']});b.cmd(1,'plan',{ids:['SW2','SW3']})}
 function fixed(b){for(const g of ['guard','archer','bones'])b.s.aiDecks[g]=[3]}
@@ -343,4 +343,36 @@ test('a lethal hit prevents retaliation, while negating damage keeps it',()=>{
   b.cmd(0,'damage',take?{key:'take'}:{ids:[h.hand[0]]})
   assert.equal(b.s.units.find(u=>u.id===m.id).hp,m.max-(take?0:2))
  }
+})
+
+test('only the currently seated host may manage the expedition, including after a transfer',()=>{
+ const seats=[2,4]
+ let s=run(driver,{op:'setup',seats,hostSeat:4}).state
+ const act=(hostSeat,seat,action)=>run(driver,{op:'act',seats,state:s,seat,hostSeat,action})
+ const allowed=(hostSeat,seat,action)=>{
+  const result=act(hostSeat,seat,action)
+  assert.ok(!result.error,JSON.stringify(result.error))
+  s=result.state
+ }
+ const hostOnly=(host,action)=>{
+  for(const seat of seats){
+   if(seat!==host)assert.equal(act(host,seat,action).error?.code,'HOST_ONLY')
+   for(const absent of [undefined,null,0,-1,'2',99])
+    assert.equal(act(absent,seat,action).error?.code,'HOST_ONLY')
+   assert.equal(act(host,seat,{...action,hostSeat:seat}).error?.code,'INVALID')
+  }
+  allowed(host,host,action)
+ }
+ hostOnly(4,{type:'size',n:2})
+ allowed(4,2,{type:'class',key:'BR'})
+ allowed(4,4,{type:'class',key:'SW'})
+ hostOnly(4,{type:'choose',n:1,element:1})
+ hostOnly(2,{type:'choose',n:1,element:0})
+ for(const i of [0,1])allowed(null,seats[i],{type:'ready',hero:'h'+i,n:s.units[i].questOptions[0]})
+ hostOnly(4,{type:'retreat'})
+ hostOnly(2,{type:'town'})
+ for(const i of [0,1])allowed(2,seats[i],{type:'ready',hero:'h'+i})
+ hostOnly(2,{type:'retreat'})
+ hostOnly(4,{type:'finish'})
+ assert.equal(s.phase,'over')
 })

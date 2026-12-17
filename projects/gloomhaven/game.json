@@ -1,7 +1,7 @@
 {
   "id":"gloomhaven",
   "name":"幽港迷城",
-  "version":"0.1.0",
+  "version":"0.1.1",
   "description":"组建佣兵小队，秘密选择双牌，在六角地城中协力作战。初版规则测试，部分剧本为战术练习。",
   "genre":"合作战术",
   "driver":"gloomhaven-v1",

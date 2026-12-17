@@ -6,10 +6,10 @@ import {unavailable} from '../objective.js'
 import assert from 'node:assert/strict'
 const sizes={state:0,out:0}
 export function play(id,seats,codes,rounds=80){
- let r=run(driver,{op:'setup',seats}),s=r.state,total=0
+ let r=run(driver,{op:'setup',hostSeat:seats[0],seats}),s=r.state,total=0
  function send(type,h,body={}){
   const seat=h?.seat||seats[0],action={type,hero:h?.id,...body}
-  const next=run(driver,{op:'act',seats,seat,action,state:s})
+  const next=run(driver,{op:'act',hostSeat:seats[0],seats,seat,action,state:s})
   assert.ok(!next.error,JSON.stringify({id,type,action,phase:s.phase,error:next.error}))
   r=next;s=r.state
   const out=JSON.stringify(r)

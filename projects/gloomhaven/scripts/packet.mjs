@@ -4,8 +4,9 @@ import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 const packet=JSON.parse(readFileSync('dist/release.json','utf8'))
 const seats=[1,4]
+let hostSeat=4
 function call(op,state,seat,action){
- const input='globalThis.nanInput='+JSON.stringify({op,seats,state,seat,action})+';\n'+packet.worker
+ const input='globalThis.nanInput='+JSON.stringify({op,seats,state,seat,hostSeat,action})+';\n'+packet.worker
  const proc=spawnSync(process.execPath,['--input-type=module','-'],{input,encoding:'utf8',maxBuffer:3*1024*1024})
  assert.equal(proc.status,0,proc.stderr.slice(-2000))
  return JSON.parse(proc.stdout)
@@ -26,6 +27,12 @@ assert.ok(call('act',r.state,1,{type:'plan',hero:'h0',ids:['BR2','BR5']}).error)
 assert.deepEqual(call('project',r.state).views,r.views)
 send(1,'plan',{ids:['SW2','SW3']})
 assert.equal(r.views[1].phase,'turn')
-send(0,'retreat');send(0,'finish')
+assert.equal(call('act',r.state,1,{type:'retreat'}).error.code,'HOST_ONLY')
+send(1,'retreat')
+hostSeat=null
+assert.equal(call('act',r.state,4,{type:'finish'}).error.code,'HOST_ONLY')
+hostSeat=1
+assert.equal(call('act',r.state,4,{type:'town'}).error.code,'HOST_ONLY')
+send(0,'finish')
 assert.deepEqual(r.out.scores,[0,0])
 console.log('Packaged worker passed: startup, 2 seats, privacy, duplicate plan, restore, reveal and final scores')

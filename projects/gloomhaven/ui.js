@@ -19,10 +19,10 @@ export function mount(render,click){
  let latest,online=true,busy=false,uncertain
  const repaint=()=>{if(latest)render(latest,online&&!busy&&!uncertain&&latest.canAct&&latest.status==='active')}
  const table=connect({host,onView(v){
-  if(latest&&(latest.me.seat!==v.me.seat||latest.matchId!==v.matchId||latest.data.phase!==v.data.phase))close()
+  if(latest&&(latest.me.seat!==v.me.seat||latest.matchId!==v.matchId||latest.data.phase!==v.data.phase||latest.hostSeat!==v.hostSeat||latest.canAct!==v.canAct||latest.status!==v.status))close()
   if(latest&&(latest.me.seat!==v.me.seat||latest.matchId!==v.matchId))uncertain=null
   latest=v;repaint()
- },onStatus(o){online=o;info.textContent=o?'':'连接中断，等待重连';repaint()}})
+ },onStatus(o){if(!o)close();online=o;info.textContent=o?'':'连接中断，等待重连';repaint()}})
  async function send(action,retry=false){
   if(busy||!online||!latest?.canAct||latest.status!=='active'||(!retry&&uncertain))return
   const req=retry?uncertain:{id:crypto.randomUUID(),window:latest.window,action}

@@ -5,10 +5,10 @@ export interface RuleDriver<State, Action, View> {
   max: number
   action: ZodType<Action>
   view: ZodType<View>
-  setup(context: { seats: number[] }): State
+  setup(context: { seats: number[]; hostSeat?: number | null }): State
   project(state: State, seat: number | null): View
   /** Mutate only state. Private responses must leave every other view unchanged. */
-  reduce(state: State, command: { seat: number; action: Action }):
+  reduce(state: State, command: { seat: number; hostSeat?: number | null; action: Action }):
     | { private?: false; scores?: number[] }
     | { private: true; scores?: never }
 }

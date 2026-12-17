@@ -141,10 +141,11 @@ function report(){
  return '<section class="summary">'+heading('第 '+number(t.id)+' 关　·　'+scenario().name,t.report.win?'剧本胜利':'远征受挫',t.report.fresh?'战役进度已更新。':'保留本次获得的钱币与经验。')+
  t.report.results.map((r,i)=>'<article>'+avatar(t.units[i])+'<div><b>'+r.name+'</b><p>'+(goals[r.goal]?.name||'未选战斗目标')+'　'+(r.marks?'✓'.repeat(r.marks):'未达成')+'</p></div><span>击杀 '+r.kills+'　经验 +'+r.xp+'　金币 +'+r.gold+'</span></article>').join('')+
  '<p>已解锁　'+t.unlocked.map(i=>'#'+i+' '+scenarios[i-1].name).join('　')+'</p>'+t.notes.map(n=>'<p>'+esc(n)+'</p>').join('')+
- (phase==='over'?btn('返回房间','back'):leader?act('回到幽港城','town','primary')+act('结算并结束远征','finish'):'等待领队决定')+'</section>'
+ (phase==='over'?btn('返回房间','back'):leader?act('回到幽港城','town','primary')+act('结算并结束远征','finish'):'等待当前房主决定')+'</section>'
 }
 function display(view,can){
- v=view;t=v.data.table;phase=v.data.phase;leader=v.players[0].seat===me();enabled=can
+ v=view;t=v.data.table;phase=v.data.phase;enabled=can
+ leader=can&&v.status==='active'&&v.canAct&&Number.isInteger(v.hostSeat)&&v.hostSeat>0&&me()===v.hostSeat
  mine=t.units.filter(u=>u.code&&u.seat===me())
  const pending=h=>!h.dead&&(phase==='deploy'&&!h.pos||phase==='plan'&&!h.plan||phase==='town'&&!h.ready||phase==='rest'&&!h.decision)
  const active=mine.find(u=>u.id===t.actor)
@@ -154,7 +155,8 @@ function display(view,can){
  if(previous!==stamp){previous=stamp;picked=[];slot=null;selectedGoal=null}
  const scrollers=['.viewport','.hand','.townbody','aside','.deck']
  const offsets=scrollers.map(q=>{const e=root.querySelector(q);return [e?.scrollLeft||0,e?.scrollTop||0]})
- root.innerHTML=bar()+(phase==='recruit'?recruitment():phase==='town'?town():['report','over'].includes(phase)?report():battle())
+ const hostHint=v.status==='active'&&!(Number.isInteger(v.hostSeat)&&v.hostSeat>0)?'<p role="status">房主未入座，请在房间将房主转让给参赛者，以便选择剧本、撤退或结算。</p>':''
+ root.innerHTML=bar()+hostHint+(phase==='recruit'?recruitment():phase==='town'?town():['report','over'].includes(phase)?report():battle())
  scrollers.forEach((q,i)=>root.querySelector(q)?.scrollTo(...offsets[i]))
 }
 function book(){

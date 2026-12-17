@@ -1,5 +1,6 @@
 import {personal} from './personal.js'
 import {z} from 'zod'
+import {ensure} from './runtime.js'
 import {ai,scenarios,shop} from './catalog.js'
 import {cards} from './cards.js'
 import {at} from './board.js'
@@ -172,23 +173,25 @@ function turn(s,h,a){
  }
  next(s)
 }
-function reduce(state,{seat,action:a}){
- const s=attach(state),h=get(s,a.hero),leader=s.seats[0]===seat
+function reduce(state,{seat,hostSeat,action:a}){
+ const s=attach(state),h=get(s,a.hero)
  check(s.seats.includes(seat))
+ // A transfer need not advance the game window. Only this invocation's host can manage the expedition.
+ if(['size','choose','retreat','town','finish'].includes(a.type))
+  ensure(Number.isInteger(hostSeat)&&hostSeat>0&&seat===hostSeat,'HOST_ONLY','仅限当前已入座房主')
  if(s.phase==='recruit'){
-  if(a.type==='size'){check(leader&&!s.units.length&&a.n>=Math.max(2,s.seats.length)&&a.n<=4);s.size=a.n}
+  if(a.type==='size'){check(!s.units.length&&a.n>=Math.max(2,s.seats.length)&&a.n<=4);s.size=a.n}
   else{check(a.type==='class');recruit(s,seat,a.key)}
  }else if(s.phase==='report'){
-  check(leader)
   if(a.type==='town')returnTown(s)
   else{
    check(a.type==='finish');s.phase='over'
    return {scores:s.seats.map(()=>s.record.filter(r=>r.win).length)}
   }
  }else if(a.type==='retreat'){
-  check(leader&&['plan','turn','rest','deploy'].includes(s.phase));report(s,false)
+  check(['plan','turn','rest','deploy'].includes(s.phase));report(s,false)
  }else if(a.type==='choose'){
-  check(leader&&s.phase==='town'&&!s.heroes.some(u=>u.ready))
+  check(s.phase==='town'&&!s.heroes.some(u=>u.ready))
   check(scenarios[a.n-1]&&!unavailable.includes(a.n)&&[0,1,2,3].includes(a.element))
   check(a.practice||s.unlocked.includes(a.n))
   s.id=a.n;s.practice=!!a.practice||s.completed.includes(a.n)||a.n>5;s.difficulty=a.element-1
