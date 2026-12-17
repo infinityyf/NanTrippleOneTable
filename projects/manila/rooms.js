@@ -28,7 +28,7 @@ function addBot(r,seat){
  b.ready=true;b.bot=true
 }
 export class Tables {
- constructor(manifest={id:'manila',version:'1.7.0'}){this.manifest=manifest;this.rooms=new Map()}
+ constructor(manifest={id:'manila',version:'1.8.0'}){this.manifest=manifest;this.rooms=new Map()}
  cleanup(){
   for(const [code,r] of this.rooms)if(Date.now()-r.time>86400000)this.rooms.delete(code)
  }
@@ -82,18 +82,13 @@ export class Tables {
   }
   ensure(!r.game,'PLAYING','对局已开始')
   if(op==='leave'){
-   if(r.oldest===p.seat)delete r.oldest
    r.people=r.people.filter(v=>v!==p)
    r.people.sort((a,b)=>Number(!!a.bot)-Number(!!b.bot))
    if(!r.people.some(v=>!v.bot))this.rooms.delete(code)
    r.rev++
    return {left:true}
   }
-  if(op==='oldest'){
-   ensure(p===r.people[0],'HOST','请让房主标记年长者')
-   ensure(r.people.some(v=>v.seat===input.seat&&!v.bot),'SEAT','请选择在场玩家')
-   r.oldest=input.seat
-  }else if(op==='start'||op==='bot'){
+  if(op==='start'||op==='bot'){
    ensure(p===r.people[0],'HOST','只有房主可以操作')
    if(op==='bot')addBot(r,input.seat)
    else start(r)
@@ -101,7 +96,6 @@ export class Tables {
    ensure(p===r.people[0],'HOST','只有房主可以操作')
    const target=r.people.find(v=>v.seat===input.seat&&v!==p)
    ensure(target,'SEAT','座位无效')
-   if(r.oldest===target.seat)delete r.oldest
    r.people=r.people.filter(v=>v!==target)
   }else ensure(false,'INVALID','未开放该操作')
   r.time=Date.now();r.rev++
@@ -110,6 +104,6 @@ export class Tables {
  describe(r,p,controls){
   const players=r.people.map(publicPlayer)
   const me=p?publicPlayer(p):{id:'guest',seat:null,avatar:0,name:'观众'}
-  return {rev:r.rev,controls,players,me,oldest:r.oldest??null,owner:r.people[0].seat,bots:r.people.filter(p=>p.bot).map(p=>p.seat),view:gameView(r,this.manifest,me,players,controls)}
+  return {rev:r.rev,controls,players,me,owner:r.people[0].seat,bots:r.people.filter(p=>p.bot).map(p=>p.seat),view:gameView(r,this.manifest,me,players,controls)}
  }
 }

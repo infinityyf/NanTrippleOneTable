@@ -41,9 +41,7 @@ input.code{letter-spacing:4px;margin-bottom:22px;text-transform:uppercase}
 .room-title h2{font:700 29px/1.4 Georgia;letter-spacing:.12em;color:var(--gold)}
 .room-info{margin:16px 0 7px;font-size:14px;color:var(--mute)}
 .people{margin-bottom:20px}
-.elder-note{margin:12px 0;font-size:12px;color:var(--mute);line-height:1.6}
-.people button.elder{font-size:12px;min-width:40px}
-.people button.elder[aria-pressed=true]{color:#ffcf79}
+.first-bid{margin:12px 0;font-size:12px;color:var(--mute);line-height:1.6}
 .people>div{gap:10px;min-height:57px;border-top:1px solid #ffffff17}
 .people>div>div{flex:1;min-width:0}
 .people b{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;display:block}
@@ -54,8 +52,9 @@ dialog{width:min(600px,94%);max-height:86dvh;overflow:auto;padding:30px}
 dialog::backdrop{background:#001821bc;backdrop-filter:blur(4px)}
 .close{float:right;padding:0 10px}
 h2{font-size:25px;line-height:44px}
-h2 small{color:var(--gold);font-size:15px}
+h2 small{color:var(--gold);font-size:15px;display:block;line-height:1.6}
 .guide p,.invite p{font-size:15px;line-height:1.8;color:#d2e5df;margin:13px 0}
+.guide table{font-variant-numeric:tabular-nums}.guide th,.guide td{padding:7px 4px}
 .guide a,.guide b{color:var(--gold)}.guide a{line-height:2.2}
 details{border-top:1px solid #fff3}
 summary{cursor:pointer;font-weight:600;padding:16px 0}

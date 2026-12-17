@@ -5,10 +5,9 @@ import {run} from './runtime.js'
 import {think} from './bots.js'
 import {net,routes,capacity,canBoard,opening,goods,advance,repay,minimumPrice,prices,payouts,moorage,vacancies,berthFee,costs,price} from './market.js'
 const make=(seats=[1,3,5],dice=[])=>{
- const d=makeDriver(()=>dice.shift()??3)
+ const d=makeDriver(()=>dice.shift()??3,()=>0)
  const s=d.setup({seats})
  const act=(type,fields={},seat=s.turn)=>d.reduce(s,{seat,action:{type,...fields}})
- act('oldest',{seat:seats[0]})
  function setup(starts=[3,3,3]){
    act('bid',{amount:1})
    while(s.phase==='auction')act('bid',{amount:0})
@@ -18,24 +17,21 @@ const make=(seats=[1,3,5],dice=[])=>{
  const fill=()=>{while(s.phase==='place')act('place',{spot:'pass'})}
  return {d,s,act,setup,fill}
 }
-test('平台开局只选真人，跨空座顺时针竞拍，起拍人不改变座位与手牌',()=>{
- const d=makeDriver(),seats=[1,2,4,5],bots=[1,4]
- const {state,views}=run(d,{op:'setup',seats,bots})
- assert.equal(state.phase,'opening');assert.equal(state.turn,2)
- assert.deepEqual(views[0].humans,[2,5]);assert.equal(views[0].stock,null)
- const choose=(seat,p)=>run(d,{op:'act',state,seats,seat,action:{type:'oldest',seat:p}})
- assert.equal(choose(5,2).error.code,'TURN')
- assert.equal(choose(2,4).error.code,'SEAT')
- assert.equal(choose(2,3).error.code,'SEAT')
- assert.equal(run(d,{op:'act',state,seats,seat:2,action:{type:'bid',amount:1}}).error.code,'PHASE')
- const picked=choose(2,5)
- assert.equal(picked.state.turn,5);assert.deepEqual(picked.state.seats,seats)
- assert.deepEqual(picked.state.hands,state.hands)
- const next=run(d,{op:'act',state:picked.state,seats,seat:5,action:{type:'bid',amount:1}})
- assert.equal(next.state.turn,1)
- assert.equal(run(d,{op:'bot',seats,seat:1,view:next.views[1]}).action.type,'bid')
- const solo=run(d,{op:'setup',seats,bots:[1,2,4]}).state
- assert.equal(solo.phase,'auction');assert.equal(solo.turn,5)
+test('随机起拍覆盖每个在座玩家和电脑，跳过空席，重连不重抽',()=>{
+ const seats=[1,2,4,5],bots=[1,4]
+ for(const [i,p] of seats.entries()){
+   const d=makeDriver(undefined,n=>{assert.equal(n,seats.length);return i})
+   const {state,views}=run(d,{op:'setup',seats,bots})
+   assert.equal(state.phase,'auction');assert.equal(state.turn,p);assert.equal(state.first,p)
+   assert.deepEqual(state.seats,seats)
+   assert.deepEqual(run(d,{op:'project',state:structuredClone(state),seats}).views,views)
+   assert.equal(run(d,{op:'bot',seats,seat:p,view:views[i+1]}).action.type,'bid')
+   const next=run(d,{op:'act',state,seats,seat:p,action:{type:'bid',amount:1}})
+   assert.equal(next.state.turn,seats[(i+1)%seats.length])
+   assert.deepEqual(next.state.hands,state.hands)
+   for(const action of [{type:'oldest',seat:p},{type:'consent',accept:true},{type:'bid',amount:0,agreed:p}])
+     assert.equal(run(d,{op:'act',state,seats,seat:p,action}).error.code,'INVALID')
+ }
 })
 test('最高报价必须始终可付，拒绝超额赎回后最后一人仍可退出',()=>{
  const {s,d,act}=make()
@@ -128,9 +124,9 @@ test('第三掷停关口无海盗正常到港；多船被劫须逐船决定',()=
 })
 test('保险人赔付包含无人泊位，公库补足，船厂收到一次货款',()=>{
  const {s,act,setup,fill}=make([1,3,5],Array(9).fill(1))
- setup();s.cash[1]=0;s.debt[1]=opening.handSize
+ setup()
  act('place',{spot:'yard0'});act('place',{spot:'insure'});fill()
- s.cash[3]=1;s.debt[3]=opening.handSize
+ act('loan',{},3);act('loan',{},3);s.cash[3]=1
  act('roll');act('roll');act('roll')
  assert.equal(s.gains[1],moorage[0]);assert.equal(s.covered,payouts.at(-1)-1);assert.equal(s.cash[3],0)
 })
@@ -140,7 +136,7 @@ test('抵押、赎回，终局先计全股市值再扣未赎回数，分数按�
  assert.equal(s.cash[1],advance-1);assert.equal(s.debt[1],1)
  s.cash[1]+=repay-advance+3;act('redeem');assert.equal(s.cash[1],2);assert.equal(s.debt[1],0)
  act('buy',{cargo:null});act('plan',{cargo:[0,1,2],starts:[3,3,3]})
- s.debt[3]=1;s.prices[1]=prices.at(-2)
+ act('loan',{},3);s.prices[1]=prices.at(-2)
  fill();act('roll');act('roll');const out=act('roll')
  assert.equal(s.phase,'end');assert.deepEqual(out.scores,s.seats.map(p=>net(s.cash[p],s.debt[p],s.hands[p],s.prices)))
 })
@@ -156,90 +152,96 @@ test('所有投影视图隔离，牌数守恒，电脑完整对局 150 局',()=>
    assert(++steps<1800)
    const seat=s.turn,view=d.project(s,seat)
    const action=i<3?run(d,{op:'bot',seat,seats,view}).action:think(view)
-   if(steps===1)assert.equal(run(d,{op:'bot',seat:seats[1],seats,view:d.project(s,seats[1])}).action,null)
+   if(steps===1)assert.equal(run(d,{op:'bot',seat:seats.find(p=>p!==seat),seats,view:d.project(s,seats.find(p=>p!==seat))}).action,null)
    if(i<3){
     const result=run(d,{op:'act',state:s,seat,seats,action})
     assert(!result.error,JSON.stringify(result.error));s=result.state
    }else d.reduce(s,{seat,action})
-   for(const p of seats){assert(s.cash[p]>=0&&Number.isInteger(s.cash[p]));assert(s.debt[p]<=s.counts[p])}
+   for(const p of seats){assert(s.cash[p]>=0&&Number.isInteger(s.cash[p]));assert(s.debt[p]<=s.counts[p])
+     assert.equal(s.debt[p],s.mortgages[p].reduce((a,b)=>a+b,0))
+     assert(s.mortgages[p].every((n,k)=>n>=0&&n<=s.hands[p][k]))
+   }
    for(let k=0;k<4;k++)assert.equal(s.bank[k]+seats.reduce((t,p)=>t+s.hands[p][k],0),opening.sharesPerCargo)
    s.boats.forEach((b,i)=>assert(b.pos>=0&&b.pos<=routes[i].line+1&&b.crew.length<=capacity(b)))
   }
  }
 })
 
-test('首航不擅自指派港务长，后续无人出价由上任留任',()=>{
+test('首航全员退出由起拍人免费就任，以后由上任免费留任',()=>{
  const {s,act,fill}=make()
- assert.throws(()=>act('bid',{amount:1,agreed:1}),{code:'RULING'})
- act('bid',{amount:0});act('bid',{amount:0})
- assert.throws(()=>act('bid',{amount:0}),{code:'RULING'})
- assert.throws(()=>act('bid',{amount:0,agreed:2}),{code:'RULING'})
- act('bid',{amount:0,agreed:3})
- assert.equal(s.phase,'consent');assert.equal(s.captain,null)
- act('consent',{accept:true});act('consent',{accept:true})
+ const pass=()=>{for(let j=0;j<3;j++)act('bid',{amount:0})}
+ const before=structuredClone(s.cash)
+ pass()
+ assert.equal(s.phase,'buy');assert.equal(s.captain,1);assert.deepEqual(s.cash,before)
+ const finishRound=()=>{
+   act('buy',{cargo:null});act('plan',{cargo:[0,1,2],starts:[3,3,3]})
+   fill();act('roll');act('roll');act('roll');act('next')
+ }
+ finishRound()
+ act('bid',{amount:0});act('bid',{amount:2});act('bid',{amount:0})
  assert.equal(s.captain,3)
- act('buy',{cargo:null});act('plan',{cargo:[0,1,2],starts:[3,3,3]})
- fill();act('roll');act('roll');act('roll');act('next')
+ finishRound()
  assert.equal(s.turn,3)
- for(let j=0;j<3;j++)act('bid',{amount:0})
- assert.equal(s.captain,3)
+ pass()
+ assert.equal(s.captain,3);assert.equal(s.turn,3);assert.equal(s.cash[3],28)
 })
-test('首航协商有人反对时从原起拍人重拍，不重发股票',()=>{
- const seats=[1,2,4,5],d=makeDriver()
- let {state:s}=run(d,{op:'setup',seats,bots:[2]})
- const hands=structuredClone(s.hands)
- const submit=action=>{
-   const result=run(d,{op:'act',state:JSON.parse(JSON.stringify(s)),seat:s.turn,seats,action})
-   assert(!result.error,result.error?.message);s=result.state
- }
- submit({type:'oldest',seat:4})
- for(const p of [4,5,1,2]){
-   assert.equal(s.turn,p)
-   submit({type:'bid',amount:0,...(p===2?{agreed:1}:{})})
- }
- assert.equal(s.turn,4);assert.equal(s.proposal,1)
- submit({type:'consent',accept:true})
- assert.equal(s.turn,5)
- submit({type:'consent',accept:false})
- assert.equal(s.phase,'auction');assert.equal(s.turn,4);assert.equal(s.first,4)
- assert.equal(s.round,1);assert.equal(s.proposal,null);assert.deepEqual(s.pass,[])
- assert.deepEqual(s.hands,hands)
- submit({type:'bid',amount:1});assert.equal(s.turn,5)
+test('最后一个待出价的电脑没有钱时可退出，不强制出价',()=>{
+ const {s,d,act}=make()
+ act('bid',{amount:0});act('bid',{amount:0})
+ act('loan');act('loan');s.cash[5]=0
+ const bid=d.bot(d.project(s,5),5)
+ assert.deepEqual(bid,{type:'bid',amount:0})
+ d.reduce(s,{seat:5,action:bid})
+ assert.equal(s.captain,1)
 })
-test('提案发起者和电脑不重复确认，只有在座真人可确认',()=>{
- const seats=[1,2,3,4],d=makeDriver()
- const s=d.setup({seats,bots:[2,3]})
- const play=(seat,action)=>d.reduce(s,{seat,action})
- play(1,{type:'oldest',seat:1})
- for(const p of [1,2,3])play(p,{type:'bid',amount:0})
- play(4,{type:'bid',amount:0,agreed:1})
- assert.equal(s.turn,1)
- for(const p of [null,4,2])assert.throws(()=>play(p,{type:'consent',accept:true}),{code:'TURN'})
- play(1,{type:'consent',accept:true})
- assert.equal(s.phase,'buy');assert.equal(s.captain,1);assert.equal(s.cash[1],30)
-})
-test('2005 年救济按全部可用额度判定，交余款可派海盗，不能借机拿保险',()=>{
+test('救济须无股可押且付不起最低收费，只能交出余款上最便宜的在航船',()=>{
  for(const cash of [0,1,2]){
    const {s,act,setup}=make()
-   setup()
-   // Leave the cheapest charged space at 2.
-   s.boats[0].crew=[3]
-   s.cash[1]=cash
+   setup();s.boats[0].crew=[3];s.cash[1]=cash
    assert(vacancies(s,1).some(a=>a.key==='insure'))
-   s.debt[1]=s.counts[1]
+   act('loan');act('loan');s.cash[1]=cash
    const options=vacancies(s,1)
    if(cash===2){
      assert(options.some(a=>a.key==='insure'))
-     assert(!options.some(a=>a.key==='pirate'))
-     act('place',{spot:'boat0'})
+     assert(!options.some(a=>a.relief))
    }else{
-     assert(!options.some(a=>a.key==='insure'))
+     assert.deepEqual(options.map(a=>a.key),['boat0'])
      assert(options.every(a=>a.relief&&a.cost===cash))
-     assert.throws(()=>act('place',{spot:'insure'}),{code:'POSITION'})
-     act('place',{spot:'pirate'})
-     assert.deepEqual(s.pirates,[1])
+     for(const spot of ['insure','pirate','pilot1','dock0','yard1','boat2'])
+       assert.throws(()=>act('place',{spot}),{code:'POSITION'})
    }
-   assert.equal(s.cash[1],0)
+   act('place',{spot:'boat0'})
+   assert.equal(s.cash[1],0);assert.deepEqual(s.boats[0].crew,[3,1])
+ }
+})
+test('救济允许并列最低价，满船和已到港船除外，若无空船位只能停派',()=>{
+ const {s,act,setup}=make()
+ setup();act('loan');act('loan');s.cash[1]=1
+ s.boats[0].dest='dock'
+ const keys=()=>vacancies(s,1).map(a=>a.key)
+ assert.deepEqual(keys(),['boat1','boat2'])
+ s.cash[1]=2
+ assert(keys().includes('yard2'));assert(!keys().includes('boat1'))
+ s.cash[1]=0;s.boats[1].crew=[1,3,5]
+ assert.deepEqual(keys(),['boat2'])
+ s.boats[2].dest='dock';assert.deepEqual(keys(),[])
+ act('place',{spot:'pass'});assert.equal(s.turn,3)
+})
+test('第二掷早到按到港艘数锁住对应码头，已占者照领，未到的码头仍开放',()=>{
+ for(const taken of [false,true]){
+   const {s,act,setup}=make([1,2,3,4],[6,6,1,6,6,1,1])
+   setup()
+   for(const spot of [taken?'dock0':'yard0','boat0','boat1','boat2'])act('place',{spot})
+   act('roll')
+   for(const spot of ['yard1','pass','pass','pass'])act('place',{spot})
+   act('roll')
+   assert.equal(s.phase,'place')
+   assert.deepEqual(s.boats.map(b=>b.dest),['dock','dock','sea'])
+   for(const spot of ['boat0','boat1','dock0','dock1'])assert.throws(()=>act('place',{spot}),{code:'POSITION'})
+   assert(vacancies(s,1).some(a=>a.key==='yard2'))
+   act('place',{spot:'dock2'});act('roll')
+   assert.equal(s.gains[1],6);assert.equal(s.gains[2],18);assert.equal(s.gains[3],30)
+   assert.equal(s.dice[2][0],0)
  }
 })
 test('五人局两掷后全部抵港，收费位全满时仍可正常投保',()=>{
@@ -288,9 +290,9 @@ test('持股者等待中可抵押赎回，行动权不变，观众不能借款',
  assert.equal(s.cash[3],opening.cash+advance*opening.handSize);assert.equal(s.turn,1)
  assert.throws(()=>act('loan',{},3),{code:'DEBT'})
  act('redeem',{},3);assert.equal(s.debt[3],opening.handSize-1);assert.equal(s.cash[3],opening.cash+advance*opening.handSize-repay)
- assert.equal(s.turnId,1)
+ assert.equal(s.turnId,0)
  act('bid',{amount:2})
- assert.equal(s.turnId,2)
+ assert.equal(s.turnId,1)
 })
 
 test('开局现金、股数、空位报价和海盗登船上限来自同一配置',()=>{
@@ -423,4 +425,85 @@ test('连续四航到港才触及 30 金，未赎回股份每股扣 15',()=>{
  }
  const result=s.results.find(r=>r.seat===3)
  assert.equal(result.score,30+12+30*(2-s.hands[3][3])-15)
+})
+
+test('按货物选择抵押与赎回，只有本席能看抵押明细，刷新后保持一致',()=>{
+ const {s,d,act}=make()
+ const {seats}=s
+ const held=s.hands[3].findIndex(n=>n>0)
+ const other=s.hands[3].findIndex(n=>!n)
+ assert.throws(()=>act('loan',{cargo:other},3),{code:'DEBT'})
+ const step=run(d,{op:'act',state:s,seats,seat:3,action:{type:'loan',cargo:held}})
+ const [observer,opponent,owner]=step.views
+ assert.equal(owner.pledged[held],1);assert.equal(owner.turn,1)
+ assert.equal(observer.pledged,null);assert.deepEqual(opponent.pledged,[0,0,0,0])
+ for(const view of step.views){
+   assert(!('mortgages' in view));assert(!('hands' in view))
+   assert.equal(view.debt[3],1);assert.equal(view.cash[3],42)
+   assert(!view.log.at(-1).text.includes(goods[held].name))
+ }
+ const restored=run(d,{op:'project',seats,state:JSON.parse(JSON.stringify(step.state))})
+ assert.deepEqual(restored.views,step.views)
+ const redeem=cargo=>run(d,{op:'act',seats,state:restored.state,seat:3,action:{type:'redeem',cargo}})
+ assert.equal(redeem(other).error.code,'DEBT')
+ assert.equal(redeem(held).views[2].pledged[held],0)
+ assert.equal(redeem(held).state.cash[3],27)
+})
+test('海盗船长登船后可以补海盗，留守两人平分被劫船货款，货物送港也涨价',()=>{
+ const {s,act,setup}=make([1,2,3,4],[5,3,1,5,3,1,1,4,1])
+ setup()
+ for(const spot of ['pirate','pirate','boat1','dock0'])act('place',{spot})
+ act('roll')
+ for(const spot of ['pass','pass','boat1','pass'])act('place',{spot})
+ act('roll');assert.equal(s.phase,'board')
+ const cash=s.cash[1]
+ act('board',{lane:0});act('board',{lane:null})
+ assert.equal(s.cash[1],cash);assert.deepEqual(s.pirates,[2])
+ assert.equal(s.turn,3);act('place',{spot:'pirate'})
+ assert.deepEqual(s.pirates,[2,3])
+ act('roll');assert.equal(s.target,1);assert.equal(s.turn,2)
+ act('raid',{dest:'dock'})
+ assert.deepEqual(s.boats[1].crew,[])
+ assert.deepEqual(s.gains,{1:18,2:15,3:15,4:6})
+ assert.deepEqual(s.prices,[5,5,0,0])
+})
+test('保险先收取船员和码头的钱，再赔船坞，有足够现金就不抵押',()=>{
+ const {s,act,setup}=make([1,2,3,4],[4,1,1,4,1,1,4,1,1])
+ setup()
+ for(const spot of ['insure','yard0','yard1','pass'])act('place',{spot})
+ act('roll')
+ for(const spot of ['boat0','pass','pass'])act('place',{spot})
+ act('roll');act('place',{spot:'dock0'})
+ s.cash[1]=0
+ act('roll')
+ assert.equal(s.repairs,14);assert.equal(s.debt[1],0)
+ assert.equal(s.cash[1],18+6-14)
+ assert.deepEqual(s.gains,{1:10,2:6,3:8})
+})
+test('三艘送修，保险人先抵押两股，欠的 5 金由公库承担，船坞照收全款',()=>{
+ const {s,act,setup,fill}=make([1,2,3,4],Array(9).fill(1))
+ setup()
+ for(const spot of ['insure','yard0','yard1','yard2'])act('place',{spot})
+ s.cash[1]=0
+ act('roll');fill();act('roll');act('roll')
+ assert.equal(s.repairs,29);assert.equal(s.covered,5)
+ assert.equal(s.debt[1],2);assert.deepEqual(s.mortgages[1],s.hands[1])
+ assert.equal(s.cash[1],0);assert.deepEqual(s.gains,{1:-24,2:6,3:8,4:15})
+})
+test('三种股价同时到 30，停 13 无海盗也分货款，最高分相同共同获胜',()=>{
+ const {s,act,fill}=make([1,3,5],Array(6).fill(3).concat([4,4,4]))
+ for(const p of s.seats)act('bid',{amount:0})
+ act('buy',{cargo:null});act('plan',{cargo:[0,1,2],starts:[3,3,3]})
+ s.prices=[20,20,20,0]
+ s.hands={1:[2,0,0,0],3:[0,2,0,0],5:[0,0,0,2]}
+ s.bank=[3,3,5,3]
+ act('place',{spot:'boat0'});act('place',{spot:'boat0'})
+ s.cash[1]=s.cash[3]=20
+ act('loan',{cargo:3},5)
+ fill();act('roll');act('roll')
+ const out=act('roll')
+ assert.equal(s.phase,'end')
+ assert.deepEqual(s.prices,[30,30,30,0])
+ assert.deepEqual(out.scores,[89,89,27])
+ assert.equal(net(42,1,[1,1,2,0],[5,20,30,10]),112)
 })

@@ -1,7 +1,7 @@
 import {chromium} from 'playwright-core'
 import {strict as assert} from 'node:assert'
 import {mkdirSync} from 'node:fs'
-const out='output/playwright'
+const out='output/playwright/1.8.0'
 mkdirSync(out,{recursive:true})
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server']})
 const errors=[]
@@ -46,8 +46,11 @@ try{
  assert.equal(await b.locator('.people>div').nth(1).locator('div>small').first().innerText(),seat)
  await shot(b,'room-mobile')
  await click(b,'help')
- await b.getByText('海盗登船、领航与劫掠').click()
- assert(await b.getByText('第三掷后正停关口').isVisible())
+ await b.getByText('停在第 13 格，会发生什么？').click()
+ assert(await b.getByText('第三掷停在 13。',{exact:true}).isVisible())
+ await b.locator('.guide details').evaluateAll(items=>items.forEach(el=>el.open=true))
+ assert(await b.locator('#home-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+ await b.getByText('第三掷停在 13。',{exact:true}).scrollIntoViewIfNeeded()
  await shot(b,'guide-mobile')
  await click(b,'hide')
  await b.context().setOffline(true)

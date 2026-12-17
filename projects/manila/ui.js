@@ -2,7 +2,7 @@ import {destinations,thresholds,berthInfo,berthChoice,berthHelp} from './berths.
 import {ic,safe,avatar} from './shared.js'
 import {instructions} from './play-guide.js'
 import {asset} from './sdk/resources.js'
-import {prices,finish,minimumPrice,goods,routes,positions,phases,credit,breaksBid,advance,repay,net,price,freight,vacancies,canBoard,legalMoves,inc,stockValue,totalRounds,unresolvedPass} from './market.js'
+import {prices,finish,minimumPrice,goods,routes,positions,phases,credit,breaksBid,advance,repay,price,freight,vacancies,canBoard,legalMoves,inc,stockValue,totalRounds,arrived} from './market.js'
 
 const $=id=>document.getElementById(id)
 // Small counters are pictorial. Prices stay readable at a glance, including in the account dialog.
@@ -13,7 +13,7 @@ const money=n=>bundle(coin,n,n+' 金','money')
 const prize=n=>bundle(purse,n,'收益 '+n+' 金','prize')
 const seatFee=(n,usage='登船费')=>`<span class="seat-fee" title="${usage} ${n} 金" aria-label="${usage} ${n} 金" role="img">${n}</span>`
 function glyphKey(){
- return `<details open class="glyph-key"><summary>桌面图标</summary>
+ return `<details class="glyph-key"><summary>桌面图标</summary>
   <div><span>${money(4)}</span>现金、股价或费用</div>
   <div><span>${seatFee(2)}</span>空船位上的金币是登船费，棋子表示已占位</div>
   <div><span>${prize(goods[0].purse)}</span>钱袋表示货款或可领取的金额</div>
@@ -94,32 +94,21 @@ export function mount(submit,back){
   open=key
   if(!open){dlg.close();return}
   let body
-  if(key==='guide')body=instructions.replace('</h2>','</h2>'+glyphKey())
+  if(key==='guide')body=instructions.replace('</article>',glyphKey()+'</article>')
   else if(key==='berths')body=berthHelp
   else if(key==='log')body=`<h2>航行记录</h2><div class="log">${s.log.slice().reverse().map(e=>`<p>${e.seat?'<b>'+name(e.seat)+'</b>':''}${safe(e.text)}</p>`).join('')}</div>`
-  else if(key==='oldest'){
-    if(!active||s.phase!=='opening')return dialog('')
-    body=`<h2>谁最年长？</h2><p>请和同桌确认。选中后从该玩家开始依次叫价，不记录年龄。</p>
-     ${s.humans.map(p=>btn('oldest:'+p,pawn(p)+' '+p+' 号 · '+name(p),'outline wide')).join('')}`
-  }
-  else if(key==='agreed'){
-    if(!active||s.phase!=='auction'||!unresolvedPass(s))return dialog('')
-    body=`<h2>首航无人竞价</h2><p>首航没有前任。请提名一位港务长，其余真人全部同意后免费就任。有人不同意就按原顺序重新竞拍。</p>
-     ${s.seats.map(p=>btn('agreed:'+p,'提名 '+p+' 号 · '+name(p),'outline wide')).join('')}
-     ${btn('close','返回竞拍','plain wide')}`
-  }
-  else if(key==='stock')body=`<h2>商会持股</h2>${me?`<div class="wallet-line"><span>现金 ${money(s.cash[me])}</span><span>可再借 ${money(available()-s.cash[me])}</span><span>欠款 ${money(s.debt[me]*repay)}</span></div>`:''}${account()}<p>每股抵押可借 ${advance} 金，赎回需 ${repay} 金。结算前仍按全部股份估值。</p>${me&&s.debt[me]&&breaksBid(s,me)?'<p class="warn">需要保留 '+s.bid+' 金支付当前最高出价，暂不可赎回。</p>':''}${me&&s.phase!=='end'?btn('loan','抵押 1 股 · 借 '+advance+' 金','outline wide',!manage()||s.debt[me]>=s.counts[me]):''}${me&&s.debt[me]&&s.phase!=='end'?btn('redeem','赎回 1 股 · '+repay+' 金','gold wide',!manage()||s.cash[me]<repay||breaksBid(s,me)):''}`
+  else if(key==='stock')body=`<h2>商会持股</h2>${me?`<div class="wallet-line"><span>现金 ${money(s.cash[me])}</span><span>可再借 ${money(available()-s.cash[me])}</span><span>欠款 ${money(s.debt[me]*repay)}</span></div>`:''}${account()}${finance()}`
   else if(key==='ledger')body=settlement(true)
   else if(key.startsWith('job')){
     const j=positions.find(a=>a.key===key.slice(3))
     const owners=j.key==='pirate'?s.pirates:s.jobs[j.key]?[s.jobs[j.key]]:[]
-    body=j.pay?berthDialog(j):`<h2>${ic(j.icon)} ${j.name}</h2><p>${j.hint}</p><p>${j.cost<0?'领取 '+prize(-j.cost):'派人费用 '+money(j.cost)}</p>${owners.map(p=>`<p>${pawn(p)} ${name(p)}</p>`).join('')}`
+    body=j.pay?berthDialog(j):`<h2>${ic(j.icon)} ${j.name}</h2><p>${j.hint}</p><p>${j.cost<0?'领取 '+prize(-j.cost):'派人费用 '+money(j.cost)}</p>${owners.map((p,i)=>`<p>${pawn(p)} ${name(p)}${j.key==='pirate'?(i?' · 副手':' · 船长'):''}</p>`).join('')}`
   }else if(key.startsWith('ship')){
     const i=+key.slice(4),b=s.boats[i],r=routes[i]
-    body=`<h2>${r.name}航道</h2><p>第 ${r.line} 格是海盗关口，超过才到港。抵港后股价涨一档。</p>`
+    body=`<h2>${r.name}航道</h2><p>越过第 ${r.line} 格直接到港。正好停在这里，要看时机。</p><p>第 2 掷，海盗可免费上空位。领航推到这里，海盗不行动。第 3 掷，海盗船有人就劫货，没人就正常到港。</p>`
     if(b){
-     const status=b.raided?'已被劫掠':b.dest==='yard'?'已送修':b.dest==='dock'?'已到港':'第 '+b.pos+' 格'
-     const split=b.crew.length&&b.dest!=='yard'&&!b.raided?(b.dest==='dock'?'每人分':'按当前人数，抵港后每人分 ')+freight(s,i)/b.crew.length+' 金。':''
+     const status=b.raided?(b.dest==='dock'?'被劫后到港':'被劫后送修'):b.dest==='yard'?'已送修':b.dest==='dock'?'已到港':'第 '+b.pos+' 格'
+     const split=b.crew.length&&b.dest!=='yard'&&!b.raided?(b.dest==='dock'?'每个帮手分 ':'按当前人数，正常到港每个帮手分 ')+freight(s,i)/b.crew.length+' 金。':''
      body+=`<p>${title(b.cargo)}船（对应${goods[b.cargo].reference}） · ${status} · 整船货款 ${prize(freight(s,i))}</p>
       <div class="roll-call">${goods[b.cargo].fees.map((fee,j)=>`<span>${b.crew[j]?pawn(b.crew[j])+name(b.crew[j]):b.raided?'已清空':seatFee(fee)+'空位'}</span>`).join('')}</div><p>${split}</p>`
     }
@@ -128,7 +117,7 @@ export function mount(submit,back){
    body=`<div class="identity">${avatar(p.avatar)}<h2>${name(p.seat)}</h2><p>${pawn(p.seat)} ${p.seat} 号位 · 头像 ${p.avatar}</p><p>局内 ID　${safe(p.id)}</p><p>现金 ${money(s.cash[p.seat])}　共 ${s.counts[p.seat]} 股　抵押 ${s.debt[p.seat]} 股</p>${p.seat===me?account():''}</div>`
   }
   dlg.innerHTML=btn('close',ic('x'),'close',false,'关闭')+body
-  if(!dlg.open)dlg.showModal()
+  if(!dlg.open){dlg.showModal();dlg.scrollTop=0}
  }
  dlg.oncancel=()=>open=''
  function header(){
@@ -178,6 +167,20 @@ export function mount(submit,back){
       ${mine?`<span class="certs">${mine[i]} 股</span>`:''}<span>${s.bank[i]} 股</span></div>`).join('')}
    </div>${mine?`<div class="market-bottom"><div><small>持股市值</small>${money(stockValue(mine,s.prices))}</div><div><small>我的持股</small><b>${s.counts[me]} 股</b></div><span>抵押 ${s.debt[me]} 股</span></div>`:''}`
  }
+ function finance(){
+  if(!me)return '<p>每位玩家只能查看自己抵押的股票种类。</p>'
+  const reserved=breaksBid(s,me)
+  const rows=s.stock.map((n,k)=>{
+   if(!n)return ''
+   const held=s.pledged[k]
+   const loan=btn('loan:'+k,'抵押','outline',!manage()||held===n,'抵押 1 股'+trade(k))
+   const redeem=btn('redeem:'+k,'赎回','outline',!manage()||!held||s.cash[me]<repay||reserved,'赎回 1 股'+trade(k))
+   return `<div class="collateral"><span><b>${trade(k)}</b>　已押 ${held} / ${n} 股</span>${s.phase==='end'?'':loan+redeem}</div>`
+  }).join('')
+  return `<p>抵押 1 股借 ${advance} 金，赎回 1 股付 ${repay} 金。抵押股照算市值，终局每股扣 ${repay} 金。</p>
+    ${reserved&&s.debt[me]?'<p class="warn">需要保留 '+s.bid+' 金支付当前最高出价，暂不可赎回。</p>':''}
+    ${rows}`
+ }
  function boat(i){
    const r=routes[i],b=s.boats[i],design=plan(),k=b?b.cargo:design?loads[i]:0,pos=b?b.pos:design?starts[i]:0
    const placed=!!b||design,job=allowed.find(a=>a.key==='boat'+i)
@@ -188,7 +191,7 @@ export function mount(submit,back){
    const goal=r.line+1
    const alert=here===r.line
    const earn=b?freight(s,i):goods[k].purse
-   const label=!b?design?'出发 '+pos:'待启航':b.dest==='dock'?'到港':b.dest==='yard'?'送修':here>=goal?'抵港':alert?'关口':'差 '+(goal-here)+' 步'
+   const label=!b?design?'出发 '+pos:'待启航':b.dest==='dock'?'到港':b.dest==='yard'?'送修':here>=goal?'抵港':alert?'第 13 格':'第 '+here+' 格'
    const cargo=placed?`${art(k)}<b>${trade(k)}</b>${prize(earn)}`:`${ic('sailboat')}<b>${r.name}</b><small>待装货</small>`
    const fees=goods[k].fees
    const sockets=fees.map((fee,x)=>{
@@ -225,7 +228,7 @@ export function mount(submit,back){
    const verb=insured?'少赔':'领'
    const occupied=owner?`<p class="berth-who">${pawn(owner)} <b>${name(owner)}</b> 已占位</p>`:''
    const outcome=settled?`<p>本航 ${total} 艘${side.verb}，${result}。${!owner?'无人占位。':hit?(insured?'保险赔付抵消 '+amount+' 金。':'已领 '+amount+' 金。'):'没有收入。'}</p>`:''
-   const why=insured?'占位玩家也负责保险，这笔船坞收入会抵扣保险赔款。':!owner&&active&&s.phase==='place'?'当前可用资金不足，不能在这里派人。':''
+   const why=!owner&&!settled&&arrived(s,j.key)?'已有船停在这里，不能再派帮手。':insured?'占位玩家也负责保险，这笔船坞收入会抵扣保险赔款。':!owner&&active&&s.phase==='place'?'当前可用资金不足，不能在这里派人。':''
    return `<h2>${ic(side.icon)} ${side.name} · ${condition}</h2>${occupied}
     <div class="berth-summary"><span>标准费用<b>${fee} 金</b></span><span>达标${verb}<b>${amount} 金</b></span><span>按标准费净赚<b>${amount-fee} 金</b></span></div>
     ${outcome}<p>${condition}才算达标。未达标领不到钱，已付费用不退。</p>
@@ -242,6 +245,9 @@ export function mount(submit,back){
      const state=settled?(hit?(insured?'已抵扣':'已领')+' '+amount+' 金':'未达标'):'达标'+verb+' '+amount+' 金'
      label=title+'，'+name(owner)+' 已占，'+state
      content=`<span class="berth-owner">${pawn(owner)}<b>${name(owner)}</b></span><span class="berth-outcome">${state}</span>`
+   }else if(!settled&&arrived(s,j.key)){
+     label=title+'，已有船到港，不能再派人'
+     content='<span class="unused">已到港</span>'
    }else if(settled){
      label=title+'，无人占位'
      content=`<span class="unused">无人占位</span>`
@@ -266,11 +272,17 @@ export function mount(submit,back){
  function settlement(full=false){
    const end=s.phase==='end'
    const rows=end?[...s.results].sort((a,b)=>b.score-a.score):v.players
-   const winners=end?rows.filter(r=>r.score===rows[0].score).map(r=>name(r.seat)).join('、'):''
-   return `<div class="ledger"><h3>${ic(end?'medal':'receipt')} ${end?winners+' 胜出':'本航结算'}</h3>
-   <div class="tally muted"><span>玩家</span><span>现金</span><span>${end?'股值':'收入'}</span><span>${end?'总值':'净现金'}</span></div>
+   const winners=end?rows.filter(r=>r.score===rows[0].score).map(r=>name(r.seat)):[]
+   return `<div class="ledger"><h3>${ic(end?'medal':'receipt')} ${end?winners.join('、')+(winners.length>1?' 并列获胜':' 获胜'):'本航结算'}</h3>
+   <div class="tally muted"><span>玩家</span><span>现金</span><span>${end?'股值':'分账'}</span><span>${end?'总值':'现金变化'}</span></div>
    ${rows.map(({seat:p,stock,score})=>`<div class="tally ${me===p?'mine':''}"><b>${name(p)}</b><span>${s.cash[p]}</span><span>${end?stockValue(stock,s.prices):inc(s.gains[p]??0)}</span><b>${end?score:inc(s.cash[p]-s.start[p])}</b></div>${full&&end?`<p>${stock.map((q,i)=>q?trade(i)+' × '+q:'').filter(Boolean).join('　')} · 欠款 ${repay*s.debt[p]}</p>`:''}`).join('')}
-   ${full?`<p>${end?'总值已扣除每笔 '+repay+' 金的欠款。':'收入列含分账与保险赔付。净现金另计买股、派人、借款等现金变化。'}</p>${s.boats.map((b,i)=>`<p>${shipName(i)} · ${b.raided?'被劫后':''}${b.dest==='dock'?'到港，股价涨一档':'送修'} · 货款 ${b.raided||b.dest==='dock'?freight(s,i):0}</p>`).join('')}<p>保险赔付 ${s.repairs-s.covered} 金，公库补足 ${s.covered} 金。</p>`:''}</div>`
+   ${full?`<p>${end?'总值 = 现金 + 股值 − 欠款。抵押股也算股值。':'分账包括货款、泊位收入和保险赔款。现金变化还包括竞拍、买股、派人、预收保费和借还款。'}</p>
+    ${s.boats.map((b,i)=>{
+      const crew=b.raided?s.pirates:b.dest==='dock'?b.crew:[]
+      const split=crew.length?(b.raided?'每名海盗':'每个帮手')+'分 '+freight(s,i)/crew.length+' 金':'无人分货款'
+      return `<p>${shipName(i)} · ${b.raided?'被劫后':''}${b.dest==='dock'?'到港，股价涨到 '+s.prices[b.cargo]+' 金':'送修，股价不变'} · ${split}</p>`
+    }).join('')}
+    <p>${s.jobs.insure?'保险人赔付 '+(s.repairs-s.covered)+' 金，公库补足 '+s.covered+' 金。':'无人承保，船坞收入由公库支付。'}</p>`:''}</div>`
  }
  function actions(){
   const prompt=me===null?'旁观中':!online?'重连中':locked?'确认中':!v.canAct?'只读':active?'轮到你':'等待 '+name(s.turn)
@@ -280,18 +292,11 @@ export function mount(submit,back){
   if(phase==='end'||phase==='ledger'){
     return `${settlement()}<div class="cta">${btn('ledger','明细','outline')}${phase==='end'?btn('back','返回房间','gold'):active?btn('next','下一航 '+ic('arrow-right'),'gold'):`<small>${prompt}</small>`}</div>`
   }
-  const sym=({opening:'users',consent:'users',auction:'gavel',buy:'trending-up',plan:'ship',place:'users',roll:'dice',board:'skull',pilot:'steering-wheel',raid:'skull'})[phase]
+  const sym=({auction:'gavel',buy:'trending-up',plan:'ship',place:'users',roll:'dice',board:'skull',pilot:'steering-wheel',raid:'skull'})[phase]
   const small=`<div class="caption"><strong>${ic(sym)}${phases[phase]+suffix}</strong><em>${prompt}</em></div>`
-  if(phase==='opening'){
-    detail='首航由最年长的真人起拍。请同桌确认后选择座位。'
-    if(active)buttons=btn('oldest','选择起拍人','gold')
-  }
-  if(phase==='consent'){
-    detail='首航无人出价。是否同意由 '+s.proposal+' 号 · '+name(s.proposal)+' 免费担任港务长？'
-    if(active)buttons=btn('restart','重新竞拍','outline')+btn('agree','同意','gold')
-  }
   if(phase==='auction'){
-    detail=`${s.bidder?name(s.bidder)+' 领先，出价 '+s.bid+' 金。':'尚无人出价。'}胜者可购股，决定货物和起点。${active&&amount<=available()?borrow(amount):''}`
+    const offer=s.bidder?`${name(s.bidder)} 领先，已出 ${s.bid} 金。`:`若全员退出，${s.first} 号位免费${s.round===1?'就任':'留任'}。`
+    detail=offer+(active&&amount<=available()?borrow(amount):'')
     if(active)buttons=btn('pass','退出竞拍','outline')+(amount<=available()?stepper('bid',amount,amount<=s.bid+1,amount>=available())+btn('offer','出价','gold'):'')
   }
   if(phase==='buy'){
@@ -307,26 +312,32 @@ export function mount(submit,back){
     const a=currentVacancy()
     if(a){
      detail=(a.pay?berthChoice(s,a,me):`<b>${a.name}</b> · ${a.hint}。`)+borrow(a.cost)
-     buttons=btn('undo','取消','outline')+btn('send',a.pay?'付 '+a.cost+' 金派人':a.cost<0?'领取 '+prize(-a.cost):(a.relief?'救济派人 ':'派人 ')+money(a.cost),'gold')
+     if(a.relief)detail='<b>'+a.name+'</b> · 救济登船，付完余款 '+a.cost+' 金。到港后照常分账。'
+     buttons=btn('undo','取消','outline')+btn('send',a.pay?'付 '+a.cost+' 金派人':a.cost<0?'领取 '+prize(-a.cost):(a.relief?'救济登船 ':'派人 ')+money(a.cost),'gold')
     }else if(selected==='pass'){
      detail='停派后，本航剩余的帮手都不能再上场。'
      buttons=btn('undo','取消','outline')+btn('send','确认停派','gold')
     }else{
-     detail=active?'点木船、泊位或职位，再确认。船上金币是登船费。':'从港务长开始，每人依次派一位帮手。'
+     detail='从港务长开始，每人依次派一位帮手。'
+     if(active){
+       detail='点木船、泊位或职位，再确认。船上金币是登船费。'
+       if(!allowed.length)detail='没有可派的位置，请点「本航停派」。'
+       else if(allowed[0].relief)detail='救济登船。交出余款 '+s.cash[me]+' 金，选择最便宜的空船位。'
+     }
      if(active)buttons=btn('stop','本航停派','outline')
     }
   }
   if(phase==='roll'){
-   detail=['每船独立掷骰，越过关口即可抵港。','本次正好停在关口，海盗就有登船机会。','本次正好停在关口，留守海盗将劫掠。'][s.dice.length]
+   detail=['每艘在航船各掷一颗骰，按点数前进。','越过 13 就到港。停在 13，海盗可以免费登上空位。',s.pirates.length?'越过 13 到港，停在 13 被劫，没到 13 送修。':'没有海盗。到达或越过 13 就到港，否则送修。'][s.dice.length]
    if(active)buttons=btn('roll',ic('dice')+' 掷骰行船','gold')
   }
   if(phase==='board'){
-   detail='按海盗座次选择，登船后将与原船员平分抵港货款。'
+   detail='登船免费，到港后与船员平分。留守才能在第 3 掷劫货。'
    if(active)buttons=btn('stay','留守','outline')+s.boats.map((b,i)=>canBoard(s,i)?btn('board:'+i,'登'+shipName(i),'gold'):'').join('')
   }
   if(phase==='pilot'){
    const used=moves.reduce((t,n)=>t+Math.abs(n),0)
-   detail=`${s.pilot===1?'小':'大'}领航员可用 ± 调整在途船。剩余 ${s.pilot-used} 步，推至关口不会触发海盗。`
+   detail=`${s.pilot===1?'小':'大'}领航员可用 ± 调整在途船。剩余 ${s.pilot-used} 步，推到 13 不触发海盗，越过就到港。`
    if(active)buttons=btn('clear','重置','outline')+btn('steer',used?'确认移船':'放弃领航','gold')
   }
   if(phase==='raid'){
@@ -418,15 +429,8 @@ export function mount(submit,back){
    if(allowed.some(a=>a.key===arg))selected=arg
    else return dialog('job'+arg)
   }
-  if(manage()&&(cmd==='redeem'||cmd==='loan')){dialog('');return submit({type:cmd})}
+  if(manage()&&(cmd==='redeem'||cmd==='loan')){dialog('');return submit({type:cmd,cargo:id})}
   if(!active)return
-  if(cmd==='oldest'){
-   if(!arg)return dialog('oldest')
-   dialog('');return submit({type:'oldest',seat:id})
-  }
-  if(cmd==='agree'||cmd==='restart')return submit({type:'consent',accept:cmd==='agree'})
-  if(cmd==='pass'&&unresolvedPass(s))return dialog('agreed')
-  if(cmd==='agreed'){dialog('');return submit({type:'bid',amount:0,agreed:id})}
   if(cmd==='bid')amount+=arg==='+'?1:-1
   if(cmd==='pass'||cmd==='offer')return submit({type:'bid',amount:cmd==='pass'?0:amount})
   if(cmd==='buy')selected='buy'+arg
