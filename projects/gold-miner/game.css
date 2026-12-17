@@ -24,7 +24,8 @@ header svg{width:62%;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linec
 #totals{display:flex;align-items:center;gap:1.2cqw;flex:1}
 progress{border:none;border-radius:1cqw;height:1.12cqw;width:14cqw;overflow:hidden;background:#1d1228}
 progress::-webkit-progress-bar{background:#1d1228}
-progress::-webkit-progress-value{background:linear-gradient(#fff488,#ffaa19);border-radius:1cqw}
+progress::-webkit-progress-value{background:#ffcb42}
+progress::-moz-progress-bar{background:#ffcb42}
 #level{color:#b7f7e8;max-width:34%;overflow:hidden;text-overflow:ellipsis;margin-right:auto;flex:1}
 #tools{bottom:0;justify-content:space-between;background:linear-gradient(#503044,#2d2033);border-top:.22cqw solid #160f22}
 #tools button{height:3.85cqw;min-width:13.5cqw}
@@ -91,7 +92,8 @@ dialog button{font-size:18px;border:3px solid #542334;border-radius:12px;padding
  #tools{height:auto;min-height:24cqw;flex-wrap:wrap;justify-content:space-around;padding:3.5cqw 2cqw max(4cqw,env(safe-area-inset-bottom))}
  #tools button{height:13cqw;min-width:30cqw;font-size:4.5cqw}
  #blast canvas{width:9cqw}
- #tools #leave{min-width:20cqw}
+ #tools #leave{min-width:25cqw;padding-inline:1.5cqw;font-size:4cqw}
+ #tools #status{line-height:1.17;overflow-wrap:anywhere}
  #status{flex:1 0 100%;order:-1}
  #shade{inset:14cqw 0 0;overflow:auto}
  #shop,#done{width:94%;padding:4cqw}
@@ -126,7 +128,11 @@ body{background:radial-gradient(ellipse at 50% 40%,#93643b,#351e18 82%)}
  #launch button{height:12cqw;font-size:4cqw;letter-spacing:normal;min-width:20cqw}
  #field{top:14cqw;height:calc(100% - 42cqw);transform:none;aspect-ratio:auto}
  #launch,#tools{height:28cqw}
- #status{font-size:3.2cqw}
+ #tools{display:grid;grid-template-columns:1.2fr 1fr 1fr;grid-template-rows:9cqw 13cqw;gap:1cqw 1.4cqw;padding:1cqw 2cqw 3cqw}
+ #tools:has(#leave[hidden]){grid-template-columns:1fr 1fr}
+ #tools button,#tools #leave{min-width:0;padding:0;font-size:3.95cqw}
+ #tools #blast canvas{width:7.8cqw}
+ #status{grid-column:1/-1;font-size:3.2cqw}
 }
 @media(max-aspect-ratio:1/1) and (min-aspect-ratio: .75){
  #field{top:14cqw}
@@ -141,6 +147,18 @@ body{background:radial-gradient(ellipse at 50% 40%,#93643b,#351e18 82%)}
 .badge[data-color="2"]{--rope:#fd76ae}
 .badge[data-color="3"]{--rope:#8bb5ff}
 .badge[data-color="4"]{--rope:#e1f464}
+.badge[data-color="5"]{--rope:#d6a0ff}
+#game:is([data-size="4"],[data-size="5"],[data-size="6"]) #crew{justify-content:space-around}
+#crew:has(>div:nth-child(6)) .badge{width:15.55cqw}
+@media(min-aspect-ratio:1.001) {
+  #game[data-size="4"]{width:min(100vw,160dvh)}
+  #game[data-size="5"]{width:min(100vw,176dvh)}
+  #game[data-size="6"]{width:min(100vw,190dvh)}
+  #game:is([data-size="4"],[data-size="5"],[data-size="6"]){height:min(100dvh,70.71vw);aspect-ratio:auto}
+  #game:is([data-size="4"],[data-size="5"],[data-size="6"]) #field{height:calc(100% - 10cqw);aspect-ratio:auto}
+}
+#tools #leave:disabled{background:#563626;color:#d7b99c;border-color:#93644b;box-shadow:none;opacity:1}
+#shade{overflow:auto;align-items:safe center}
 .badge.self{outline:.19cqw solid var(--rope)}
 .badge strong{border-radius:1.5cqw;background:var(--rope);font:bold 1.19cqw/1.82cqw Arial;min-width:2.25cqw;text-align:center;color:#2e1820}
 .badge b{color:#ffda65;font:bold 1.53cqw Arial}
@@ -151,6 +169,20 @@ body{background:radial-gradient(ellipse at 50% 40%,#93643b,#351e18 82%)}
 #scoreboard p{text-align:center}
 #scoreboard .hint{font-size:.92em;color:#784126}
 #rank-summary{color:#8a4523}
+#wardrobe{width:min(520px,96vw);padding:clamp(12px,3vw,22px);max-height:96dvh}
+#wardrobe p{text-align:center;color:#785031;font-size:clamp(12px,3.2vw,15px)}
+#outfits{display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(6px,1.6vw,12px);margin:12px 0 16px}
+#outfits button{position:relative;flex-direction:column;padding:5px 1px;min-width:0;background:linear-gradient(#fff5d1,#ffd082);color:#603019;border:3px solid #b46a37;box-shadow:0 3px #813d22;font-size:clamp(14px,3.6vw,18px)}
+#outfits canvas{width:100%;max-height:22dvh;object-fit:contain}
+#outfits [aria-pressed=true]{background:linear-gradient(#c7fcdb,#60d5b1);border-color:#22634e;color:#124630;box-shadow:0 3px #124630}
+#outfits [aria-pressed=true]::after{content:'✓';position:absolute;right:4px;top:4px;border-radius:50%;background:#18543d;color:white;width:1.35em;line-height:1.35em}
+@media(max-aspect-ratio:1/1){
+ #launch button{min-width:16cqw;padding-inline:1.7cqw}
+ #launch #start{font-size:4cqw}
+ #mission{font-size:3cqw}
+ #shop .row{gap:1.3cqw}
+ #shop .row button{padding-inline:1.5cqw;font-size:3.25cqw}
+}
 .standings{width:100%;table-layout:fixed;text-align:right;border-collapse:collapse;font-variant-numeric:tabular-nums}
 .standings td,.standings th{padding:.52em .24em;border-bottom:1px solid #ab632e59}
 .standings th{color:#814326;font-size:.88em;white-space:nowrap}
@@ -166,7 +198,9 @@ body{background:radial-gradient(ellipse at 50% 40%,#93643b,#351e18 82%)}
  .badge{width:16.2cqw;height:9.2cqw;grid-template-columns:auto minmax(0,1fr);grid-template-rows:1fr 1fr;border-radius:1.7cqw;gap:0 .5cqw;padding:.5cqw;font-size:2.57cqw}
  .badge b{grid-column:1/-1;text-align:center;font-size:3.25cqw}
  .badge strong{font-size:2.36cqw;line-height:3.5cqw;padding:0 .35cqw}
- .badge.self{outline-width:.5cqw}
+ #crew:has(>div:nth-child(6)) .badge{padding:.3cqw;font-size:2.25cqw}
+ #crew:has(>div:nth-child(6)) .badge b{font-size:2.9cqw}
+ .badge.self{outline-width:.4cqw}
  #crew>div:first-child:nth-last-child(-n+3) .badge,#crew>div:first-child:nth-last-child(-n+3)~div .badge{width:23cqw}
  #rank{width:9.5cqw;border-radius:50%}
  #rank span{display:none}

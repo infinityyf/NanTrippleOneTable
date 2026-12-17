@@ -1,18 +1,20 @@
 import { pens, miner, jewel, dark, claw } from './paint.js'
-import { random, regions, colors, theme, speed, sweep, PIVOT, minerals, moving, STAGE_MS } from './mine.js'
+import { random, regions, colors, theme, speed, sweep, PIVOT, minerals, moving, STAGE_MS, fieldWidth, WIDTH } from './mine.js'
 
-export function deposits(c,items,sy) {
+export function deposits(c,items,sy,width=WIDTH) {
   const {oval}=pens(c)
-  const size=Math.min(1.35,Math.sqrt(sy))
+  const size=Math.min(width>WIDTH?1.65:1.35,Math.sqrt(sy))
   for(const o of items)if(!o.dir) {
-    const r=minerals[o.t][0]*size
+    const center=65+Math.round((o.x-65)/90)*90
+    const r=Math.min(minerals[o.t][0]*size,44-Math.abs(center-o.x))
     oval(o.x,o.y*sy+5,r+3,r*.86,'#210e214f')
     jewel(c,o.t,o.x,o.y*sy,r/31,o.id)
   }
 }
 export function board(c,s,seat,now,lag,sy=1) {
   const {path,at,glint,label,oval}=pens(c)
-  const size=Math.min(1.35,Math.sqrt(sy)), pivot=PIVOT*sy
+  const width=fieldWidth(s.crew.length)
+  const size=Math.min(width>WIDTH?1.65:1.35,Math.sqrt(sy)), pivot=PIVOT*sy
   const time=now/1000, elapsed=STAGE_MS-s.left+lag
   for(const o of s.objects) {
     const x=moving(o,elapsed)
@@ -31,8 +33,8 @@ export function board(c,s,seat,now,lag,sy=1) {
     const len=p.hook==='aim'?p.len:p.hook==='out'?p.len+lag*.78:
       Math.max(43,p.len-lag*(p.load?minerals[p.load.t][2]*(p.boosts.includes('power')?1.8:1):810)*.001)
     const x=p.x+sin*len,y=pivot+cos*len*sy
-    const scale=s.crew.length===1?Math.min(1.95,.91*sy):Math.min(1.04,.68*sy)
-    miner(c,p.x,pivot-scale*26,scale,color,time+i,p.hook==='in')
+    const scale=s.crew.length===1?Math.min(1.95,.91*sy):Math.min(1.04*width/WIDTH,.68*sy)
+    miner(c,p.x,pivot-scale*26,scale,color,time+i,p.hook==='in',p.look)
 
     c.save()
     if(!mine&&self)c.globalAlpha=.73
@@ -72,19 +74,19 @@ const sky=[
   ['#55678d','#ffcb8a','#98634f','#693835','#9a5c38','#492729'],
   ['#ffab58','#ffefaa','#c86942','#984232','#c87935','#713623']
 ]
-function west(c,zone,base) {
+function west(c,zone,base,width) {
   const {path,box,oval,at,grad}=pens(c)
   const p=sky[zone],roll=random(500+zone)
-  box(0,0,1120,base,0,grad(0,base,p[0],p[1]))
-  const sun=base>480?760:870
+  box(0,0,width,base,0,grad(0,base,p[0],p[1]))
+  const sun=(base>480?760:870)*width/WIDTH
   oval(sun,base*.47,base*.21,base*.21,'#fffab2')
   for(let i=0;i<11;i++) {
-    at(roll()*1200-50,base*(.12+roll()*.38),.54+roll()*.45,()=>{
+    at(roll()*(width+80)-50,base*(.12+roll()*.38),.54+roll()*.45,()=>{
       path('M-92 5 Q-88 -2 -57 -1 Q-45 -21 -22 -15 Q4 -43 27 -13 Q53 -16 62 0 Q92 0 94 6Z','#fffce4ce')
     })
   }
   for(let layer=0;layer<2;layer++) {
-    for(let i=-1;i<11;i++) {
+    for(let i=-1;i<width/128+2;i++) {
       const h=base*(.18+roll()*.46)*(1-.38*layer)
       const x=i*128+roll()*66
       at(x,base,1,()=>{
@@ -94,15 +96,15 @@ function west(c,zone,base) {
       })
     }
   }
-  box(0,base-16,1120,16,0,'#f6c778')
+  box(0,base-16,width,16,0,'#f6c778')
   for(let i=0;i<13;i++) {
-    const x=roll()*1120
+    const x=roll()*width
     at(x,base-8,roll()*.38+.35,()=>{
       path('M-8 0 L-8 -29 Q-40 -28 -34 -61 Q-27 -69 -24 -58 Q-26 -42 -8 -44 L-8 -81 Q0 -98 8 -82 L8 -59 Q22 -60 20 -74 Q27 -84 31 -72 Q35 -44 8 -46 L8 0Z','#627441','#56432c',3)
       path([0,-77,0,-10],null,'#a9b452',3)
     })
   }
-  for(const [x,k] of [[72,.9],[1010,.65]]) at(x,base-5,k,()=>{
+  for(const [x,k] of [[72,.9],[width-110,.65]]) at(x,base-5,k,()=>{
     for(let side of [-1,1]){
       path([side*42,0,side*22,-84],null,'#65412f',10)
       path([side*35,-5,-side*28,-65],null,'#7a4125',7)
@@ -113,33 +115,33 @@ function west(c,zone,base) {
     path([-22,-97,-22,-129,15,-120,-22,-113],'#cf4020','#774021',3)
   })
 }
-export function landscape(c,zone,stretch=1) {
+export function landscape(c,zone,stretch=1,width=WIDTH) {
   const {path,box,oval,grad,at}=pens(c)
   const roll=random(972+zone),p=sky[zone]
-  west(c,zone,154*stretch)
+  west(c,zone,154*stretch,width)
   c.scale(1,stretch)
-  box(0,152,1120,528,0,grad(152,528,p[4],p[5]))
+  box(0,152,width,528,0,grad(152,528,p[4],p[5]))
   for(let y=158;y<680;y+=62+roll()*34) {
     const dots=[-10,690]
     let phase=roll()*5
-    for(let x=-10;x<=1170;x+=48)dots.push(x,y+Math.sin(x/87+phase)*17+roll()*24)
-    dots.push(1170,690)
+    for(let x=-10;x<=width+50;x+=48)dots.push(x,y+Math.sin(x/87+phase)*17+roll()*24)
+    dots.push(width+50,690)
     path(dots,'#52221016','#fad48230',3)
   }
   for(let i=0;i<1050;i++) {
-    at(roll()*1120,155+roll()*525,.18+roll()*.66,()=>{
+    at(roll()*width,155+roll()*525,.18+roll()*.66,()=>{
       path([-13,0,-5,-9,5,-7,10,0,1,3],i%3?'#41160621':'#ffe07a26')
       if(i%7===0) oval(12,6,4,2,'#48150528')
     },roll())
   }
   for(let i=0;i<26;i++) {
-    const x=roll()*1120,y=170+roll()*510
+    const x=roll()*width,y=170+roll()*510
     path([x,y,x+17,y+18,x+12,y+33,x+35,y+55],null,'#6428052b',2)
     path([x+17,y+18,x+39,y+15],null,'#6428052b',1.5)
   }
   c.scale(1,1/stretch)
   c.translate(0,151*(stretch-1))
-  for(let x=0;x<1150;x+=28){
+  for(let x=0;x<width+30;x+=28){
     oval(x,154,23,10+roll()*13,'#753819')
     oval(x,149,22,6+roll()*11,'#ae5e2a')
     oval(x,147,19,3+roll()*7,'#f2bb5b')
@@ -150,7 +152,7 @@ export function poster(c,zone) {
   west(c,zone,507)
   box(0,502,1120,178,0,grad(500,180,'#df984c','#733819'))
   const roll=random(395)
-  for(let i=0;i<85;i++)jewel(c,i%4?'G':'r',roll()*1120,509+roll()*190,.6+roll()*1.1)
+  for(let i=0;i<85;i++)jewel(c,i%4?'G':'r',roll()*width,509+roll()*190,.6+roll()*1.1)
   // Keep the lamp, crank and gold inside the narrowest centered crop.
   const light=c.createRadialGradient(804,348,65,804,348,285)
   light.addColorStop(0,'#fff369df')
@@ -167,5 +169,5 @@ export function poster(c,zone) {
   },.29)
   jewel(c,'d',184,437,2.06)
   glint(935,341,37);glint(707,239,22);glint(875,453,20)
-  for(let i=0;i<21;i++)glint(roll()*1120,430+roll()*163,5+roll()*14)
+  for(let i=0;i<21;i++)glint(roll()*width,430+roll()*163,5+roll()*14)
 }

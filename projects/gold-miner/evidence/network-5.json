@@ -1,0 +1,202 @@
+{
+  "report": [
+    {
+      "seat": 1,
+      "viewBytes": {
+        "samples": 1444,
+        "p50": 2818,
+        "p95": 4086,
+        "max": 4543
+      },
+      "impaired": false,
+      "drawMs": {
+        "samples": 5411,
+        "p50": 14,
+        "p95": 21.1,
+        "max": 28.7,
+        "over100": 0
+      },
+      "stalls": [],
+      "snapshotMs": {
+        "samples": 1443,
+        "p50": 62.4,
+        "p95": 63.9,
+        "max": 66,
+        "over100": 0
+      },
+      "clickToShotMs": {
+        "samples": 43,
+        "p50": 57.7,
+        "p95": 61.3,
+        "max": 62.6,
+        "over100": 0
+      },
+      "late": 0
+    },
+    {
+      "seat": 2,
+      "viewBytes": {
+        "samples": 1444,
+        "p50": 2818,
+        "p95": 4086,
+        "max": 4543
+      },
+      "impaired": false,
+      "drawMs": {
+        "samples": 5418,
+        "p50": 14,
+        "p95": 20.9,
+        "max": 31.8,
+        "over100": 0
+      },
+      "stalls": [],
+      "snapshotMs": {
+        "samples": 1443,
+        "p50": 62.4,
+        "p95": 63.9,
+        "max": 66,
+        "over100": 0
+      },
+      "clickToShotMs": {
+        "samples": 47,
+        "p50": 57.7,
+        "p95": 61.2,
+        "max": 62.7,
+        "over100": 0
+      },
+      "late": 0
+    },
+    {
+      "seat": 3,
+      "viewBytes": {
+        "samples": 1444,
+        "p50": 2818,
+        "p95": 4086,
+        "max": 4543
+      },
+      "impaired": false,
+      "drawMs": {
+        "samples": 5425,
+        "p50": 14,
+        "p95": 20.9,
+        "max": 33.1,
+        "over100": 0
+      },
+      "stalls": [],
+      "snapshotMs": {
+        "samples": 1443,
+        "p50": 62.4,
+        "p95": 63.9,
+        "max": 67.1,
+        "over100": 0
+      },
+      "clickToShotMs": {
+        "samples": 51,
+        "p50": 58.4,
+        "p95": 62.1,
+        "max": 64.2,
+        "over100": 0
+      },
+      "late": 0
+    },
+    {
+      "seat": 4,
+      "viewBytes": {
+        "samples": 1444,
+        "p50": 2818,
+        "p95": 4086,
+        "max": 4543
+      },
+      "impaired": false,
+      "drawMs": {
+        "samples": 5432,
+        "p50": 14,
+        "p95": 20.9,
+        "max": 28.1,
+        "over100": 0
+      },
+      "stalls": [],
+      "snapshotMs": {
+        "samples": 1443,
+        "p50": 62.4,
+        "p95": 63.9,
+        "max": 65.9,
+        "over100": 0
+      },
+      "clickToShotMs": {
+        "samples": 57,
+        "p50": 58.1,
+        "p95": 61.9,
+        "max": 63,
+        "over100": 0
+      },
+      "late": 0
+    },
+    {
+      "seat": 5,
+      "viewBytes": {
+        "samples": 1155,
+        "p50": 2818,
+        "p95": 4092,
+        "max": 4464
+      },
+      "impaired": true,
+      "drawMs": {
+        "samples": 5435,
+        "p50": 14,
+        "p95": 20.9,
+        "max": 24.4,
+        "over100": 0
+      },
+      "stalls": [],
+      "snapshotMs": {
+        "samples": 1154,
+        "p50": 73.5,
+        "p95": 145.7,
+        "max": 151.1,
+        "over100": 278
+      },
+      "clickToShotMs": {
+        "samples": 41,
+        "p50": 145.5,
+        "p95": 208.5,
+        "max": 246.6,
+        "over100": 36
+      },
+      "late": 0
+    }
+  ],
+  "host": {
+    "tick": {
+      "samples": 1505,
+      "p50": 62.4,
+      "p95": 63.8,
+      "max": 65.7,
+      "over100": 0
+    },
+    "worker": {
+      "samples": 1506,
+      "p50": 0.2,
+      "p95": 0.3,
+      "max": 2.9,
+      "over100": 0
+    },
+    "broadcast": {
+      "samples": 1506,
+      "p50": 0.1,
+      "p95": 0.2,
+      "max": 0.4,
+      "over100": 0
+    }
+  },
+  "common": 1155,
+  "mismatches": 0,
+  "waves": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "atGoalMs": 26255,
+  "final": "团队 $29307"
+}

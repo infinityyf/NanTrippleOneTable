@@ -1,5 +1,14 @@
 // Public field descriptions and geometry, shared by the renderer and the server.
-export const WIDTH = 1120, HEIGHT = 680, PIVOT = 151, REST = 43, STAGE_MS = 60000
+export const WIDTH = 1120, HEIGHT = 680, PIVOT = 151, REST = 43, STAGE_MS = 90000
+export const WAVES = 3
+export const looks = ['老金','小焰','铁岩','阿岚','老钟','星野']
+export const fieldWidth = count=>WIDTH+180*Math.max(0,count-3)
+export const precious = t=>minerals[t][1]>=500
+export const canPass = s=>total(s)>=s.target || s.highLeft===0
+export const nextGoal = (s,stage)=>{
+  const need=goal(stage,s.crew.length), cash=total(s)
+  return Math.max(Math.min(s.target,cash)+need,cash+Math.round(need*.6))
+}
 export const SELECT_MAX = 9999
 export const regions = ['黄沙谷', '赤霞峡', '白石岭', '紫铜山', '暮光镇', '日出岭']
 export const types = ['初入矿谷','碎石小径','闪光洞口','邮差的包裹','蓝晶阶梯','驮晶巡游','鼹鼠隧道','断层矿带','火药回廊','藏宝天井']
@@ -21,7 +30,9 @@ export const minerals = {
 export function goal(stage, people) {
   const need = [650,950,1250,1450,1750,1850,1350,1900,2050,1950][kind(stage)]
   const depth = Math.min(500, Math.max(0, Math.floor((stage-4)/7))*65)
-  return Math.round((need + depth)*(1 + .49*(people-1))/10)*10
+  // A solo miner handles the full field. Teams share a per-miner quota.
+  const factor = people===1 ? 1.55 : people*1.2
+  return Math.round((need + depth)*factor/10)*10
 }
 export function random(seed) {
   let a = seed >>> 0
@@ -44,7 +55,8 @@ const strata = [
   ['..r..G....g.','.G..r..G.g..','...O..R...O.','r.G..O..G...', 'O...G..O.r.O']
 ]
 export function field(stage, count) {
-  const roll = random(Math.imul(stage,91423)+count*961)
+  const baseCount = Math.min(count,3)
+  const roll = random(Math.imul(stage,91423)+baseCount*961)
   const rows = strata[kind(stage)]
   const deep = stage>10, grid = rows.map(r=>[...r])
   // A different shaft plan for every pass. Shift whole layers, then mirror.
@@ -60,7 +72,7 @@ export function field(stage, count) {
   if (stage>1) for(const t of 'sss') add(t)
   if (stage>3) for(const t of 'rf') add(t)
   if (deep) for(const t of 'xGbG') add(t)
-  for (let i=1;i<count;i++) for (const t of (stage<3?'OOGGg':'OdGGg')) add(t)
+  for (let i=1;i<baseCount;i++) for (const t of (stage<3?'OOGGg':'OdGGg')) add(t)
   // Keep the central approach open. The lower blast pockets still block side prizes.
   if (deep) {
     const holes=free.filter(([x,y])=>y>=2 && (x<4 || x>7))
@@ -75,6 +87,18 @@ export function field(stage, count) {
       if(y>=0) grid[y][x]='d'
     }
   }
+  // Extend the shaft on both sides. Each additional miner brings two
+  // columns with ore spread across all five depths, including the edges.
+  for(let i=3;i<count;i++) {
+    const types=[...(stage<3?'OOGGg':'OdGGg')]
+    const flip=roll()<.5
+    grid.forEach((row,j)=>{
+      const t=types.splice(Math.floor(roll()*types.length),1)[0]
+      const left=!!(j%2)===flip
+      row.unshift(left?t:'.')
+      row.push(left?'.':t)
+    })
+  }
   let objects=[]
   grid.forEach((row,j)=>row.forEach((t,i)=>{
     if(t==='.') return
@@ -83,9 +107,33 @@ export function field(stage, count) {
     // Reserve space for motion within each vein, including the edge of the mine.
     const x = 65+i*90+Math.round((roll()*2-1)*(move?1:43-radius))
     const y = 247+j*94+Math.round((roll()*2-1)*(45-radius))
-    objects.push({id:j*12+i,t,x,y,dir:move?(roll()<.5?1:-1):0})
+    objects.push({id:j*row.length+i,t,x,y,dir:move?(roll()<.5?1:-1):0})
   }))
   return objects
+}
+// Each wave is finite and only built after enough ore has left the board.
+// Occupied cells include items being reeled in. No extra per-frame terrain data.
+export function pack(stage) { return stage<3?'OGgG':'OGgd' }
+export function refill(s) {
+  const n=s.crew.length, columns=12+2*Math.max(0,n-3), cells=columns*5
+  const used=new Set(s.objects.map(o=>o.id%cells))
+  for(const p of s.crew)if(p.load)used.add(p.load.id%cells)
+  const roll=random(s.stage*31013+n*97+s.wave*1301)
+  const slots=[]
+  for(let x=0;x<columns;x++)for(let y=0;y<5;y++) {
+    const id=y*columns+x
+    if(!used.has(id))slots.push(id)
+  }
+  // Split the available cells left-to-right so every part of the field refills.
+  const bundle=pack(s.stage)
+  for(let i=0;i<n;i++){
+    const pool=slots.slice(Math.floor(i*slots.length/n),Math.floor((i+1)*slots.length/n))
+    for(const t of bundle) {
+      const cell=pool.splice(Math.floor(roll()*pool.length),1)[0]
+      const x=65+cell%columns*90, y=247+Math.floor(cell/columns)*94
+      s.objects.push({id:s.wave*cells+cell,t,x,y,dir:0})
+    }
+  }
 }
 export function point(p) {
   return [p.x+Math.sin(p.angle)*p.len,PIVOT+Math.cos(p.angle)*p.len]
@@ -94,4 +142,4 @@ export const sweep = (phase) => 1.297*Math.sin(phase)
 export const speed = stage=>1.45+Math.min(.43,(stage-1)*.018)
 export const moving = (item,elapsed)=>item.dir ? item.x+item.dir*19*Math.sin(elapsed*.0036+item.id) : item.x
 export function total(s) { return s.crew.reduce((v,p)=>v+p.cash,0) }
-export const colors = ['#26e7cc','#ff9b43','#fd76ae','#8bb5ff','#e1f464']
+export const colors = ['#26e7cc','#ff9b43','#fd76ae','#8bb5ff','#e1f464','#d6a0ff']

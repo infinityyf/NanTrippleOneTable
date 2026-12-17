@@ -41,6 +41,7 @@
   </section></div>
   <div id="launch" hidden>
     <button id="pick">选关</button>
+    <button id="dress" aria-haspopup="dialog">选角色</button>
     <span id="mission"></span>
     <button class="primary" id="start">开始探矿</button>
   </div>
@@ -48,7 +49,7 @@
     <button id="blast"><canvas width="64" height="64"></canvas><span></span></button>
     <div id="status"></div>
     <button class="primary" id="drop">放钩 ↓</button>
-    <button class="primary" id="leave" hidden>收工</button>
+    <button class="primary" id="leave" hidden>立刻过关</button>
   </div>
   <div id="count" hidden></div>
   <div id="shade" hidden>
@@ -57,7 +58,7 @@
       <p id="purse"></p>
       <div id="shelf"></div>
       <p id="nextGoal"></p>
-      <div class="row"><button id="finish">结束探险</button><button class="primary" id="ready">继续探矿</button></div>
+      <div class="row"><button id="redress" aria-haspopup="dialog">换装</button><button id="finish">结束探险</button><button class="primary" id="ready">继续探矿</button></div>
     </section>
     <section id="done" class="panel" hidden>
       <h1 id="verdict"></h1>
@@ -68,6 +69,12 @@
   </div>
   <aside id="toast" role="status">正在连接房间…</aside>
 </main>
+<dialog id="wardrobe" aria-labelledby="closet-title">
+  <h1 id="closet-title">选择矿工</h1>
+  <p>点击换装，只改变外观。绳索颜色跟随座位。</p>
+  <div id="outfits"></div>
+  <button id="keep">返回</button>
+</dialog>
 <dialog id="scoreboard" aria-labelledby="rank-title">
   <h1 id="rank-title">采矿排名</h1>
   <p id="rank-summary"></p>
@@ -77,11 +84,12 @@
 </dialog>
 <dialog id="guide">
   <h1>矿工手册</h1>
-  <p>每关 60 秒，所有人的余额相加达到目标就能进补给站。多人共用矿场，先碰到矿物的钩子拿走它。</p>
+  <p>开局前点「选角色」，补给站里可换装。每关 90 秒，全队余额合计达到目标即可过关。挖走一批矿物后会自动补矿，最多补三批。多人共用矿场，先碰到矿物的钩子拿走它。</p>
   <p><b>↓ / S / 空格</b> 或点矿场放钩。看准虚线，钩子碰到东西会自动回收。金块越大越重，钻石轻又值钱。时间到时只计算已拉到手的收入。</p>
   <p><b>↑ / W</b> 引爆雷管，丢掉钩上物。小心红色炸药桶，连锁爆炸也会毁掉附近矿物。</p>
   <p>星灯集齐三盏额外 +480。福袋里有金币、雷管或当关大力效果。驮晶鼹鼠和钻石都值 600。</p>
-  <p>达标后可继续攒钱或全员收工。补给消耗自己的余额，雷管保留，其余仅下一关生效。全员准备或倒计时结束自动出发。房主可在补给站结算。点击奖杯查看每人的本关采得、累计采得和余额。头顶显示累计采得和名次，同额并列。购物不影响排名。</p>
+  <p>达标后可继续挖到时间结束，也可由房主点「立刻过关」，提前结算会计入已钩住的矿物。收齐已出现的大金块、钻石和驮晶鼹也能过关，之后补矿仍可过关，炸毁的不算。</p>
+  <p>补给消耗自己的余额，雷管保留，其余仅下一关生效。全员准备或倒计时结束自动出发。房主可在补给站结算。点击奖杯查看每人的本关采得、累计采得和余额。头顶显示累计采得和名次，同额并列。购物不影响排名。</p>
   <button class="primary" id="close">明白了</button>
 </dialog>
 <script type="module" src="./client.js"></script>

@@ -15,7 +15,9 @@ const toggle=show=>{
 }
 const events=new EventSource('/events'+qs)
 events.onmessage=e=>{
+  const first=!last
   last=JSON.parse(e.data)
+  if(first)for(let i=last.game.minPlayers;i<=last.game.maxPlayers;i++)link('rooms',i+' 人桌',i,1,false)
   port?.postMessage({type:'view',view:last})
 }
 events.onerror=()=>port?.postMessage({type:'status',online:false})
@@ -43,7 +45,7 @@ function link(group,title,players,seat,blank){
   if(blank)a.target='_blank'
   document.getElementById(group).append(a)
 }
-for(let i=1;i<=5;i++)link('rooms',i+' 人桌',i,1,false)
+
 for(let i=0;i<=n;i++)link('clients',i?'打开 '+i+' 号席':'打开旁观',n,i,true)
 document.getElementById('resume').onclick=()=>toggle(false)
 document.getElementById('reset').onclick=async()=>{await rpc('reset');toggle(false)}

@@ -127,10 +127,58 @@ export function jewel(c,t,x,y,k=1,tm=0) {
     }
   })
 }
+// Shared geometry for the wardrobe portraits and the animated crew.
+const costumes=[
+  ['#ef9c58','#ffca86','#fff7d8','#ae9b7e','#456958','#648169'],
+  ['#ffc188','#ffe4aa','#e66628','#953015','#a42c23','#e95e31'],
+  ['#a85831','#d68a50','#40262b','#201b26','#225178','#4f82a0'],
+  ['#f5ab75','#ffdaad','#403039','#241c2f','#02746b','#21aa94'],
+  ['#da854e','#ffc79a','#eee9db','#8895a2','#7c3324','#aa5e33'],
+  ['#c3784c','#f6b875','#44213d','#311632','#533e91','#9768c6']
+]
+function headgear(c,look) {
+  const {path,oval,box,grad,glint}=pens(c),ink='#40261e'
+  if(look===1 || look===2) {
+    const paint=look===1?['#ff9650','#f0451c','#a42215']:['#fff588','#ffbb1f','#e57808']
+    path('M-42 -19 Q-42 -58 0 -60 Q42 -58 42 -18Z',grad(-62,43,...paint),ink,4)
+    box(-9,-64,18,41,6,paint[1],ink,3)
+    box(-49,-26,98,12,5,paint[1],ink,4)
+    path([-36,-32,-30,-43,-20,-48],null,'#fff4c4',4)
+    if(look===1) {
+      box(-42,-42,84,12,4,'#80382c',ink,2)
+      for(const side of [-1,1]) {
+        oval(18*side,-36,16,14,'#ffba46',ink,3)
+        oval(18*side,-36,11,10,'#35718c',ink,2)
+        path([18*side-6,-34,18*side,-42],null,'#ccfcff',4)
+      }
+    } else {
+      box(-17,-48,34,27,5,'#47586a',ink,3)
+      oval(0,-35,11,11,'#ffffcc',ink,2)
+      glint(-3,-38,7)
+    }
+  } else if(look===3) {
+    path('M-43 -12 Q-52 -56 -6 -58 Q40 -62 41 -8 Q18 -10 6 -31 Q-2 -5 -43 -12Z','#422638',ink,4)
+    path('M-44 -24 Q-27 -49 37 -39 L43 -27 Q-16 -36 -41 -13Z','#22cbb0',ink,3)
+    path('M32 -35 Q49 -52 61 -39 L45 -29 Q57 -31 61 -16 Q36 -16 32 -35Z','#08a694',ink,3)
+    path([20,-43,30,-35,21,-24,12,-32],'#ffd45d',ink,2)
+  } else if(look===4) {
+    oval(11,-60,13,12,'#ffeea5',ink,3)
+    path('M-41 -19 Q-39 -56 10 -57 Q40 -54 43 -16Z',grad(-60,45,'#ff8161','#d22e24'),ink,4)
+    for(const x of [-26,-11,5,22]) path([x,-29,x+5,-46],null,'#972423',3)
+    box(-47,-31,94,18,7,'#e83f2b',ink,4)
+    path([-37,-22,36,-22],null,'#ffcb63',4)
+  } else {
+    path('M-46 -4 L-43 -39 Q-23 -68 7 -62 Q44 -58 45 -25 L44 9 L31 0 L26 -24 L-27 -18 L-33 3Z',grad(-59,57,'#cfa7ff','#7751bd','#473778'),ink,4)
+    path('M-47 -24 Q-21 -35 33 -27 L51 -17 Q8 -10 -49 -15Z','#9474ed',ink,3)
+    path([-7,-57,-2,-46,10,-45,1,-37,4,-26,-7,-32,-17,-26,-15,-38,-23,-44,-12,-46],'#ffdb68',ink,2)
+    for(const side of [-1,1]) oval(side*43,1,8,15,'#ecad43',ink,3)
+  }
+}
 // A prospector with a felt hat, a bandanna, a waistcoat and a crank-driven timber winch.
-export function miner(c,x,y,k,color,time=0,pull=false) {
+export function miner(c,x,y,k,color,time=0,pull=false,look=0) {
   const {at,path,oval,box,grad,glint}=pens(c)
-  const ink='#40261e',skin='#ef9c58',light='#ffca86',hair='#fff7d8',shade='#ae9b7e'
+  const ink='#40261e',[skin,light,hair,shade,shirt,sleeve]=costumes[look]
+  const beard=look===0||look===2||look===4
   at(x,y,k,()=>{
     const winding=pull?time*8:.47
     const work=pull?Math.cos(winding)*3:0
@@ -143,10 +191,10 @@ export function miner(c,x,y,k,color,time=0,pull=false) {
       c.restore()
     }
     at(0,work,1,()=>{
-      path('M-42 7 L-39 -33 Q-33 -55 0 -54 Q33 -55 39 -33 L42 7Z','#456958',ink,4)
+      path('M-42 7 L-39 -33 Q-33 -55 0 -54 Q33 -55 39 -33 L42 7Z',shirt,ink,4)
       for(let side of [-1,1]){
         c.save();c.scale(side,1)
-        path('M33 -42 Q65 -39 61 -10 L45 -4 L30 -21Z','#648169',ink,4)
+        path('M33 -42 Q65 -39 61 -10 L45 -4 L30 -21Z',sleeve,ink,4)
         path([53,-14,58,-1],null,ink,19)
         path([53,-13,58,-1],null,skin,13)
         path('M12 -39 L30 -44 L33 -4 L12 2Z','#884024',ink,3)
@@ -155,18 +203,24 @@ export function miner(c,x,y,k,color,time=0,pull=false) {
       path('M-25 -46 L62 -62 L52 -48 L67 -39 L-4 -9Z','#cb3f1f',ink,3)
       path('M-29 -36 L-3 -15 L32 -42Z',color,ink,3)
       at(-3,-69+Math.sin(time*2.4)*1.2,1,()=>{
+        if(look===1||look===3){
+          for(const side of [-1,1]){
+            for(let i=0;i<3;i++)oval(side*(36+i*3),16+i*12,12-i,13,hair,ink,3)
+            oval(side*42,44,10,5,color,ink,2)
+          }
+        }
         oval(0,3,40,39,shade,ink,4)
         for(const side of [-1,1]) {
           oval(side*36,8,11,13,skin,ink,3)
           oval(side*37,10,4,6,'#bc643f')
         }
         path('M-36 -16 Q0 -55 34 -17 L31 19 Q31 48 0 49 Q-35 42 -34 12Z',grad(-17,57,'#b55b35',light,skin),ink,3)
-        path('M-36 0 Q-27 20 -18 15 L19 15 Q28 16 33 0 Q45 29 32 34 L35 42 L23 41 Q20 55 11 52 L0 61 L-11 55 L-18 56 L-26 45 L-35 43 L-33 33 Q-44 24 -36 0Z',grad(14,42,hair,shade),ink,3.5)
+        if(beard)path('M-36 0 Q-27 20 -18 15 L19 15 Q28 16 33 0 Q45 29 32 34 L35 42 L23 41 Q20 55 11 52 L0 61 L-11 55 L-18 56 L-26 45 L-35 43 L-33 33 Q-44 24 -36 0Z',grad(14,42,hair,shade),ink,3.5)
         path('M-14 23 Q0 12 16 22 Q13 42 0 41 Q-12 40 -14 23Z',ink)
         oval(0,36,7,3,'#fa7854')
         for(let side of [-1,1]){
           c.save();c.scale(side,1)
-          oval(15,1,9,12,hair)
+          oval(15,1,9,12,'#fff7d8')
           if(time%4.7>4.56) path([9,4,15,1,21,4],null,ink,4)
           else {
             oval(13,4,4.7,7,ink)
@@ -174,11 +228,18 @@ export function miner(c,x,y,k,color,time=0,pull=false) {
           }
           path('M5 -7 Q6 -20 26 -15 L32 -9 Q21 -10 10 -3Z',hair,ink,2)
           path([23,5,29,3],null,'#9e492e',1.6)
-          path('M0 15 Q12 12 18 19 Q24 26 34 17 Q31 33 18 31 Q3 30 0 23Z',hair,ink,2)
+          if(look===4||look===5){
+            oval(16,3,15,14,look===4?'#a4eeff36':'#47355de0',ink,3)
+            path([8,0,15,-6],null,'#ffffffc2',2.5)
+          }
+          if(!beard)oval(24,16,6,3,'#db7153')
+          if(look===0||look===4)path('M0 15 Q12 12 18 19 Q24 26 34 17 Q31 33 18 31 Q3 30 0 23Z',hair,ink,2)
           c.restore()
         }
-        oval(-1,13,14,10,grad(6,15,'#ffb76a','#dd6337'),ink,2.6)
+        oval(-1,13,beard?14:8,beard?10:5,grad(6,15,look===0?'#ffb76a':light,'#dd6337'),ink,2.6)
         oval(-5,10,5,2.6,light)
+        if(look!==0)headgear(c,look)
+        else {
         // Creased brown felt hat with a brass carbide lamp and leather strap
         path('M-44 -20 L-37 -51 Q-36 -65 -14 -59 L4 -55 L24 -62 Q36 -64 38 -45 L43 -16Z',grad(-61,45,'#ebb357','#975122','#68331b'),ink,4)
         path('M-25 -53 Q2 -44 18 -54 Q10 -39 -25 -53','#7d401f')
@@ -187,6 +248,7 @@ export function miner(c,x,y,k,color,time=0,pull=false) {
         oval(-7,-34,14,14,'#85502c',ink,3)
         oval(-7,-34,10,10,grad(-43,20,'white','#ffef8e','#ffc234'),ink,2)
         glint(-10,-37,6)
+        }
       },-.055+work*.019)
     })
     box(-75,22,150,12,2,'#8d4c26',ink,3)

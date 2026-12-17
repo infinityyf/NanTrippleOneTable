@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { field, goal, minerals, PIVOT, SELECT_MAX, total } from './mine.js'
+import { canPass, colors, field, fieldWidth, goal, minerals, pack, PIVOT, refill, SELECT_MAX, STAGE_MS, total, WAVES } from './mine.js'
 import driver from './rules.js'
 import { run } from './runtime.js'
 import { simulate } from './scripts/balance.mjs'
@@ -25,7 +25,7 @@ function deposit(s,t) {
 function shop(seats=[1],n=1) {
   const s=setup(seats,n)
   s.crew[0].cash=s.crew[0].earned=12000
-  tick(s,60000)
+  tick(s,STAGE_MS)
   return s
 }
 test('setup, preflight, active host transfer, wrong seat, unknown input',()=>{
@@ -44,22 +44,186 @@ test('setup, preflight, active host transfer, wrong seat, unknown input',()=>{
   assert.equal(execute(2,2,{type:'start',stage:19}).error.code,'INVALID')
   assert.deepEqual(execute(2,2,{type:'start',stage:1}).out,{running:true})
 })
-test('all 49,995 selectable configurations have bounded, distinct items and enough guaranteed value',()=>{
-  for(let n=1;n<=SELECT_MAX;n++)for(let count=1;count<=5;count++){
+test('cosmetics are seat-owned, shared and carried through the shop without touching play',()=>{
+  const seats=[1,2,3,4,5,6]
+  const state=driver.setup({seats})
+  assert.deepEqual(state.crew.map(p=>p.look),[0,1,2,3,4,5])
+  const dress=(seat,extra={})=>run(driver,{op:'act',seats,state,seat,hostSeat:1,action:{type:'dress',stage:1,look:2,...extra}})
+  for(const extra of [{look:-1},{look:6},{seat:1},{stage:2},{look:1.5}])assert(dress(6,extra).error)
+  assert(dress(null).error)
+  const r=dress(6)
+  for(const v of r.views)assert.deepEqual(v.crew.map(p=>p.look),[0,1,2,3,4,2])
+  const chosen=r.state
+  const control=structuredClone(state)
+  for(const s of [control,chosen]){
+    driver.reduce(s,{seat:1,hostSeat:1,action:{type:'start',stage:1}})
+    tick(s);tick(s,3000)
+    send(s,'dress',{look:4},6)
+    send(s,'drop',{shot:0},6)
+    tick(s,5000)
+  }
+  assert.equal(chosen.crew[5].look,2)
+  control.crew[5].look=2
+  assert.deepEqual(chosen,control)
+  chosen.crew[0].cash=chosen.target
+  send(chosen,'leave')
+  send(chosen,'dress',{look:4},6)
+  send(chosen,'ready',{},6)
+  send(chosen,'dress',{look:5},6)
+  tick(chosen,28000)
+  assert.equal(chosen.crew[5].look,4)
+})
+test('all 59,994 selectable configurations have bounded, distinct items and enough guaranteed value',()=>{
+  for(let n=1;n<=SELECT_MAX;n++)for(let count=1;count<=driver.max;count++){
     const items=field(n,count)
     assert.equal(new Set(items.map(o=>o.id)).size,items.length)
     assert.equal(items.filter(o=>o.t==='s').length,n===1?0:3)
     let worth=0
     for (const {x,y,t,dir} of items){
       const [r,value]=minerals[t]
-      assert(x>=r+19*Math.abs(dir)&&x<=1120-r-19*Math.abs(dir)&&y>=PIVOT+43+r&&y+r<=680)
+      assert(x>=r+19*Math.abs(dir)&&x<=fieldWidth(count)-r-19*Math.abs(dir)&&y>=PIVOT+43+r&&y+r<=680)
       worth+=value
     }
-    assert(worth>=goal(n,count))
+    const reserve=[...pack(n)].reduce((sum,t)=>sum+minerals[t][1],0)*WAVES*count
+    assert(worth+reserve>=goal(n,count)*1.5)
   }
 })
+test('wider multiplayer fields and finite reserves keep the per-miner quota fair',()=>{
+  assert.equal(driver.max,6)
+  assert.equal(new Set(colors).size,driver.max)
+  for(let stage=1;stage<=SELECT_MAX;stage++){
+    const five=field(stage,5),six=field(stage,6)
+    assert.equal(six.length,five.length+5)
+    assert.equal(six.filter(o=>o.t==='x').length,five.filter(o=>o.t==='x').length)
+    assert(Math.abs(goal(stage,6)/6-goal(stage,5)/5)<2)
+    assert(six.length<=61)
+  }
+  for(let n=1;n<=6;n++){
+    const seats=Array.from({length:n},(_,i)=>i+1)
+    for(const stage of [1,3,6,9,65,699,9999,10000]) {
+      const s=setup(seats,stage),initial=s.objects.length
+      if(n>=4)assert(s.crew[1].x-s.crew[0].x>260)
+      const batch=pack(stage).length*n
+      const cells=(fieldWidth(n)-40)/90*5
+      const ids=new Set(s.objects.map(o=>o.id))
+      for(s.wave=1;s.wave<=WAVES;s.wave++){
+        const removed=s.objects.splice(0,batch)
+        s.crew.forEach((p,i)=>p.load=removed[i])
+        const copy=structuredClone(s)
+        refill(s);refill(copy)
+        assert.deepEqual(s.objects,copy.objects)
+        assert.equal(s.objects.length,initial)
+        const occupied=[...s.objects,...s.crew.map(p=>p.load)]
+        assert.equal(new Set(occupied.map(o=>o.id%cells)).size,occupied.length)
+        for(const o of s.objects)ids.add(o.id)
+        assert.equal(ids.size,initial+batch*s.wave)
+      }
+    }
+  }
+})
+test('only the current host can finish immediately, secured items are credited once',()=>{
+  const s=setup([1,2,3,4,5,6])
+  assert.equal(s.left,90000)
+  send(s,'leave')
+  assert.equal(s.status,'dig')
+  s.crew[0].cash=s.crew[0].earned=s.target
+  tick(s,3000)
+  assert.equal(s.status,'dig')
+  send(s,'leave',{},1,6)
+  assert.equal(s.status,'dig')
+  Object.assign(s.crew[2],{hook:'in',load:ore('G'),len:155})
+  send(s,'leave',{},6,6)
+  send(s,'leave',{},6,6)
+  assert.equal(s.status,'shop')
+  assert.equal(s.cleared,1)
+  assert.equal(s.crew[2].cash,250)
+  assert.equal(s.crew[2].earned,250)
+  assert.equal(s.crew[2].load,null)
+})
+test('target alone never shortens the shift, depleted high-value ore is a second clear condition',()=>{
+  const s=setup()
+  s.crew[0].cash=s.target
+  tick(s,STAGE_MS-1)
+  assert.equal(s.status,'dig')
+  tick(s,1)
+  assert.equal(s.status,'shop')
+  const t=setup()
+  t.highLeft=1
+  t.wave=WAVES
+  t.objects=[]
+  assert(!canPass(t))
+  deposit(t,'O')
+  assert(total(t)<t.target && canPass(t))
+  assert.equal(t.status,'dig')
+  send(t,'leave')
+  assert.equal(t.status,'shop')
+})
+test('collecting the current field can beat the cash target and a later refill keeps the clear',()=>{
+  const s=setup([1],4), p=s.crew[0]
+  const reel=t=>{
+    const o=s.objects.find(item=>item.t===t)
+    const angle=Math.atan2(o.x-p.x,o.y-PIVOT)
+    const len=Math.hypot(o.x-p.x,o.y-PIVOT)-minerals[t][0]-7-1
+    Object.assign(p,{angle,len})
+    send(s,'drop',{shot:p.shot})
+    tick(s,10)
+    assert.equal(p.load?.id,o.id)
+    tick(s,5000)
+  }
+  assert.equal(s.highLeft,3)
+  reel('O');reel('O')
+  assert(!canPass(s))
+  reel('O')
+  assert.equal(s.wave,0)
+  assert.equal(total(s),1500)
+  assert(total(s)<s.target && canPass(s))
+  reel('g')
+  assert.equal(s.wave,1)
+  reel('d')
+  assert(total(s)<s.target && canPass(s))
+  send(s,'leave')
+  assert.equal(s.status,'shop')
+})
+test('server introduces reserves once per cleared batch, blasts cannot grant a collection clear',()=>{
+  const s=setup()
+  const initial=s.objects.length
+  for(let i=0;i<4;i++){
+    const o=s.objects.find(o=>o.t==='g'||o.t==='G')
+    o.x=560;o.y=200
+    s.crew[0].angle=0
+    send(s,'drop',{shot:i})
+    tick(s,1500)
+  }
+  assert.equal(s.wave,1)
+  assert.equal(s.objects.length,initial)
+  assert.equal(s.objects.filter(o=>o.id>=60).length,4)
+  assert.equal(s.highLeft,4)
+  const t=setup()
+  t.wave=WAVES;t.highLeft=1
+  t.objects=[ore('x'),ore('O',600,320,1)]
+  send(t,'drop',{shot:0})
+  tick(t,1600)
+  assert.equal(t.objects.length,0)
+  assert(!canPass(t))
+})
+test('all six hooks arriving at once rotate priority and never duplicate a payout',()=>{
+  const s=setup([1,2,3,4,5,6])
+  for(let round=0;round<6;round++){
+    s.objects=[ore('G')]
+    for(const p of s.crew){
+      p.angle=Math.atan2(560-p.x,320-PIVOT)
+      p.len=Math.hypot(560-p.x,320-PIVOT)-minerals.G[0]-7-2
+    }
+    const inputs=s.crew.map(p=>({seat:p.seat,received:s.clock,action:{type:'drop',shot:p.shot,stage:1}}))
+    tick(s,10,round%2?inputs:inputs.reverse())
+    assert.deepEqual(s.crew.filter(p=>p.load).map(p=>p.seat),[round+1])
+    tick(s,5500)
+    assert.equal(total(s),(round+1)*250)
+  }
+  assert.deepEqual(s.crew.map(p=>p.earned),Array(6).fill(250))
+})
 test('an autonomous crew can clear all ten introductory and recurring categories, plus late maps',()=>{
-  for(let count=1;count<=5;count++)for(const stage of [1,2,3,4,5,6,7,8,9,10,37,99,276,9999,10000]){
+  for(let count=1;count<=driver.max;count++)for(const stage of [1,2,3,4,5,6,7,8,9,10,37,99,276,9999,10000]){
     const r=simulate(stage,count)
     assert(r.amount>=r.target,JSON.stringify(r))
   }
@@ -108,7 +272,7 @@ test('two nonconsecutive seats race for one item, restart without any private st
   assert.deepEqual(s,copy)
   assert.equal(total(s),600)
   assert.equal(s.objects.length,0)
-  assert.deepEqual(tick(s,60000).scores.sort((a,b)=>a-b),[0,600])
+  assert.deepEqual(tick(s,STAGE_MS).scores.sort((a,b)=>a-b),[0,600])
 })
 test('blasting creates a chain reaction but leaves distant ones intact',()=>{
   const s=setup()
@@ -139,7 +303,7 @@ test('individual wallet, purchase cap, next-round boosts, manual finish and host
   Object.assign(p,{hook:'in',load:ore('O'),len:213})
   tick(s,1000)
   assert.equal(p.hook,'aim')
-  tick(s,60000)
+  tick(s,STAGE_MS)
   assert.equal(s.status,'shop')
   assert.deepEqual(p.boosts,[])
   assert.equal(p.bombs,2)
@@ -158,6 +322,7 @@ test('lucky bag branches, auto progression and inventory carry',()=>{
   assert(p.boosts.includes('power'))
   s.rng=2200;deposit(s,'b')
   assert.equal(p.bombs,2)
+  deposit(s,'O')
   send(s,'leave')
   assert.equal(s.status,'shop')
   tick(s,28000)
@@ -167,28 +332,29 @@ test('lucky bag branches, auto progression and inventory carry',()=>{
   assert.deepEqual(p.boosts,[])
 })
 test('projection and runner size limits, no random seed or server timestamp in any view',()=>{
-  const seats=[1,2,3,4,5], state=setup(seats,65)
+  const seats=[1,2,3,4,5,6], state=setup(seats,65)
   const r=run(driver,{op:'frame',now:3050,inputs:[],state,seats})
-  assert.equal(r.views.length,6)
+  assert.equal(r.views.length,7)
   for(const v of r.views) {
     assert(!('rng' in v || 'clock' in v || 'sequence' in v))
     assert.deepEqual(v,r.views[0])
   }
   assert(Buffer.byteLength(JSON.stringify(r.state))<512*1024)
   assert(Buffer.byteLength(JSON.stringify(r))<2*1024*1024)
-  assert.deepEqual(tick(state,86400000).scores,[0,0,0,0,0])
+  assert.deepEqual(tick(state,86400000).scores,[0,0,0,0,0,0])
 })
 import {standings} from './standings.js'
 
 test('leaderboard ranks gross income including ties, preserves seat order, purchases only reduce cash',()=>{
   const s=setup([2,4,5])
+  s.target=1400
   assert.deepEqual(standings(s.crew).map(p=>p.rank),[1,1,1])
   for(const [i,t] of ['G','d','d'].entries())Object.assign(s.crew[i],{hook:'in',load:ore(t),len:44})
   tick(s,15)
   const read=()=>standings(s.crew).map(p=>[p.seat,p.rank,p.earned,p.stageEarned,p.cash])
   assert.deepEqual(read(),[[4,1,600,600,600],[5,1,600,600,600],[2,3,250,250,250]])
   assert.deepEqual(s.crew.map(p=>p.seat),[2,4,5])
-  tick(s,60000)
+  tick(s,STAGE_MS)
   assert.equal(s.status,'shop')
   const price=s.offers.find(o=>o.key==='book').price
   send(s,'buy',{key:'book'},4)
@@ -237,12 +403,13 @@ test('a later drop can beat a farther hook, which continues to the next mineral'
 test('exact ties rotate between contenders, unrelated seat, cosmetic events and restart do not bias them',()=>{
   let s=setup([1,2,4,5,7])
   for(let i=0;i<4;i++){
-    s.objects=[ore('G')]
+    const center=fieldWidth(s.crew.length)/2
+    s.objects=[ore('G',center)]
     s.sequence+=i+7
     const players=[s.crew[1],s.crew[3]]
-    for(const p of players)p.angle=Math.atan2(560-p.x,320-PIVOT)
+    for(const p of players)p.angle=Math.atan2(center-p.x,320-PIVOT)
     const samples=players.map(p=>({seat:p.seat,received:s.clock,action:{type:'drop',shot:p.shot,stage:1}}))
-    tick(s,300,i%2?samples.reverse():samples)
+    tick(s,430,i%2?samples.reverse():samples)
     assert.equal(players[i%2].load?.t,'G')
     assert.equal(players[1-i%2].load,null)
     tick(s,2200)

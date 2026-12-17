@@ -1,25 +1,27 @@
 import { z } from 'zod'
 import { randomInt } from 'node:crypto'
 import { ensure } from './runtime.js'
-import { PIVOT, WIDTH, HEIGHT, REST, SELECT_MAX, STAGE_MS, goal, goods, minerals, field, moving, point, sweep, speed, total } from './mine.js'
+import { PIVOT, fieldWidth, HEIGHT, REST, SELECT_MAX, STAGE_MS, WAVES, pack, refill, nextGoal, precious, canPass, looks, goods, minerals, field, moving, point, sweep, speed, total } from './mine.js'
 
 const number = z.number(), int = z.int(), bool = z.boolean()
 const pick = z.int().min(1).max(SELECT_MAX)
 const item = z.strictObject({id:int,t:z.enum(Object.keys(minerals)),x:int,y:int,dir:int})
+const look = z.int().min(0).max(looks.length-1)
 const product = z.enum(Object.keys(goods))
 const action = z.discriminatedUnion('type',[
   z.strictObject({ type:z.literal('select'), stage:pick }),
+  z.strictObject({type:z.literal('dress'),stage:int,look}),
   z.strictObject({ type:z.literal('start'), stage:pick }),
   ...['drop','blast'].map(type=>z.strictObject({type:z.literal(type),stage:int,shot:int})),
   ...['leave','ready','finish'].map(type=>z.strictObject({type:z.literal(type),stage:int})),
   z.strictObject({type:z.literal('buy'),stage:int,key:product})
 ])
 const miner = z.strictObject({
-  seat:int, x:number, phase:number, angle:number, len:number, hook:z.enum(['aim','out','in']),
+  seat:int, look, x:number, phase:number, angle:number, len:number, hook:z.enum(['aim','out','in']),
   load:item.nullable(), shot:int, cash:int, earned:int, stageEarned:int, bombs:int, boosts:z.array(product), ready:bool
 })
 const view = z.strictObject({
-  stage:int, status:z.enum(['map','count','dig','shop','done']), left:int,
+  wave:int, highLeft:int, stage:int, status:z.enum(['map','count','dig','shop','done']), left:int,
   crew:z.array(miner), objects:z.array(item), target:int, stars:int, cleared:int,
   offers:z.array(z.strictObject({key:product,price:int})),
   effects:z.array(z.strictObject({id:int,x:number,y:number,age:int,text:z.string(),type:z.string()}))
@@ -41,8 +43,10 @@ function enter(s,stage) {
   s.offers=[]
   s.effects=[]
   s.stars=0
-  const need=goal(stage,s.crew.length)
-  s.target=Math.max(s.target+need, total(s)+Math.round(need*.6))
+  s.wave=0
+  s.removed=0
+  s.highLeft=s.objects.filter(o=>precious(o.t)).length
+  s.target=nextGoal(s,stage)
   for (const [i,p] of s.crew.entries()) {
     p.stageEarned=0
     p.phase=(i-(s.crew.length-1)/2)*.47
@@ -54,7 +58,7 @@ function enter(s,stage) {
   }
 }
 function closeShift(s) {
-  const pass=total(s)>=s.target
+  const pass=canPass(s)
   s.status=pass?'shop':'done'
   s.left=pass?25000:0
   if(pass) {
@@ -73,6 +77,7 @@ function closeShift(s) {
 }
 function collect(s,p) {
   const t=p.load.t
+  if(s.highLeft>0 && precious(t))s.highLeft--
   let value=minerals[t][1], msg=''
   if ((t==='r'||t==='R') && p.boosts.includes('book')) value*=3
   if ((t==='d'||t==='M') && p.boosts.includes('oil')) value*=1.5
@@ -101,6 +106,18 @@ function boom(s,x,y,radius) {
     })
   }
 }
+function restock(s,before) {
+  if(s.wave>=WAVES)return
+  const batch=pack(s.stage).length*s.crew.length
+  s.removed+=before-s.objects.length
+  while(s.wave<WAVES && s.removed>=batch) {
+    s.removed-=batch
+    s.wave++
+    refill(s)
+    // Only count ore that has appeared. Once earned, the clear survives later waves.
+    if(s.highLeft>0)s.highLeft+=s.crew.length*[...pack(s.stage)].filter(precious).length
+  }
+}
 function step(s,ms) {
   const contacts=[]
   for(const p of s.crew) {
@@ -109,7 +126,7 @@ function step(s,ms) {
       p.angle=sweep(p.phase)
     } else if(p.hook==='out') {
       const dx=Math.sin(p.angle),dy=Math.cos(p.angle)
-      const end=Math.min((HEIGHT-10-PIVOT)/dy,(dx>0?WIDTH-10-p.x:p.x-10)/Math.abs(dx))
+      const end=Math.min((HEIGHT-10-PIVOT)/dy,(dx>0?fieldWidth(s.crew.length)-10-p.x:p.x-10)/Math.abs(dx))
       const old=p.len
       p.len=Math.min(end,p.len+ms*.78)
       for(const o of s.objects) {
@@ -140,6 +157,7 @@ function step(s,ms) {
   const n=s.crew.length,turn=s.tieStart
   const priority=p=>(s.crew.indexOf(p)+n-turn)%n
   contacts.sort((a,b)=>a.arrival-b.arrival||a.o.id-b.o.id||priority(a.p)-priority(b.p))
+  const before=s.objects.length
   const hit=new Set()
   for(const [index,{p,o,len,arrival}] of contacts.entries()) {
     const i=s.objects.indexOf(o)
@@ -154,6 +172,7 @@ function step(s,ms) {
     if(o.t==='x') boom(s,o.x,o.y,125)
     else { p.load=o; event(s,'hit',...point(p)) }
   }
+  restock(s,before)
 }
 function advance(s,duration) {
   while(duration>0 && s.status!=='done') {
@@ -174,6 +193,7 @@ function apply(s,p,a,hostSeat) {
   if (s.status==='shop') {
     if(a.type==='finish' && p.seat===hostSeat) {s.status='done'; s.left=0;return}
     if(p.ready) return
+    if(a.type==='dress') {p.look=a.look;return}
     if(a.type==='buy') {
       const offer=s.offers.find(o=>o.key===a.key)
       if(!offer || p.cash<offer.price || p.boosts.includes(a.key)) return
@@ -190,9 +210,12 @@ function apply(s,p,a,hostSeat) {
     return
   }
   if(s.status!=='dig' || p.ready) return
-  if(a.type==='leave' && total(s)>=s.target && p.hook==='aim') {
-    p.ready=true
-    if(s.crew.every(c=>c.ready)) closeShift(s)
+  if(a.type==='leave') {
+    if(p.seat!==hostSeat || !canPass(s))return
+    // An explicit early finish must not discard a teammate's secured haul.
+    for(const miner of s.crew)if(miner.load)collect(s,miner)
+    closeShift(s)
+    return
   }
   if(a.shot!==p.shot) return
   if(a.type==='drop' && p.hook==='aim') {
@@ -203,23 +226,32 @@ function apply(s,p,a,hostSeat) {
   if(a.type==='blast' && p.load && p.bombs>0) {
     p.bombs--
     p.load=null
+    const before=s.objects.length
     boom(s,...point(p),70)
+    restock(s,before)
   }
 }
 export default {
-  min:1,max:5,action,view,
+  min:1,max:6,action,view,
   setup({seats}) {
+    const n=seats.length, width=fieldWidth(n)
     const crew=seats.map((seat,i)=>({
-      seat,x:WIDTH*(i+1)/(seats.length+1),hook:'aim',phase:0,angle:0,len:REST,load:null,shot:0,
+      seat,look:i,x:n>3 ? width*(i+.5)/n : width*(i+1)/(n+1),hook:'aim',phase:0,angle:0,len:REST,load:null,shot:0,
       cash:0,earned:0,stageEarned:0,bombs:1,boosts:[],ready:false
     }))
-    return {status:'map',stage:1,crew,objects:[],effects:[],left:0,cleared:0,stars:0,
+    return {status:'map',stage:1,wave:0,highLeft:0,removed:0,crew,objects:[],effects:[],left:0,cleared:0,stars:0,
       target:0,offers:[],clock:null,tieStart:0,sequence:0,rng:randomInt(2**32)}
   },
-  project({clock,rng,sequence,tieStart,...v}) { return v },
+  project({clock,rng,sequence,tieStart,removed,...v}) { return v },
   reduce(s,{seat,hostSeat,action:a}) {
     ensure(s.status==='map','LOCKED','已经开采')
-    ensure(seat===hostSeat && s.crew.some(p=>p.seat===seat),'HOST_ONLY','请入座房主选关')
+    const player=s.crew.find(p=>p.seat===seat)
+    if(a.type==='dress'){
+      ensure(player && a.stage===s.stage,'INVALID','请在当前矿场选择自己的外观')
+      player.look=a.look
+      return {}
+    }
+    ensure(seat===hostSeat && player,'HOST_ONLY','请入座房主选关')
     if(a.type==='select') { s.stage=a.stage; return {} }
     ensure(a.type==='start' && a.stage===s.stage,'INVALID','请确认关卡后再出发')
     enter(s,a.stage)

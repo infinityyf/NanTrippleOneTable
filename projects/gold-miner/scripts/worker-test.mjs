@@ -9,7 +9,7 @@ const {manifest,contract,worker}=packet
 assert.equal(manifest.id,'gold-miner')
 assert.equal(contract.realtime,1)
 assert.equal(contract.min,1)
-assert.equal(contract.max,5)
+assert.equal(contract.max,6)
 const url='data:text/javascript;base64,'+Buffer.from(worker).toString('base64')
 function run(input) {
   const script='globalThis.nanInput='+JSON.stringify(input)+';await import('+JSON.stringify(url)+')'
@@ -19,7 +19,7 @@ function run(input) {
 }
 globalThis.nanInput={op:'stream'}
 await import(url)
-for(const seats of [[3],[1,2,3,4,5]]) {
+for(const seats of [[3],[1,2,3,4,5],[1,2,3,4,5,6]]) {
   const hostSeat=seats.at(-1)
   const context={seats,hostSeat}
   const {state}=run({...context,op:'setup'})
@@ -33,7 +33,7 @@ for(const seats of [[3],[1,2,3,4,5]]) {
   assert(active.state.crew.every(p=>p.shot===1))
   const copy=run({...context,op:'project',state:active.state})
   assert.deepEqual(copy.views,active.views)
-  const final=frame(active.state,73000)
+  const final=frame(active.state,13000+active.state.left+50)
   assert.equal(final.out.scores.length,seats.length)
   assert.equal(final.state.status,'done')
   console.log(seats.length+' seat(s), active bytes',Buffer.byteLength(JSON.stringify(active)),'scores',final.out.scores)

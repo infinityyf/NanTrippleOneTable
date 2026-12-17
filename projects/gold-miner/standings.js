@@ -1,3 +1,4 @@
+import {STAGE_MS} from './mine.js'
 // Never reorder crew in place. The host and renderer both use its original seat order.
 export function standings(crew) {
   const rows=crew.map(({seat,stageEarned,earned,cash},index)=>({seat,index,stageEarned,earned,cash}))
@@ -45,7 +46,7 @@ export function createStandingsUI($) {
     $('crew').hidden=!multi||done||s.status==='shop'
     if(done||!multi)$('scoreboard').close()
     if($('scoreboard').open){
-      const seconds=s.status==='map'?60:Math.ceil(s.left/1000)
+      const seconds=['map','count'].includes(s.status)?STAGE_MS/1000:Math.ceil(s.left/1000)
       $('rank-summary').textContent='第 '+s.stage+' 关 · '+(s.status==='shop'?'补给剩余 ':'')+seconds+' 秒'
     }
     if(!multi) {
@@ -53,7 +54,7 @@ export function createStandingsUI($) {
       previous=''
       return
     }
-    const key=JSON.stringify([self,names,done,s.crew.map(p=>[p.seat,p.earned,p.stageEarned,p.cash])])
+    const key=JSON.stringify([self,names,done,s.crew.map(p=>[p.seat,p.look,p.earned,p.stageEarned,p.cash])])
     if(previous===key)return
     previous=key
     const rows=standings(s.crew)
@@ -63,6 +64,7 @@ export function createStandingsUI($) {
       const badge=element('div')
       badge.dataset.seat=row.seat
       badge.dataset.color=row.index
+      badge.dataset.look=s.crew[row.index].look
       badge.className='badge'+(row.seat===self?' self':'')
       badge.setAttribute('aria-label',names[row.index]+'，第 '+row.rank+' 名，累计采得 $'+row.earned)
       badge.append(element('strong','#'+row.rank),minerName(row,names,self),element('b','$'+row.earned))

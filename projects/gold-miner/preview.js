@@ -22,7 +22,7 @@ function create(n) {
 function view(g,seat,id) {
   const over=g.result.out.scores
   return {matchId:g.id,roomId:'preview',gameId:packet.manifest.id,version:packet.manifest.version,
-    game:{...packet.manifest,realtime:1,minPlayers:1,maxPlayers:5},
+    game:{...packet.manifest,realtime:1,minPlayers:packet.contract.min,maxPlayers:packet.contract.max},
     players:g.players,me:g.players[seat-1]||{seat:null,name:'观众',id:'guest',avatar:0},
     hostSeat:g.hostSeat,status:over?'finished':'active',window:g.window,
     canAct:!!seat && !over && g.controls.get(seat)===id,
@@ -107,7 +107,7 @@ createServer(async(req,res)=>{
   if(pathname==='/')return reply(res,'text/html',readFileSync('preview.html'))
   if(pathname==='/lab.js')return reply(res,'text/javascript',readFileSync('lab.js'))
   const n=Number(q.get('players')),seat=Number(q.get('seat')),id=q.get('id')
-  if(!Number.isInteger(n)||n<1||n>5||!Number.isInteger(seat)||seat<0||seat>n||!id||id.length>64){
+  if(!Number.isInteger(n)||n<packet.contract.min||n>packet.contract.max||!Number.isInteger(seat)||seat<0||seat>n||!id||id.length>64){
     res.writeHead(400);res.end();return
   }
   const g=games.get(n)||create(n)
@@ -130,4 +130,4 @@ createServer(async(req,res)=>{
     return
   }
   res.writeHead(404);res.end()
-}).listen(port,'127.0.0.1',()=>console.log('金脉探险队',host,' · 多人模拟房',host+'/?lab=1&players=5&seat=1'))
+}).listen(port,'127.0.0.1',()=>console.log('金脉探险队',host,' · 多人模拟房',host+'/?lab=1&players='+packet.contract.max+'&seat=1'))

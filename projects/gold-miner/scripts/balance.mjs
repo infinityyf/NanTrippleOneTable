@@ -1,5 +1,5 @@
 import driver from '../rules.js'
-import { minerals, PIVOT, WIDTH, HEIGHT, moving, STAGE_MS, sweep, speed } from '../mine.js'
+import { minerals, PIVOT, fieldWidth, HEIGHT, moving, STAGE_MS, sweep, speed } from '../mine.js'
 
 // A deterministic local test player. Estimates the nearest return on each ray
 // over the next swing, with no advance knowledge of bag rolls or player actions.
@@ -9,7 +9,7 @@ function choose(s,p,pace) {
   for(let k=0;k<limit;k++){
     const angle=sweep(p.phase+speed(s.stage)*pace*.001*k)
     const dx=Math.sin(angle),dy=Math.cos(angle)
-    let reach=Math.min((HEIGHT-PIVOT-10)/dy,(dx>0?WIDTH-10-p.x:p.x-10)/Math.abs(dx))
+    let reach=Math.min((HEIGHT-PIVOT-10)/dy,(dx>0?fieldWidth(s.crew.length)-10-p.x:p.x-10)/Math.abs(dx))
     let first=null
     for(const o of s.objects) {
       const y=o.y-PIVOT
@@ -30,7 +30,7 @@ function choose(s,p,pace) {
   }
   return best
 }
-export function simulate(stage,count,pace=50,cutoff=60000) {
+export function simulate(stage,count,pace=50,cutoff=STAGE_MS) {
   const seats=Array.from({length:count},(_,i)=>i+1)
   const s=driver.setup({seats})
   s.rng=52847
@@ -51,7 +51,7 @@ export function simulate(stage,count,pace=50,cutoff=60000) {
   }
   return {stage,count,time,amount:s.crew.reduce((n,p)=>n+p.cash,0),target:s.target}
 }
-if(import.meta.main) for(let count=1;count<=5;count++) {
+if(import.meta.main) for(let count=1;count<=driver.max;count++) {
   let worst=0,fail=0,avg=0,second=0
   const full=process.argv.includes('--full')
   const stages=full?Array.from({length:9999},(_,i)=>i+1):[...Array.from({length:100},(_,i)=>i+1),250,500,1000,9999,10000]

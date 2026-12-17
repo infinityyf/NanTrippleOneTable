@@ -1,9 +1,9 @@
 import host from '/config.js'
 import { createGameLogger } from './sdk/log.js'
 import { connect } from './sdk/client.js'
-import { regions, types, theme, kind, goal, goods, total, field, STAGE_MS, SELECT_MAX } from './mine.js'
+import { regions, types, theme, kind, goal, goods, total, field, STAGE_MS, SELECT_MAX, fieldWidth, WIDTH, HEIGHT, WAVES, canPass, nextGoal, looks, colors } from './mine.js'
 import { board, landscape, deposits } from './scene.js'
-import { jewel } from './paint.js'
+import { jewel, miner } from './paint.js'
 import { createStandingsUI } from './standings.js'
 
 const $=id=>document.getElementById(id)
@@ -11,7 +11,9 @@ const updateStandings=createStandingsUI($)
 const surface=$('field'), ctx=surface.getContext('2d')
 const background=document.createElement('canvas')
 const target=background.getContext('2d')
-let stretch=1
+const terrain=document.createElement('canvas')
+const ground=terrain.getContext('2d')
+let stretch=1, world=WIDTH
 let current, mine, names, picture, stamp=0, zone=-1, layer='', lastDraw=-Infinity, muted=false, audio
 let connection=true, pending=false, candidate=1, page=0, toastTimer, lastSound=0, lastDrop=-1
 const allowed=()=>!!(connection && current?.canAct && mine && current.status==='active' && current.game.realtime===1)
@@ -25,11 +27,16 @@ function say(message,ms=2400) {
 function resize() {
   if(!surface.clientWidth||!surface.clientHeight)return
   const width=Math.round(Math.max(840,Math.min(2240,surface.clientWidth*devicePixelRatio)))
-  stretch=Math.max(.8,surface.clientHeight/surface.clientWidth*1120/680)
+  stretch=Math.max(.8,surface.clientHeight/surface.clientWidth*world/HEIGHT)
   for(const [canvas,c] of [[surface,ctx],[background,target]]) {
-    canvas.width=width;canvas.height=Math.round(width*680*stretch/1120)
-    c.scale(width/1120,width/1120)
+    canvas.width=width;canvas.height=Math.round(width*HEIGHT*stretch/world)
+    c.scale(width/world,width/world)
   }
+  // Bound the extra scenery cache to about 4 MiB at any aspect ratio.
+  const scale=Math.min(width/world,Math.sqrt(1024*1024/(world*HEIGHT*stretch)))
+  terrain.width=Math.ceil(world*scale)
+  terrain.height=Math.ceil(HEIGHT*stretch*scale)
+  ground.scale(terrain.width/world,terrain.height/(HEIGHT*stretch))
   zone=-1
   layer=''
 }
@@ -40,17 +47,20 @@ function animate(now) {
   if(picture && now-lastDraw>=14) {
     lastDraw=Math.max(lastDraw+1000/60,now-5)
     const region=theme(picture.stage)
-    // Only a collection or blast can change which stationary minerals remain.
-    const key=picture.stage+'/'+picture.crew.length+'/'+picture.objects.length
-    if(region!==zone || key!==layer){
-      target.save()
-      landscape(target,region,stretch)
-      target.restore()
-      deposits(target,picture.objects,stretch)
+    // A refill can restore the same item count between two received views.
+    const key=picture.stage+'/'+picture.crew.length+'/'+picture.wave+'/'+picture.objects.length
+    if(region!==zone){
+      ground.save()
+      landscape(ground,region,stretch,world)
+      ground.restore()
       zone=region
+    }
+    if(key!==layer){
+      target.drawImage(terrain,0,0,world,HEIGHT*stretch)
+      deposits(target,picture.objects,stretch,world)
       layer=key
     }
-    ctx.drawImage(background,0,0,1120,680*stretch)
+    ctx.drawImage(background,0,0,world,HEIGHT*stretch)
     if(picture.status==='map'){
       for(const [i,p] of picture.crew.entries())p.phase=now*.00145+i*.33
     }
@@ -125,6 +135,28 @@ $('accept').onclick=()=>{
   $('picker').hidden=true
   if(current.data.stage!==candidate)send('select',{stage:candidate})
 }
+const canDress=()=>allowed()&&!pending&&(picture.status==='map'||(picture.status==='shop'&&!mine.ready))
+$('dress').onclick=$('redress').onclick=()=>{
+  if(!canDress())return
+  const tint=colors[picture.crew.findIndex(p=>p.seat===mine.seat)]
+  const cards=looks.map((name,i)=>{
+    const button=document.createElement('button')
+    const portrait=document.createElement('canvas')
+    portrait.width=300;portrait.height=300
+    miner(portrait.getContext('2d'),150,232,1.64,tint,0,false,i)
+    button.append(portrait,name)
+    button.dataset.look=i
+    button.setAttribute('aria-pressed',String(i===mine.look))
+    button.onclick=()=>{
+      $('wardrobe').close()
+      if(canDress() && mine.look!==i)send('dress',{look:i})
+    }
+    return button
+  })
+  $('outfits').replaceChildren(...cards)
+  $('wardrobe').showModal()
+}
+$('keep').onclick=()=>$('wardrobe').close()
 $('start').onclick=()=>send('start')
 $('finish').onclick=()=>send('finish')
 $('ready').onclick=()=>send('ready')
@@ -168,10 +200,10 @@ async function send(type,extra={}) {
   const action={type,stage:current.data.stage,...extra}
   const map=picture.status==='map', id=crypto.randomUUID()
   if(map) {
-    if(!isHost()||pending)return
+    if((type==='dress'?!canDress():!isHost())||pending)return
     pending=true;render()
   }
-  const oldWindow=current.window
+  const oldWindow=current.window,oldSeat=mine.seat,oldMatch=current.matchId
   try {
     try {
       if(map)await sdk.act(action,oldWindow,id)
@@ -182,6 +214,21 @@ async function send(type,extra={}) {
     }
     if(map && current.window===oldWindow)accept(await sdk.refresh())
   } catch(err){
+    if(err.code==='STALE_WINDOW' && type==='dress' && map){
+      // Other players can confirm a look at the same moment. Retry only
+      // rejected changes in the same lobby, never an unconfirmed command.
+      try{
+        for(let i=0;i<5;i++){
+          accept(await sdk.refresh())
+          if(!allowed() || current.matchId!==oldMatch || mine.seat!==oldSeat || picture.status!=='map' ||
+              picture.stage!==action.stage || mine.look===extra.look)return
+          try{
+            await sdk.act(action,current.window,crypto.randomUUID())
+            return
+          }catch(e){if(e.code!=='STALE_WINDOW')throw e}
+        }
+      }catch(e){err=e}
+    }
     say(err.code==='NO_RECEIPT'?'操作尚未确认，请检查局面':err.message)
     if(type==='drop')lastDrop=-1
     sdk.refresh().then(accept).catch(()=>{})
@@ -198,8 +245,10 @@ function render(){
   $('game').className=s.status
   $('role').textContent=''
   $('launch').hidden=!map
+  $('dress').disabled=$('redress').disabled=!canDress()
+  if(!canDress() && $('wardrobe').open)$('wardrobe').close()
   $('level').textContent='第 '+n+' 关'+(stretch>1.25?'\n':' · ')+regions[theme(n)]
-  $('timer').textContent=(map||s.status==='count'?60:seconds)+'s'
+  $('timer').textContent=(map||s.status==='count'?STAGE_MS/1000:seconds)+'s'
   $('timer').classList.toggle('urgent',!map && seconds<=10 && s.status==='dig')
   $('totals').hidden=false
   $('money').textContent=(names.length>1?'团队 $':'$')+cash
@@ -222,12 +271,14 @@ function render(){
     $('drop').disabled=!active||mine.ready||mine.hook!=='aim'
     $('blast').disabled=!active||!mine.load||!mine.bombs
     $('blast').querySelector('span').textContent='雷管 ×'+(mine?.bombs||0)+' ↑'
-    $('leave').hidden=!active || cash<s.target
-    $('leave').disabled=!active||mine.ready||mine.hook!=='aim'
-    $('leave').textContent=names.length>1?'收工 '+ready:'收工'
+    const cleared=canPass(s)
+    $('leave').hidden=!owner
+    $('leave').disabled=!owner||!cleared
     const buffs=mine?.boosts.map(t=>goods[t][0]).join(' ')
-    $('status').textContent=role || (mine?.ready?'等待队友收工':(names.length>1?'余额 $'+mine.cash+'　':'')+
-      (cash>=quota?'已达标！':n>1?'星灯 '+s.stars+'/3':'点矿场或按 ↓ 放钩')+(buffs?'　'+buffs:''))
+    const progress=(names.length>1?'余额 $'+mine?.cash+' · ':'')+'补矿 '+s.wave+'/'+WAVES
+    const notice=cleared?(cash>=quota?'已达标':'高价值矿已收齐')+(owner?' · 可继续挖矿':' · 房主可过关'):
+      n>1?'星灯 '+s.stars+'/3':'点矿场或按 ↓ 放钩'
+    $('status').textContent=role || progress+'　'+notice+(buffs?'　'+buffs:'')
   }
   const done=s.status==='done'||current.status!=='active', shop=s.status==='shop'&&!done
   updateStandings(s,names,mine?.seat,done)
@@ -245,8 +296,7 @@ function render(){
       b.disabled=!active||mine.ready||mine.cash<price||has
       b.querySelector('b').textContent=has?'已购足':'$'+price
     }
-    const need=goal(n+1,names.length)
-    $('nextGoal').textContent='下关 '+types[kind(n+1)]+' · 目标 $'+Math.max(s.target+need,cash+Math.round(need*.6))+' · 增益仅下关有效'
+    $('nextGoal').textContent='下关 '+types[kind(n+1)]+' · 目标 $'+nextGoal(s,n+1)+' · 增益仅下关有效'
   }
   if(done) {
     $('verdict').textContent=current.status==='aborted'?'对局中止':s.offers.length?'满载而归':'未达目标'
@@ -263,6 +313,11 @@ function accept(v){
   stamp=performance.now()
   current=v
   const s=v.data
+  if(changed || world!==fieldWidth(s.crew.length)) {
+    world=fieldWidth(s.crew.length)
+    $('game').dataset.size=s.crew.length
+    resize()
+  }
   mine=s.crew.find(p=>p.seat===v.me.seat)
   names=s.crew.map(p=>v.players.find(a=>a.seat===p.seat)?.name||'矿工 '+p.seat)
   picture=s.status==='map'?{...s,crew:s.crew.map(p=>({...p})),objects:field(s.stage,s.crew.length),left:STAGE_MS}:s
