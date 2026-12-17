@@ -25,6 +25,8 @@ export function Play({ matchId }) {
     [status, setStatus] = useState('正在恢复对局…'),
     [notice, setNotice] = useState(''),
     [online, setOnline] = useState(false)
+  const onlineRef = useRef(online)
+  onlineRef.current = online
   const table = useTable(matchId, canSeePeople(view))
   const peopleRef=useRef()
   peopleRef.current=table
@@ -152,9 +154,11 @@ export function Play({ matchId }) {
         watch(data.game)
         // A new push can revoke control or change a private view without
         // advancing window. A slower HTTP response must not undo it.
-        if (data.window > windowSeen.current || (before === pushed.current && request === current))
+        const currentRead = before === pushed.current && request === current
+        if (data.window > windowSeen.current || (currentRead && data.window === windowSeen.current)) {
           update(data)
-        if (navigator.onLine && !subscribed.current && !data.game.realtime) setOnline(true)
+          if (navigator.onLine && !subscribed.current && !data.game.realtime) setOnline(true)
+        }
         if (!latest.current || checkMode) {
           checkMode = false
           call('games/status')
@@ -198,7 +202,9 @@ export function Play({ matchId }) {
           back()
         } else {
           if (!subscribed.current) setOnline(false)
-          setStatus(e.message)
+          // A failed background read must not resize the board or obscure a live push.
+          if (e.code) setStatus(e.message)
+          else if (!latest.current) setStatus('正在重新连接游戏服务…')
         }
         if (explicit) throw e
       }
@@ -258,7 +264,7 @@ export function Play({ matchId }) {
           if (e.view.window < windowSeen.current) return
           subscribed.current = true
           pushed.current++
-          setOnline(true)
+          if (navigator.onLine) setOnline(true)
           return update(e.view)
         }
         if (e?.type === 'inputAck') return finish(e.commandId, e.result, e.error)
@@ -292,8 +298,10 @@ export function Play({ matchId }) {
           watched = undefined
           push = subscribed.current = false
           for (const id of pending.keys()) finish(id)
+          // Turn-based games can continue over HTTP. subscribe() starts a
+          // catch-up read on disconnect. Its result decides reachability.
+          if (!navigator.onLine || !latest.current || latest.current.game.realtime) setOnline(false)
         }
-        if(!value || !latest.current?.game.realtime)setOnline(value)
       },
       matchId,
     )
@@ -381,7 +389,7 @@ export function Play({ matchId }) {
       link.postMessage({ type: 'logConfig', config: { remoteLevel: remoteLevelRef.current } })
       link.postMessage({
         type: 'status',
-        online: navigator.onLine && (subscribed.current || !latest.current.game.realtime),
+        online: navigator.onLine && onlineRef.current,
       })
       if (voiceState.current) link.postMessage({ type: 'voice', state: voiceState.current })
       link.onmessage = async ({ data }) => {
@@ -496,6 +504,7 @@ export function Play({ matchId }) {
         <button onClick={() => location.replace('/#hop')}>换房</button>
         <div class="match-title">
           <b>{view?.game.name}</b>
+          {view && !online && <span class="network-hint" role="status">重连中</span>}
           {view && <span class="game-version">v{view.version}</span>}
         </div>
         <span>
