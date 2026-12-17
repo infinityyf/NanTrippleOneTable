@@ -7,6 +7,7 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { codexState, readCodex } from './codex-review.mjs'
 import { isSyncActor } from './trusted-review.mjs'
 import { decide, effectiveReviews, reviewBlocked } from './publish-policy.mjs'
+import { failureReason } from '../deploy/feishu/reasons.mjs'
 
 const repo = 'infinityyf/NanTrippleOneTable'
 const link = 'https://github.com/' + repo
@@ -394,7 +395,8 @@ export async function runNotice(run, request) {
       return {
         key,
         title: failed ? '平台部署失败' : '平台部署已确认',
-        body: '部署方式 ' + ({ safe: '无感上线', reconnect: '强制上线', idle: '空闲上线' })[mode],
+        body: '部署方式 ' + ({ safe: '无感上线', reconnect: '强制上线', idle: '空闲上线' })[mode] +
+          (failed ? '。' + (await failureReason(request, run.id)) : ''),
         color: failed ? 'red' : 'green',
         url,
       }

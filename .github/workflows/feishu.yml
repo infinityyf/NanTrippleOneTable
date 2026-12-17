@@ -41,6 +41,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/feishu.mjs
+            /deploy/feishu/reasons.mjs
             /.github/codex-review.mjs
             /.github/publish-policy.mjs
             /.github/imgbot.mjs

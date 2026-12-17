@@ -1,6 +1,7 @@
 import { setTimeout as wait } from 'node:timers/promises'
 import { candidate, dispatch, finished, check } from './github.mjs'
 import { isUser, panel, management, notice } from './chat.mjs'
+import { failureReason } from './reasons.mjs'
 
 const info = (content, type = 'info') => ({ toast: { type, content } })
 const deny = () => info('未授权、卡片过期或请求已处理。', 'error')
@@ -162,7 +163,7 @@ export function bridge({ config, state, chat, api, idle = platformIdle, pause = 
         if (status !== 'success') {
           await send(
             step === 'preview' ? '预检未通过' : '部署未通过',
-            label + '。请查看工作流记录。',
+            label + '。' + (await failureReason(api, run)),
             run,
             'red',
           )
@@ -177,7 +178,11 @@ export function bridge({ config, state, chat, api, idle = platformIdle, pause = 
       state.record(who, unknown ? 'check-required' : 'stopped', phase)
       const why = unknown
         ? '工作流结果待核对，已暂停新部署。请管理员核实后解锁。'
-        : '构建、权限或服务状态已变化，未继续部署。'
+        : e.message === 'stale'
+          ? '构建已变化，请使用最新构建卡片。'
+          : e.message === 'revoked'
+            ? '群成员或上线权限已变化，请核对授权名单。'
+            : '无法核实构建或服务状态，未继续部署。'
       await send(unknown ? '需要人工核对' : '部署已停止', label + '。' + why, run || target.build, 'orange')
     } finally {
       if (!unknown) state.release(target.pin)

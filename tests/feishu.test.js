@@ -416,6 +416,10 @@ test('预检、跳过的部署、重跑和签发成功均不冒充上线，只�
   assert.equal(await runNotice(safe, result('Waiting for platform idle')), undefined)
   assert.match((await runNotice(safe, result('Platform deployment confirmed'))).body, /无感上线/)
   assert.match((await runNotice({ ...deploy, conclusion: 'failure' })).title, /平台部署失败/)
+  const failed = await runNotice({ ...deploy, conclusion: 'failure' }, async () => ({
+    artifacts: [{ name: 'nan-platform-reason-busy', workflow_run: { id: 100 } }],
+  }))
+  assert.match(failed.body, /未关闭的房间/)
   assert.match((await runNotice({ ...publish, conclusion: 'failure' })).title, /签发流程失败/)
   assert.match((await runNotice({ ...build, conclusion: 'failure' })).title, /主线 CI 失败/)
   assert.equal(await runNotice({ ...build, head_branch: 'other', conclusion: 'failure' }), undefined)

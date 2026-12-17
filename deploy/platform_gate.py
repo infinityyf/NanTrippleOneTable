@@ -115,6 +115,9 @@ def same_runtime(old, new, *, dispatch=False):
         if left[root] == right[root]:
             continue
         a, b = git_tree(left[root][1], True), git_tree(right[root][1], True)
+        # The first release containing the log CLI is not in CURRENT yet.
+        if root == 'tools' and a.get('logs.js') != b.get('logs.js'):
+            return False
         if any(name not in a or a[name] != b.get(name) for name in names):
             return False
     return True
@@ -174,12 +177,31 @@ def receive():
     sys.stdout.buffer.write(token + b'\n' + raw)
 
 
+def failure_reason(exc):
+    # Public response and journal share a closed vocabulary. Never echo exception text.
+    if isinstance(exc, BlockingIOError):
+        return 'locked'
+    if isinstance(exc, subprocess.SubprocessError):
+        return 'service'
+    return {
+        'inventory': 'inventory', 'dependency review': 'dependency', 'migration review': 'migration',
+        'schema mismatch': 'schema', 'database integrity': 'database', 'preflight': 'preflight',
+        'rollback test': 'rollback', 'preflight changed releases': 'catalog',
+        'scheduled maintenance': 'maintenance', 'busy': 'busy', 'busy or changed': 'changed',
+        'stale platform': 'stale', 'main moved': 'stale', 'platform build': 'build',
+        'artifact': 'artifact', 'ambiguous artifact': 'artifact', 'checksums': 'artifact',
+        'member': 'artifact', 'existing release differs': 'artifact', 'health failed': 'health',
+        'expired': 'auth', 'dispatch': 'auth', 'operation': 'auth',
+        'update platform runtime first': 'runtime',
+    }.get(str(exc), 'host')
+
+
 def handle():
     child = subprocess.run([sys.executable, '-I', '-B', __file__, 'receive'], user='nobody',
                            group='nogroup', extra_groups=[], stdout=subprocess.PIPE,
                            stderr=subprocess.DEVNULL, timeout=25)
     if child.returncode:
-        return 403, {}
+        return 403, {'reason': 'auth'}
     token, raw = child.stdout.split(b'\n', 1)
     c, args = authorize(token, raw)
     build, mode, sha, _ = args
@@ -209,13 +231,9 @@ if __name__ == '__main__':
         try:
             status, body = handle()
         except Exception as exc:
-            # Never log request data, signed URLs or tokens.
-            print('deployment stopped', type(exc).__name__,
-                  str(exc) if type(exc) is ValueError and str(exc) in
-                  ('busy', 'busy or changed', 'stale platform', 'main moved', 'platform build',
-                   'manual migration or dependency review', 'file inventory needs manual review',
-                   'artifact', 'dispatch', 'operation') else '', file=sys.stderr)
-            status, body = 409, {}
+            reason = failure_reason(exc)
+            print('deployment stopped', type(exc).__name__, reason, file=sys.stderr)
+            status, body = 409, {'reason': reason}
         payload = json.dumps(body).encode()
         socket.write(f'HTTP/1.1 {status} Result\r\nContent-Type: application/json\r\n'
                      f'Connection: close\r\nContent-Length: {len(payload)}\r\n\r\n'.encode() + payload)

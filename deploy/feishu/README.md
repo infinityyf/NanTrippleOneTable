@@ -12,9 +12,11 @@
 - 只有新应用发出的原卡片有效。群卡片有效期 7 天，新的构建或演练切换到正式将使旧按钮失效。每次点击都复查身份和成员关系。正式上线结果由原开发通知工作流报告，主机校验和自动回退沿用 [原规则](../platform.md)。此功能不改变游戏发布或维护排期。
 - GitHub 的发起者仍是仓库所有者。实际飞书操作者、操作和运行号在独立 SQLite 审计表保留 90 天。被授权者可以按两种模式触发正式部署，请谨慎维护名单。
 
+预检或部署失败时，助手读取本次运行的诊断制品名称，按固定原因显示处理建议。只读通知使用相同文案。工作流未能上传原因时保留运行链接，不转发日志、主机响应或成员信息。
+
 ## 配置
 
-1. 先按[主机升级顺序](../platform.md#无感上线)核对部署器及平台版本，再由维护者单独安装已审核的此目录。在 Linux 上将 package.json、package-lock.json 及五个 mjs 文件安装至 /opt/nan-feishu-deploy，以非特权身份执行 npm ci --omit=dev --ignore-scripts，再由 root 接管程序与依赖的所有权。要求 Node 22.23.2 或更高且可用 node:sqlite。不要将任何环境文件、密钥、游戏包或网站运行目录放入程序包。将单元安装至 /etc/systemd/system 并执行 systemd-analyze verify 和 systemctl daemon-reload。
+1. 先按[主机升级顺序](../platform.md#无感上线)核对部署器及平台版本，再由维护者单独安装已审核的此目录。在 Linux 上将 package.json、package-lock.json 及六个 mjs 文件安装至 /opt/nan-feishu-deploy，以非特权身份执行 npm ci --omit=dev --ignore-scripts，再由 root 接管程序与依赖的所有权。要求 Node 22.23.2 或更高且可用 node:sqlite。不要将任何环境文件、密钥、游戏包或网站运行目录放入程序包。将单元安装至 /etc/systemd/system 并执行 systemd-analyze verify 和 systemctl daemon-reload。
 2. 在飞书开发者后台创建企业自建应用、添加机器人。只需要以应用身份发消息、查看群信息和群成员。使用仅限本组织的应用。将 FEISHU_APP_ID 和 FEISHU_APP_SECRET 设置在 /etc/nan-feishu-deploy/app.env。该目录仅 root 可进入，所有环境文件为 root 所有、权限 0600，每行一个变量。
 3. 启动单元，默认 connect 只监听、无部署和发消息能力。在「事件与回调」里的「回调配置」使用长连接，添加新版 card.action.trigger，发布应用并将其加入目标群。不订阅聊天消息。用此环境执行 node service.mjs groups，只查看名称为「南桌游社 · 开发通知」的群编号和群主编号。人工确认对应的群与管理人，不按群名自动授权。
 4. 在 settings.env 固定 FEISHU_CHAT_ID 和 FEISHU_OWNER_OPEN_ID。管理员必须是本应用的 Open ID。由所有者为 infinityyf/NanTrippleOneTable 单仓库创建短期细粒度令牌，Contents 只读、Actions 读写，设置为 github.env 中的 NAN_DEPLOY_TOKEN。此凭证可发起仓库工作流，不能给群成员或放入 CI 产物。到期前轮换。原 GitHub 部署工作流仍核查所有者、main 和首次运行，保留主机 OIDC 校验。新增可选 pin 输入，手工部署留空。

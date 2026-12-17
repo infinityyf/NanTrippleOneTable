@@ -64,12 +64,79 @@ def unpack(raw):
     return files
 
 
+# Positive grammar, not a SQL blacklist. Never run incoming SQL in the privileged helper.
+# Only new standalone STRICT tables, ordinary scalar columns and literal string enums.
+IDENT = r'[A-Za-z][A-Za-z0-9_]{0,62}'
+VALUE = r"'[A-Za-z0-9_-]{1,64}'"
+COLUMN = re.compile(
+    rf'(?P<name>{IDENT})\s+(?:TEXT|INTEGER|BLOB|REAL)(?:\s+PRIMARY\s+KEY)?(?:\s+NOT\s+NULL)?'
+    rf'(?:\s+CHECK\s*\(\s*(?P=name)\s+IN\s*\(\s*{VALUE}(?:\s*,\s*{VALUE})*\s*\)\s*\))?'
+    r'\s*(?P<end>[,)])\s*', re.ASCII | re.I)
+NEW_FILE = re.compile(r'(?:server|sdk)/[a-zA-Z0-9_-]+\.(?:m?js|d\.ts)|tools/logs\.js')
+
+
+def new_tables(data):
+    error = 'migration review'
+    require(0 < len(data) <= 65536, error)
+    # Strip only whole comment lines. Delimiters, quoted identifiers and free-form
+    # expressions are not part of the grammar.
+    text = re.sub(r'(?m)^[ \t]*--[^\n]*', '', data.decode('utf-8')).strip()
+    require(text.isascii() and '\x00' not in text, error)
+    tables = {}
+    pos = 0
+    while pos < len(text):
+        start = pos
+        table = re.compile(rf'CREATE\s+TABLE\s+({IDENT})\s*\(\s*', re.I).match(text, pos)
+        require(table and not table[1].lower().startswith('sqlite_'), error)
+        pos = table.end()
+        while True:
+            col = COLUMN.match(text, pos)
+            require(col, error)
+            pos = col.end()
+            if col['end'] == ')':
+                break
+        end = re.compile(r'STRICT\s*;', re.I).match(text, pos)
+        require(end and table[1].lower() not in tables, error)
+        tables[table[1].lower()] = ' '.join(text[start:end.end()-1].split())
+        pos = end.end()
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+    require(tables, error)
+    return tables
+
+
+def cli_only(before, after, files):
+    # No new lifecycle hooks or shell fragments. Keep all previous commands and
+    # every other package field identical, including runtime dependency versions.
+    def unique(pairs):
+        require(len(dict(pairs)) == len(pairs), 'dependency review')
+        return dict(pairs)
+    a, b = (json.loads(raw, object_pairs_hook=unique) for raw in (before, after))
+    previous, current = a.pop('scripts', {}), b.pop('scripts', {})
+    return (a == b and 'logs' not in previous and 'tools/logs.js' in files
+            and current == {**previous, 'logs': 'node tools/logs.js'})
+
+
 def compatible(files, old):
     allowed = {line.split('  ', 1)[1] for line in (old / 'SHA256SUMS').read_text().splitlines()}
-    require(set(files) == allowed | {'SHA256SUMS'}, 'file inventory needs manual review')
+    require(allowed <= files.keys(), 'inventory')
     for path in allowed:
-        if path.startswith('migrations/') or path in ('package.json', 'package-lock.json'):
-            require(files[path] == (old / path).read_bytes(), 'manual migration or dependency review')
+        if path.startswith('migrations/'):
+            require(files[path] == (old / path).read_bytes(), 'migration review')
+        if path in ('package.json', 'package-lock.json'):
+            before = (old / path).read_bytes()
+            require(files[path] == before or (path == 'package.json' and cli_only(before, files[path], files)),
+                    'dependency review')
+    last = max((int(p[11:-4]) for p in allowed if re.fullmatch(r'migrations/[0-9]{3}\.sql', p)), default=0)
+    migrations = {}
+    for path in sorted(files.keys() - allowed - {'SHA256SUMS'}):
+        if path.startswith('migrations/'):
+            last += 1
+            require(last <= 999 and path == f'migrations/{last:03}.sql', 'migration review')
+            migrations[path[11:]] = new_tables(files[path])
+        else:
+            require(NEW_FILE.fullmatch(path), 'inventory')
+    return migrations
 
 
 def run(*args, **kw):
@@ -77,12 +144,12 @@ def run(*args, **kw):
 
 
 def prepare(files, old, target):
-    compatible(files, old)
+    migrations = compatible(files, old)
     if target.exists():
         require(not target.is_symlink() and all((target / n).read_bytes() == b for n, b in files.items()),
                 'existing release differs')
         run('diff', '-qr', old / 'node_modules', target / 'node_modules', stdout=subprocess.DEVNULL)
-        return
+        return migrations
     with tempfile.TemporaryDirectory(dir=RELEASES) as tmp:
         stage = Path(tmp) / 'package'
         stage.mkdir()
@@ -90,11 +157,12 @@ def prepare(files, old, target):
             path = stage / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(body)
-        # Reuse the exact installed dependencies only when both lock and manifest are unchanged.
+        # The dependency lock and dependency fields must match even for CLI additions.
         shutil.copytree(old / 'node_modules', stage / 'node_modules', symlinks=True)
         run('chgrp', '-R', 'nantable', stage)
         run('chmod', '-R', 'u=rwX,g=rX,o=', stage)
         stage.rename(target)
+    return migrations
 
 
 @contextmanager
@@ -123,7 +191,23 @@ def backup(dest):
                 and not out.execute('PRAGMA foreign_key_check').fetchone(), 'database integrity')
 
 
-def preflight(target, db, games):
+def verify_schema(original, copy, migrations):
+    def read(path):
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as con:
+            con.execute('PRAGMA trusted_schema=OFF')
+            schema = {(t, name.lower()): sql for t, name, sql in con.execute(
+                'SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL')}
+            return schema, dict(con.execute('SELECT name,applied FROM migrations'))
+    before, history = read(original)
+    after, applied = read(copy)
+    expected = {('table', name): sql for tables in migrations.values() for name, sql in tables.items()}
+    require(history.items() <= applied.items() and applied.keys() == history.keys() | migrations.keys()
+            and before.items() <= after.items() and after.keys() == before.keys() | expected.keys()
+            and all(' '.join(after[k].split()) == sql for k, sql in expected.items()),
+            'schema mismatch')
+
+
+def preflight(target, db, games, migrations=None, previous=None):
     # Only a disposable database and private loopback are visible to the candidate.
     with tempfile.TemporaryDirectory(dir=BASE) as tmp:
         path = Path(tmp)
@@ -142,13 +226,19 @@ def preflight(target, db, games):
           if(items.length!==Number(process.argv[2]))throw Error('games')
         } finally {await app.close()}
         """
-        run('systemd-run', '--quiet', '--wait', '--pipe', '--collect', '--uid=nantable',
-            '--working-directory=' + str(target), '-p', 'PrivateNetwork=yes', '-p', 'PrivateTmp=yes',
-            '-p', 'ProtectSystem=strict', '-p', 'NoNewPrivileges=yes', '-p', 'RuntimeMaxSec=40',
-            '-p', 'InaccessiblePaths=/var/lib/nan-table /etc/nan-table /var/backups/nan-table',
-            '-p', 'ReadWritePaths=' + tmp, BASE / 'runtime/bin/node', '--input-type=module',
-            '-e', code, copy, str(len(games)))
-        require(snapshot(copy)[0] == games, 'preflight changed releases')
+        for version in ([target, previous] if migrations else [target]):
+            try:
+                run('systemd-run', '--quiet', '--wait', '--pipe', '--collect', '--uid=nantable',
+                    '--working-directory=' + str(version), '-p', 'PrivateNetwork=yes', '-p', 'PrivateTmp=yes',
+                    '-p', 'ProtectSystem=strict', '-p', 'NoNewPrivileges=yes', '-p', 'RuntimeMaxSec=40',
+                    '-p', 'InaccessiblePaths=/var/lib/nan-table /etc/nan-table /var/backups/nan-table',
+                    '-p', 'ReadWritePaths=' + tmp, BASE / 'runtime/bin/node', '--input-type=module',
+                    '-e', code, copy, str(len(games)))
+            except subprocess.SubprocessError:
+                raise ValueError('preflight' if version == target else 'rollback test') from None
+            require(snapshot(copy)[0] == games, 'preflight changed releases')
+            if migrations:
+                verify_schema(db, copy, migrations)
 
 
 
@@ -158,7 +248,8 @@ SHELL = ('web/index.html', 'dist/app.js', 'dist/app.css', 'dist/icons.svg')
 
 
 def shell_only(files, old):
-    return all(path in SHELL or path == 'SHA256SUMS' or data == (old / path).read_bytes()
+    return all(path in SHELL or path == 'SHA256SUMS'
+               or ((old / path).is_file() and data == (old / path).read_bytes())
                for path, data in files.items())
 
 
@@ -235,7 +326,8 @@ def switch(target, old, games, mode, dest):
         try:
             run('systemctl', 'stop', SERVICE)
             locked = snapshot(LIVE)
-            require(locked[0] == games and (mode == 'reconnect' or locked[1:] == (0, 0)), 'busy')
+            require(locked[0] == games, 'busy or changed')
+            require(mode == 'reconnect' or locked[1:] == (0, 0), 'busy')
             # Last committed writes after graceful shutdown, never copied over live data.
             backup(dest / 'final.sqlite')
             point(target)
@@ -261,7 +353,7 @@ def deploy(raw, sha, mode, recheck):
     files = unpack(raw)
     target = RELEASES / sha
     with delivery_lock():
-        prepare(files, old, target)
+        migrations = prepare(files, old, target)
         games, rooms, matches = snapshot(LIVE)
         print('before', len(games), rooms, matches)
         status = health(old, games)
@@ -276,7 +368,7 @@ def deploy(raw, sha, mode, recheck):
         with tempfile.TemporaryDirectory(dir=BACKUPS) as tmp:
             db = Path(tmp) / 'copy.sqlite'
             backup(db)
-            preflight(target, db, games)
+            preflight(target, db, games, migrations, old)
         if mode == 'preview':
             return 'verified'
         if hot:
@@ -297,8 +389,8 @@ def deploy(raw, sha, mode, recheck):
             print('backup', saved.name)
             return 'deployed'
         now = snapshot(LIVE)
-        require(CURRENT.resolve() == old and games == now[0] and
-                (mode == 'reconnect' or now[1:] == (0, 0)), 'busy or changed')
+        require(CURRENT.resolve() == old and games == now[0], 'busy or changed')
+        require(mode == 'reconnect' or now[1:] == (0, 0), 'busy')
         switch(target, old, games, mode, saved)
         print('backup', saved.name)
         return 'deployed'

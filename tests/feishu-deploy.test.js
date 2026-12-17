@@ -78,6 +78,7 @@ async function setup(options = {}) {
     if (path === 'commits/main') return { sha: f.head }
     if (path.startsWith('actions/workflows/verify.yml/runs?')) return { workflow_runs: [f.build] }
     if (path.startsWith('actions/runs/77/artifacts?')) return { total_count: 1, artifacts: [f.artifact] }
+    if (/^actions\/runs\/10[12]\/artifacts$/.test(path)) return { artifacts: f.reasons }
     if (path.endsWith('/attempts/1/jobs'))
       return {
         jobs: [
@@ -289,6 +290,29 @@ test('只有固定管理员能在私聊授权和撤销，名单按 Open ID，私
   await f.handle(f.event(1, owner, 3)).task
   assert.equal(f.handle(f.event(0, member)).toast.type, 'error')
   assert.deepEqual(f.requests, [])
+})
+test('预检与上线区分失败原因，只展示当次运行的固定文案', async () => {
+  for (const [attempt, code, expected] of [
+    [1, 'inventory', /预检未通过.*打包清单/],
+    [1, 'migration', /预检未通过.*建表/],
+    [2, 'busy', /部署未通过.*未关闭的房间/],
+    [1, 'secret', /工作流未提供失败原因/],
+  ]) {
+    const f = await setup()
+    f.beforeResult = () => {
+      if (f.requests.length === attempt) f.override = { conclusion: 'failure' }
+    }
+    f.reasons = [
+      { name: 'nan-platform-reason-rollback', workflow_run: { id: 999 } },
+      { name: 'nan-platform-reason-' + code, workflow_run: { id: 100 + attempt } },
+    ]
+    await f.handle(f.event(0)).task
+    assert.equal(f.requests.length, attempt)
+    const card = JSON.stringify(f.messages.at(-1).card)
+    assert.match(card, expected)
+    assert.doesNotMatch(card, /secret|安全回退/)
+    assert.equal(f.state.flag('active'), undefined)
+  }
 })
 test('退群、过期构建和 PR 产物都不能触发预检', async () => {
   for (const change of [

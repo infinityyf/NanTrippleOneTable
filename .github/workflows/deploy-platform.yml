@@ -43,6 +43,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Record only a fixed stage or a known host reason. Do not upload logs or response bodies.
+          export REASON="$RUNNER_TEMP/platform-reason.txt"
+          trap 'echo "reason=$(cat "$REASON")" >> "$GITHUB_OUTPUT"' EXIT
+          echo build > "$REASON"
           [[ "$BUILD" =~ ^[1-9][0-9]{0,18}$ ]]
           [[ "$MODE" =~ ^(preview|safe|idle|reconnect)$ ]]
           api="repos/$GITHUB_REPOSITORY/actions"
@@ -51,6 +55,7 @@ jobs:
             and (.event=="workflow_dispatch" or .event=="push") and .conclusion=="success"
             and .head_repository.id==1495223160) | .head_sha' <<<"$run")"
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo artifact > "$REASON"
           artifact="$(gh api "$api/runs/$BUILD/artifacts?name=platform-$sha" |
             jq -ec --arg name "platform-$sha" 'select(.total_count==1) | .artifacts[0] |
             select(.name==$name and .expired==false and .size_in_bytes<=8388608)')"
@@ -58,16 +63,21 @@ jobs:
           sum="$(jq -er .digest <<<"$artifact")"
           [[ "$id" =~ ^[1-9][0-9]+$ && "$sum" =~ ^sha256:[a-f0-9]{64}$ ]]
           if [[ -n "$PIN" ]]; then
+            echo stale > "$REASON"
             attempt="$(jq -er .run_attempt <<<"$run")"
             [[ "$sha" == "$GITHUB_SHA" && "$PIN" == "$sha:$BUILD:$attempt:$id:$sum" ]]
           fi
+          echo artifact > "$REASON"
           gh api "$api/artifacts/$id/zip" > platform.zip
           echo "${sum#sha256:}  platform.zip" | sha256sum -c -
           echo "Platform $sha · $MODE · $sum" >> "$GITHUB_STEP_SUMMARY"
           export SHA="$sha" ZIP_SUM="$sum"
+          echo auth > "$REASON"
           python3 - <<'PY'
           import json, os, urllib.request as net, urllib.parse as url, urllib.error
+          from pathlib import Path
           env = os.environ
+          reason = Path(env['REASON'])
           class NoRedirect(net.HTTPRedirectHandler):
               def redirect_request(self, *args):
                   return None
@@ -80,11 +90,24 @@ jobs:
           print('::add-mask::' + token, flush=True)
           req = net.Request('https://table.2b81adad.nip.io/_ops/platform', open('platform.zip','rb').read(),
                             headers={'Authorization':'Bearer '+token, 'Content-Type':'application/zip'})
+          reason.write_text('network')
           try:
               with client.open(req, timeout=240) as response:
+                  reason.write_text('confirmation')
                   result = json.load(response)
           except urllib.error.HTTPError as e:
-              raise SystemExit(f'Platform rejected HTTP {e.code}. Check the host journal for this run.') from None
+              code = 'auth' if e.code == 403 else 'host' if e.code == 409 else 'network'
+              if e.code == 409:
+                  try:
+                      value = json.loads(e.read(1024)).get('reason')
+                      if value in ('inventory','dependency','migration','schema','database','preflight',
+                                   'rollback','catalog','maintenance','busy','changed','stale','build',
+                                   'artifact','health','auth','locked','service','runtime'):
+                          code = value
+                  except (ValueError, AttributeError):
+                      pass
+              reason.write_text(code)
+              raise SystemExit(f'Platform rejected HTTP {e.code} ({code})') from None
           allowed = ('verified', 'current') if env['MODE'] == 'preview' else ('deployed', 'current')
           if env['MODE'] == 'safe':
               allowed += ('waiting',)
@@ -102,3 +125,9 @@ jobs:
       - name: Platform deployment confirmed
         if: inputs.mode == 'safe' && (steps.operation.outputs.result == 'deployed' || steps.operation.outputs.result == 'current')
         run: echo 'Host confirmed the selected version.'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure() && steps.operation.outputs.reason != ''
+        with:
+          name: nan-platform-reason-${{ steps.operation.outputs.reason }}
+          path: ${{ runner.temp }}/platform-reason.txt
+          retention-days: 7

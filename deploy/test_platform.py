@@ -1,12 +1,16 @@
 """Pure policy and failure-path tests. Never contact GitHub or systemd."""
 import io
+import json
 import os
+import sqlite3
+import shutil
 import sys
 import tarfile
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from contextlib import closing
 from unittest.mock import Mock, patch
 
 if os.name == 'nt':
@@ -174,6 +178,12 @@ class RuntimeComparisonTest(unittest.TestCase):
                 gate.verify_build(*self.args)
             new.append(old[-1].copy())
 
+    def test_new_cli_is_checked_before_first_install(self):
+        _, new = self.mixed('tools', ['build.js', 'production.js', 'admin.js', 'delivery/trust.js'])
+        new.append(dict(path='logs.js', mode='100644', sha=OTHER))
+        self.assertFalse(gate.same_runtime(SHA, OTHER))
+        self.assertFalse(gate.same_runtime(OTHER, SHA))
+
     def test_incomplete_trees_or_inventory_stop_deployment(self):
         _, new = self.mixed('docs', ['discovery.json', 'integration.md'])
         nested = next(x for x in self.data.values() if x.get('tree') is new)
@@ -260,6 +270,47 @@ class DeploymentTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     rel.compatible({**files, name: b'change'}, old)
 
+    def test_additive_log_release_and_rollback_schema(self):
+        migration = (Path(__file__).resolve().parents[1] / 'migrations/014.sql').read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path(tmp).resolve()
+            (old / 'migrations').mkdir()
+            original = {'migrations/013.sql': b'-- previous', 'package-lock.json': b'lock',
+                        'package.json': b'{"scripts":{"start":"node server/start.js"}}'}
+            for name, data in original.items():
+                (old / name).write_bytes(data)
+            (old / 'SHA256SUMS').write_text(''.join(f'{SUM}  {name}\n' for name in original))
+            pkg = json.loads(original['package.json'])
+            pkg['scripts']['logs'] = 'node tools/logs.js'
+            files = {**original, 'server/logger.js': b'', 'sdk/log.d.ts': b'', 'tools/logs.js': b'',
+                     'package.json': json.dumps(pkg).encode(), 'migrations/014.sql': migration}
+            migrations = rel.compatible(files, old)
+            self.assertEqual(set(migrations['014.sql']), {'log_keys', 'log_overrides'})
+            for path, data in [('package-lock.json', b'changed'), ('migrations/013.sql', migration),
+                               ('migrations/014.sql', migration + b'DELETE FROM rooms;'),
+                               ('migrations/014.sql', migration + b'ALTER TABLE rooms ADD x TEXT;'),
+                               ('migrations/016.sql', migration), ('node_modules/pkg.js', b''),
+                               ('package.json', files['package.json'].replace(b'logs.js', b'logs.js && cmd')),
+                               ('package.json', files['package.json'].replace(b'"logs"', b'"postinstall"'))]:
+                with self.subTest(path=path), self.assertRaises(ValueError):
+                    rel.compatible({**files, path: data}, old)
+            db, copy = old / 'before.sqlite', old / 'copy.sqlite'
+            with closing(sqlite3.connect(db)) as con:
+                con.executescript('CREATE TABLE migrations(name TEXT, applied INTEGER); CREATE TABLE rooms(id);')
+            shutil.copyfile(db, copy)
+            with closing(sqlite3.connect(copy)) as con:
+                con.executescript(migration.decode() + "INSERT INTO migrations VALUES('014.sql', 1);")
+            rel.verify_schema(db, copy, migrations)
+            with closing(sqlite3.connect(copy)) as con:
+                con.executescript('DROP TABLE rooms;')
+            with self.assertRaisesRegex(ValueError, 'schema mismatch'):
+                rel.verify_schema(db, copy, migrations)
+
+    def test_reasons_are_safe_and_specific(self):
+        self.assertEqual(gate.failure_reason(ValueError('busy')), 'busy')
+        self.assertEqual(gate.failure_reason(ValueError('migration review')), 'migration')
+        self.assertEqual(gate.failure_reason(ValueError('unexpected sensitive message')), 'host')
+
     def test_rollback_preserves_db_and_restores_timers(self):
         with patch.object(rel.subprocess, 'run', return_value=Mock(returncode=0)), \
                 patch.object(rel, 'run') as run, patch.object(rel, 'point') as point, \
@@ -282,6 +333,7 @@ class DeploymentTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             old = Path(tmp)
             files = {k: b'new' for k in rel.SHELL}
+            self.assertFalse(rel.shell_only({**files, 'server/new.js': b''}, old))
             for path in ('server/app.js', 'sdk/client.js', 'web/mic.js', 'docs/discovery.json'):
                 (old / path).parent.mkdir(exist_ok=True)
                 (old / path).write_bytes(b'old')
