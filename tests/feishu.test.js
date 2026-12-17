@@ -249,6 +249,8 @@ test('主线机器人同步先等待结果，同一阻塞不重发，新问题�
   await scan('a', run, 'Quota')
   await scan('b', synced)
   await scan('b', synced, 'Quota')
+  const app = { type: 'Bot', id: 370150436, login: 'nan-table-pr-sync[bot]' }
+  await scan('1', { ...run, actor: app }, 'Quota')
   assert.equal(messages.length, 1)
   await scan('c', synced, 'Redact tokens')
   await scan('c', { ...synced, conclusion: 'failure' }, 'Redact tokens')
@@ -258,6 +260,8 @@ test('主线机器人同步先等待结果，同一阻塞不重发，新问题�
   assert.equal(messages.length, 5)
   await scan('f', synced, undefined, 13 * 60000)
   assert.match(messages[5].title, /等待批准/)
+  await scan('2', { ...run, actor: { ...app, id: 42 } }, 'Quota')
+  assert.equal(messages.length, 7)
   assert.doesNotMatch(JSON.stringify(state), /Quota|Redact tokens|demo\.js/)
 })
 test('合并快于扫描也带回审查摘要，审查接口故障不丢合并通知', async () => {

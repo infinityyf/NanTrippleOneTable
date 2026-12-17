@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as pause } from 'node:timers/promises'
 import { codexState, readCodex } from './codex-review.mjs'
+import { isSyncActor } from './trusted-review.mjs'
 import { decide, effectiveReviews, reviewBlocked } from './publish-policy.mjs'
 
 const repo = 'infinityyf/NanTrippleOneTable'
@@ -265,8 +266,7 @@ export async function pullNotices(p, request, now) {
   const reason = status?.state === 'failure' ? (status.description ?? '') : ''
   const waiting = run?.conclusion === 'action_required' || run?.status === 'waiting'
   const failed = ['failure', 'timed_out', 'startup_failure'].includes(run?.conclusion)
-  const synced =
-    run?.actor?.type === 'Bot' && run.actor.id === 41898282 && run.actor.login === 'github-actions[bot]'
+  const synced = isSyncActor(run?.actor)
   function ciStatus() {
     if (!run) return '等待构建记录'
     if (waiting) return '等待批准运行'
