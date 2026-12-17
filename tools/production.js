@@ -23,6 +23,7 @@ const files = [
   'dist/app.js',
   'dist/app.css',
   'dist/icons.svg',
+  'dist/handlers.cjs',
   'sdk/client.js',
   'sdk/client.d.ts',
   'sdk/driver.d.ts',
@@ -32,7 +33,7 @@ const files = [
   'sdk/resources.d.ts',
   'sdk/resource-pack.mjs',
   'sdk/cover.mjs',
-  ...'app catalog db lobby logger logs matches operations packages people preflight realtime rooms runtime schema seating security start sync voice'
+  ...'app bots versions catalog db lobby logger logs matches operations packages people preflight realtime rooms runtime schema seating security start sync voice'
     .split(' ')
     .map((x) => 'server/' + x + '.js'),
   ...'discovery.json openapi.json game.schema.json resources.schema.json release.schema.json resources.md integration.md voice.md boundaries.md game-updates.md'

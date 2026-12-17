@@ -15,13 +15,14 @@ import { ZodError } from 'zod'
 import { root, openStore } from './db.js'
 import { api } from './schema.js'
 import { signIn, ensure, Problem, principal, sessionKey, duration } from './security.js'
-import { dispatch, gameCounts, onlineGames, sweep } from './lobby.js'
+import { sweep } from './lobby.js'
+import { generations } from './versions.js'
 import { SWEEP_MS } from './rooms.js'
 import { bundlePrefix, templates } from './catalog.js'
 import { createRuntime } from './runtime.js'
 import { realtime } from './realtime.js'
 import { voiceRelay } from './voice.js'
-import { scheduleBots } from './matches.js'
+import { scheduleBots } from './bots.js'
 
 const mime = {
   html: 'text/html',
@@ -55,10 +56,11 @@ function publicAssets(dir){
 }
 
 // The host atomically points its trusted link at a verified release. Health checks
-// pick up only the shell, never scripts from the server, game or SDK directories.
+// change the shell and the verified platform handlers together. No game code is loaded.
 const compress = promisify(gzip)
-function platformShell(link) {
+function platformShell(link, db) {
   let current = publicAssets(link ? realpathSync(link) : root)
+  const logic = generations(db, current, !!link)
   let loading
   const retired = new Map()
   async function refresh() {
@@ -74,12 +76,15 @@ function platformShell(link) {
       files.set(path, { bytes, gzip: await compress(bytes), type: mime[name.split('.').pop()], src })
     }
     if (await realpath(link) !== dir) throw Error('Release moved during refresh')
+    // Install synchronously after all asynchronous reads, before exposing the new HTML.
+    logic.install({dir, html})
     // Keep only paths on disk for old tabs, not an extra bundle in memory per deploy.
     for (const [path, file] of current.files) if (!files.has(path)) retired.set(path, file.src)
     for (const path of files.keys()) retired.delete(path)
     current = { dir, html, files }
   }
   return {
+    logic,
     get active() { return current },
     reload() {
       if (link) return loading ??= refresh().finally(() => { loading = undefined })
@@ -94,7 +99,7 @@ function platformShell(link) {
   }
 }
 // Start only the first row while the client is loading. Never preload game art on /play.
-function lobbyDocument(db, html) {
+function lobbyDocument(db, html, onlineGames) {
   const hints = onlineGames(db, 3).map(({ id, cover }, index) => {
     if (!cover || !/^[a-z][a-z0-9-]{1,39}$/.test(id) || !/^[a-f0-9]{64}$/.test(cover)) return ''
     const media = index ? ' media="(min-width: 741px)"' : ''
@@ -220,11 +225,12 @@ export function platform({
   origin = 'http://127.0.0.1:' + port,
   gameOrigin = 'http://localhost:' + gamePort,
 } = {}) {
-  const shell = platformShell(releaseLink)
   const reservation = releaseLink && join(dirname(releaseLink), '.switching')
   const sendGameText = gameText()
   const prefix = bundlePrefix(gameOrigin)
   const db = openStore(path)
+  const shell = platformShell(releaseLink, db)
+  const { logic } = shell
   const dbPath = path ?? process.env.NAN_DB ?? join(root, 'data/platform.sqlite')
   const logger = injectedLogger ?? createLogger({ source: 'site', dbPath, ...(logs.logger ?? {}) })
   const opsKeyPem =
@@ -412,7 +418,7 @@ export function platform({
     const assets = shell.active
     if (pathname === '/' || isPlay){
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'})
-      return res.end(isPlay ? assets.html : lobbyDocument(db, assets.html))
+      return res.end(isPlay ? logic.page(pathname.slice(6)) : lobbyDocument(db, assets.html, logic.latest.onlineGames))
     }
     const file = assets.files.get(pathname) ?? (pathname.startsWith('/static/') && await shell.old(pathname))
     if(file){
@@ -506,7 +512,10 @@ export function platform({
       const idle = db.one(`SELECT NOT EXISTS(SELECT 1 FROM rooms WHERE closed IS NULL)
         AND NOT EXISTS(SELECT 1 FROM matches WHERE ended IS NULL)
         AND NOT EXISTS(SELECT 1 FROM site_maintenance) AS ready`)
-      return json(res, 200, { ok: true, api: 'v1', platformIdle: !!idle.ready, platformHot: !!releaseLink })
+      return json(res, 200, {
+        ok: true, api: 'v1', platformIdle: !!idle.ready, platformHot: !!releaseLink,
+        platformLogic: logic.digest, platformCanRoll: logic.ready(), platformDraining: logic.draining,
+      })
     }
     if (pathname === '/config.json')
       return json(res, 200, {
@@ -595,7 +604,7 @@ export function platform({
         const marker = statSync(reservation, { throwIfNoEntry: false })
         ensure(!marker || Date.now() - marker.mtimeMs > 300000, 'BUSY', '平台正在升级，请稍后重试', 503)
       }
-      const out = dispatch({ db, op, b, user, key, online, notify, compute, now: Date.now() })
+      const out = logic.dispatch({ db, op, b, user, key, online, notify, compute, now: Date.now() })
       const checked = spec.output.safeParse(out)
       if (!checked.success)
         throw Error('Response mismatch ' + op + ' ' + checked.error.issues.map((i) => i.path.join('.')))
@@ -775,7 +784,7 @@ export function platform({
   let closing = false
   // Only a single site process owns presence. Reset lost sockets, never the idle clock.
   db.run('UPDATE members SET seen=? WHERE seen=0', Date.now())
-  const live = realtime({ db, transact, batch, limit, logger })
+  const live = realtime({ db, transact, batch, limit, logger, logic })
   let continuation
   function maintainRooms() {
     if (closing) return
@@ -787,6 +796,7 @@ export function platform({
       notify.flush()
       const ms = performance.now() - started
       if (ms >= 200) logger.warn('room', 'slow_sweep', { scope: 'ops', ms, msg: '房间巡检耗时过长' })
+      logic.ready()
       if (more) continuation = setImmediate(maintainRooms)
     } catch (e) {
       logger.error('room', 'sweep_error', {
@@ -798,7 +808,7 @@ export function platform({
     }
   }
   maintainRooms()
-  const stopBots = scheduleBots(db, transact, batch, logger)
+  const stopBots = scheduleBots(db, transact, batch, logger, logic.bot)
   let cursor = db.one('SELECT coalesce(max(seq),0) AS seq FROM deployment_events').seq
   const changes = setInterval(() => {
     try {
@@ -815,7 +825,7 @@ export function platform({
       // Coalesce room notifications. Other lobbies only need the public totals,
       // never a site-wide refetch of every member's private state.
       if (roomsChanged || dirty.size) {
-        const payload = JSON.stringify({ type: 'counts', gameCounts: gameCounts(db, Date.now()) })
+        const payload = JSON.stringify({ type: 'counts', gameCounts: logic.latest.gameCounts(db, Date.now()) })
         if (payload !== lastCounts) {
           for (const ws of sockets.clients) {
             if (ws.match || ws.protocol !== 'nan.live.v2' || ws.readyState !== 1) continue

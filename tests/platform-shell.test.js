@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempDisposableSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdtempDisposableSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { game, lab } from './update-lab.js'
@@ -16,6 +16,7 @@ test('前端换版保持原局、语音和旧页面静态资源，失败恢复�
     const dir = join(tmp.path, name)
     mkdirSync(join(dir, 'dist'), { recursive: true })
     mkdirSync(join(dir, 'web'))
+    copyFileSync('dist/handlers.cjs', join(dir, 'dist/handlers.cjs'))
     writeFileSync(join(dir, 'web/index.html'), name + ' /app.js /app.css /icons.svg')
     for (const file of ['app.js', 'app.css', 'icons.svg']) writeFileSync(join(dir, 'dist', file), name + file)
     return dir

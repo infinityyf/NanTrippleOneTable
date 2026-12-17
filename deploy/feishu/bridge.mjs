@@ -8,34 +8,55 @@ const deny = () => info('未授权、卡片过期或请求已处理。', 'error'
 const minute = 60000
 
 // A public hint only suppresses unnecessary GitHub jobs. The host owns the actual idle check.
-async function platformIdle() {
+async function platformIdle(reason) {
   const r = await fetch('https://table.2b81adad.nip.io/health', {
     redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000),
   })
   check(r.ok)
   const status = await r.json()
-  return status.ok === true && status.platformIdle === true
+  return status.ok === true && (status.platformIdle === true ||
+    (reason === 'draining' && status.platformCanRoll === true))
 }
 
-export function bridge({ config, state, chat, api, idle = platformIdle, pause = wait, report = () => {} }) {
+export function bridge({ config, state, chat, api, idle = platformIdle, now = Date.now, approved, pause = wait, report = () => {} }) {
   const { app, owner, group, live } = config
   const send = (title, body, id, color) => chat.send(group, notice(title, body, id, color))
   const sendPrivate = (id, body) => chat.send(id, notice('部署助手', body))
-  const board = (target) => (live ? 'live/v2/' : 'test/v2/') + target.pin
+  const board = (target) => (live ? 'live/v3/' : 'test/v3/') + target.pin
   let polling = false
   async function poll() {
     if (polling) return
     polling = true
     try {
       state.clean()
-      const target = await candidate(api)
+      const local = new Date(now() + 8 * 3600000)
+      const day = local.toISOString().slice(0, 10)
+      const daily = live && config.daily && local.getUTCHours() === 6 &&
+        state.flag('daily') !== day && !state.flag('active')
+      // A game-only merge may have no platform artifact. Request one exact main
+      // build, never publish games and never substitute an older branch.
+      const target = await candidate(api, daily ? async sha => {
+        if (state.flag('built') === day || state.flag('active') || state.flag('waiting')) return
+        if (!await approved(sha)) {
+          state.set('daily', day)
+          state.record(owner, 'daily/unapproved', sha)
+          return
+        }
+        check((await api('commits/main')).sha === sha, 'stale')
+        state.set('built', day)
+        state.record(owner, 'daily/build', sha)
+        await api('actions/workflows/verify.yml/dispatches', {
+          ref: 'main', inputs: { platform: true, game: '' },
+        })
+      } : undefined)
       const waiting = state.flag('waiting')
       if (waiting && !state.flag('active')) {
-        const { who, pin, revision, message } = JSON.parse(waiting)
-        const current = live && target?.pin === pin && state.flag('panel') === board(target) &&
-          state.flag('last') === message && state.flag('done') !== pin &&
+        const { who, pin, revision, message, reason, automatic } = JSON.parse(waiting)
+        const current = live && target?.pin === pin && state.flag('done') !== pin &&
           state.allowed(who) && (state.flag('access/' + who) || '') === revision &&
-          state.get('SELECT 1 FROM cards WHERE message=? AND expires>?', message, Date.now())
+          (automatic ? config.daily && who === owner :
+            state.flag('panel') === board(target) && state.flag('last') === message &&
+            state.get('SELECT 1 FROM cards WHERE message=? AND expires>?', message, Date.now()))
         const members = current && await chat.members(group)
         if (state.flag('active') || state.flag('waiting') !== waiting) return
         if (!members || !members.has(who) || !members.has(owner)) {
@@ -43,12 +64,24 @@ export function bridge({ config, state, chat, api, idle = platformIdle, pause = 
           state.record(who, 'canceled/safe', pin)
           await send('已取消等待', '构建、卡片或权限已变化。如需部署，请重新确认最新卡片。', null, 'orange')
         } else {
-          if (await idle() && state.flag('waiting') === waiting && state.lock(pin)) {
+          if (await idle(reason) && state.flag('waiting') === waiting && state.lock(pin)) {
             state.set('waiting', '')
-            await launch(who, 'safe', target, revision)
+            await launch(who, 'safe', target, revision, automatic)
           }
           return
         }
+      }
+      if (daily && target && !state.flag('active') && !state.flag('waiting')) {
+        if (state.flag('done') === target.pin) {
+          state.set('daily', day)
+          return
+        }
+        if (state.lock(target.pin)) {
+          state.set('daily', day)
+          state.record(owner, 'daily/safe', target.pin)
+          await launch(owner, 'safe', target, undefined, true)
+        }
+        return
       }
       if (
         !target ||
@@ -108,7 +141,8 @@ export function bridge({ config, state, chat, api, idle = platformIdle, pause = 
     )
   }
 
-  async function verify(who, target, revision) {
+  async function verify(who, target, revision, automatic) {
+    if (automatic) check(live && config.daily && who === owner && await approved(target.sha), 'stale')
     check((await candidate(api))?.pin === target.pin, 'stale')
     const members = await chat.members(group)
     check(
@@ -118,12 +152,13 @@ export function bridge({ config, state, chat, api, idle = platformIdle, pause = 
         (state.flag('access/' + who) || '') === revision,
       'revoked',
     )
-    check(state.flag('panel') === board(target) && state.flag('done') !== target.pin &&
+    check(state.flag('done') !== target.pin, 'stale')
+    if (!automatic) check(state.flag('panel') === board(target) &&
       state.get('SELECT 1 FROM cards WHERE message=? AND expires>?', state.flag('last'), Date.now()), 'stale')
   }
 
-  async function launch(who, mode, target, resumeRevision) {
-    const label = '构建 ' + target.build + ' · ' + (mode === 'safe' ? '无感上线' : '强制上线') + ' · 操作人尾号 ' + who.slice(-8)
+  async function launch(who, mode, target, resumeRevision, automatic = false) {
+    const label = '构建 ' + target.build + ' · ' + (mode === 'safe' ? '无感上线' : '强制上线') + (automatic ? ' · 每日 06:00' : ' · 操作人尾号 ' + who.slice(-8))
     const resume = resumeRevision !== undefined
     const revision = resumeRevision ?? (state.flag('access/' + who) || '')
     let unknown = false,
@@ -131,13 +166,13 @@ export function bridge({ config, state, chat, api, idle = platformIdle, pause = 
       phase = '检查'
     try {
       if (!live) {
-        await verify(who, target, revision)
+        await verify(who, target, revision, automatic)
         await send('演练通过', label + '。未调用部署工作流。', target.build, 'blue')
         return
       }
       for (const step of resume ? [mode] : ['preview', mode]) {
         phase = step
-        await verify(who, target, revision)
+        await verify(who, target, revision, automatic)
         if (step === 'reconnect') state.set('waiting', '')
         state.record(who, 'dispatch/' + step, target.pin)
         // Persist the lock before a side effect. Never retry a POST after timeout or restart.
@@ -153,11 +188,13 @@ export function bridge({ config, state, chat, api, idle = platformIdle, pause = 
         }
         check(status !== 'pending', 'timeout')
         unknown = false
-        if (status === 'waiting' && step === 'safe') {
-          state.set('waiting', JSON.stringify({ who, revision, pin: target.pin, message: state.flag('last') }))
+        if (['waiting', 'draining'].includes(status) && step === 'safe') {
+          state.set('waiting', JSON.stringify({ who, revision, reason: status, automatic, pin: target.pin, message: state.flag('last') }))
           state.record(who, 'waiting/safe', run)
           if (!resume)
-            await send('等待空闲', label + '。房间关闭后自动上线，无需再次点击。', run, 'blue').catch(report)
+            await send('等待无感上线', label + (status === 'draining'
+              ? '。两版均在服务，旧局完成后继续。'
+              : '。连接层或存储变更，空闲后自动上线。'), run, 'blue').catch(report)
           return
         }
         if (status !== 'success') {
@@ -215,7 +252,7 @@ export function bridge({ config, state, chat, api, idle = platformIdle, pause = 
       state.flag('done') === target.pin
     )
       return deny()
-    if (mode === 'safe' && state.flag('waiting')) return info('已在等待空闲，届时自动上线。')
+    if (mode === 'safe' && state.flag('waiting')) return info('已在等待无感上线，无需重复点击。')
     if (!state.lock(target.pin)) return info('已有部署正在处理或等待核对。', 'warning')
     return { ...info('正在核实成员身份和构建。'), task: launch(who, mode, target) }
   }

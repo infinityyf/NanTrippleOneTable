@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { WSClient, EventDispatcher } from '@larksuiteoapi/node-sdk'
-import { check, github, candidate } from './github.mjs'
+import { check, github, candidate, approvedMain } from './github.mjs'
 import { chat, isChat, isUser } from './chat.mjs'
 import { State } from './state.mjs'
 import { bridge } from './bridge.mjs'
@@ -56,7 +56,7 @@ async function start() {
     owner = env.FEISHU_OWNER_OPEN_ID,
     live = env.NAN_FEISHU_LIVE === 'yes'
   check(isChat(group) && isUser(owner) && env.STATE_DIRECTORY)
-  const config = { app, group, owner, live }
+  const config = { app, group, owner, live, daily: env.NAN_PLATFORM_DAILY === 'yes' }
   const state = new State(join(env.STATE_DIRECTORY, 'bridge.sqlite'), config)
   if (command === 'status') {
     const rows = state.db.prepare('SELECT * FROM audit ORDER BY rowid DESC LIMIT 10').all()
@@ -98,9 +98,11 @@ async function start() {
   if (command === 'check') {
     const t = await candidate(api)
     console.log('Connected. Owner in group. Eligible build:', t?.build ?? 'none')
+    if (config.daily && t) check(await approvedMain(github(), t.sha), 'stale')
     return
   }
-  const controller = bridge({ config, state, api, chat: bot, report: log })
+  const controller = bridge({ config, state, api, chat: bot, report: log,
+    approved: sha => approvedMain(github(), sha) })
   let started = false
   return connect(
     (event) => {
@@ -120,6 +122,17 @@ async function start() {
       console.log(live ? 'Live bridge connected' : 'Rehearsal bridge connected')
       scan()
       setInterval(scan, 90000)
+      if (live && config.daily) {
+        // Hong Kong 06:00 is 22:00 UTC on the preceding date. Poll is a fallback
+        // for a busy event loop, startup or a build that hasn't completed yet.
+        const day = 86400000
+        const due = (22 * 3600000 - Date.now() % day + day) % day
+        setTimeout(() => {
+          scan()
+          setInterval(scan, day)
+        }, due)
+        console.log('Daily safe platform deployment enabled at 06:00 Asia/Hong_Kong')
+      }
     },
   )
 }

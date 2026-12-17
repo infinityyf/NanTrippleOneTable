@@ -72,7 +72,7 @@ COLUMN = re.compile(
     rf'(?P<name>{IDENT})\s+(?:TEXT|INTEGER|BLOB|REAL)(?:\s+PRIMARY\s+KEY)?(?:\s+NOT\s+NULL)?'
     rf'(?:\s+CHECK\s*\(\s*(?P=name)\s+IN\s*\(\s*{VALUE}(?:\s*,\s*{VALUE})*\s*\)\s*\))?'
     r'\s*(?P<end>[,)])\s*', re.ASCII | re.I)
-NEW_FILE = re.compile(r'(?:server|sdk)/[a-zA-Z0-9_-]+\.(?:m?js|d\.ts)|tools/logs\.js')
+NEW_FILE = re.compile(r'(?:server|sdk)/[a-zA-Z0-9_-]+\.(?:m?js|d\.ts)|tools/logs\.js|dist/handlers\.cjs')
 
 
 def new_tables(data):
@@ -168,7 +168,17 @@ def prepare(files, old, target):
 @contextmanager
 def delivery_lock():
     with (LIVE.parent / 'delivery.lock').open('rb') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # The signed game poll also runs at 06:00. Give it a short head start
+        # without holding a database transaction or blocking the serving loop.
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(.5)
         yield
 
 
@@ -217,7 +227,7 @@ def preflight(target, db, games, migrations=None, previous=None):
         code = """
         import {platform} from './server/app.js'
         import './tools/delivery/updater.js'
-        const app=platform({path:process.argv[1]})
+        const app=platform({path:process.argv[1],releaseLink:process.cwd()})
         await app.start()
         try {
           const get=async p=>(await fetch(app.origin+p)).json()
@@ -253,6 +263,30 @@ def shell_only(files, old):
                for path, data in files.items())
 
 
+# CI compiles these sources into a single bounded, disposable platform module.
+# Everything outside this allowlist must be byte-identical to the running host.
+LOGIC = ('server/lobby.js', 'server/people.js', 'server/matches.js', 'server/seating.js')
+BUNDLE = 'dist/handlers.cjs'
+
+
+def can_roll(files, old, status):
+    if not status.get('platformLogic') or BUNDLE not in files:
+        return False
+    source_changed = False
+    for path, data in files.items():
+        if path in SHELL or path == 'SHA256SUMS':
+            continue
+        before = old / path
+        if not before.is_file():
+            return False
+        if path == BUNDLE or before.read_bytes() == data:
+            continue
+        if path not in LOGIC:
+            return False
+        source_changed = True
+    return source_changed and digest(files[BUNDLE]) != status['platformLogic']
+
+
 def publish_shell(target, old, games, recheck):
     recheck()
     require(CURRENT.resolve() == old and snapshot(LIVE)[0] == games, 'busy or changed')
@@ -261,7 +295,12 @@ def publish_shell(target, old, games, recheck):
         health(target, games, shell=True)
     except BaseException:
         point(old)
-        health(old, games, shell=True)
+        restored = health(old, games, shell=True)
+        # A match can start in the newer generation during the preflight.
+        if (restored and restored.get('platformCanRoll') is False
+                and (target / BUNDLE).is_file()
+                and restored.get('platformLogic') != digest((target / BUNDLE).read_bytes())):
+            return 'draining'
         raise
     return 'deployed'
 
@@ -290,6 +329,8 @@ def health(target, games, shell=False):
                     return res.read(MAX_TAR)
             status = json.loads(get('/health'))
             require(status['ok'], 'health')
+            if (target / BUNDLE).is_file():
+                require(status.get('platformLogic') == digest((target / BUNDLE).read_bytes()), 'frontend')
             html = (target / 'web/index.html').read_bytes() if shell else None
             for asset in (('app.js', 'app.css', 'icons.svg') if shell else ('app.js', 'app.css')):
                 body = (target / 'dist' / asset).read_bytes()
@@ -359,10 +400,16 @@ def deploy(raw, sha, mode, recheck):
         status = health(old, games)
         if target == old:
             return 'current'
-        hot = mode == 'safe' and shell_only(files, old)
+        hot = False
         if mode == 'safe':
             require(status.get('platformHot') is True, 'update platform runtime first')
-            if not hot and (rooms or matches):
+        if mode in ('safe', 'reconnect') and status.get('platformHot') is True:
+            hot = shell_only(files, old)
+            if not hot and can_roll(files, old, status):
+                hot = status.get('platformCanRoll') is True
+                if not hot and mode == 'safe':
+                    return 'draining'
+            if not hot and mode == 'safe' and (rooms or matches):
                 return 'waiting'
         require(mode != 'idle' or not (rooms or matches), 'busy')
         with tempfile.TemporaryDirectory(dir=BACKUPS) as tmp:

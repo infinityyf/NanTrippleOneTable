@@ -22,9 +22,11 @@
 
 ## 无感上线
 
-主线合并不会安装主机脚本。维护者先核对生产清单与备份，备份并分别核对 platform_gate.py 与 platform_release.py 的摘要，在没有请求执行时成对替换，沿用 root 所有和 0644 权限。旧宿主首次升级先执行 preview，空闲时用 idle 切换，核实 /health 包含 platformHot=true。最后更新飞书助手，先演练再启用，保留原助手专用状态库。回退时先停新版助手，检查在途任务，恢复原部署器和助手。平台如需回退仍按下节执行。
+主线合并不会安装主机脚本。维护者先核对生产清单与备份，备份并分别核对 platform_gate.py 与 platform_release.py 的摘要，在没有请求执行时成对替换，沿用 root 所有和 0644 权限。旧宿主首次升级先执行 preview，空闲时用 idle 切换，核实 /health 包含 platformHot=true 和与 dist/handlers.cjs 一致的 platformLogic。最后更新飞书助手，先演练再启用，保留原助手专用状态库。回退时先停新版助手，检查在途任务，恢复原部署器和助手。平台如需回退仍按下节执行。
 
-safe 要求主机签名验证和精确制品绑定。只有 web/index.html 和 dist 下的 app.js、app.css、icons.svg 可热换。主机复核非前端内容相同后原子替换 current，健康检查触发当前服务重新读取入口，逐个核对静态资源和页面。失败时指回旧版再验收。不会产生第二个常驻服务。运行期间保留本次进程用过的旧发布目录，旧页的散列路径按需从原目录读取并复核摘要。
+safe 要求主机签名验证和精确制品绑定。纯前端仅允许 web/index.html 和 dist 下的 app.js、app.css、icons.svg。业务热换另外允许 server 下的 lobby、people、seating、matches 四个 JS 源文件及配对的 dist/handlers.cjs。主机复核其余字节相同后原子替换 current，健康检查触发当前服务重新读取入口，逐个核对静态资源和页面。失败时指回旧版再验收。不会产生第二个常驻服务。运行期间保留本次进程用过的旧发布目录，旧页的散列路径按需从原目录读取并复核摘要。
+
+业务更新在同一个 Node 进程按未结束的 match ID 保留原处理函数和页面，新局直接使用新版。SQLite、WebSocket、语音、计时器和机器人调度共用一份。核实 /health 的 platformLogic 与制品 SHA-256 一致。两版都有对局时返回 draining，助手等 platformCanRoll 再试，不开第三版。旧局结束后巡检回收旧模块。只替换前端不占业务版本名额。重启后只加载当前版本，禁止将破坏兼容的持久化、协议或权限变更放入热换模块。
 
 其他兼容变动在有房间或对局时返回 waiting。只有飞书助手管理自动等待，GitHub 手动触发只检查本次。/health 的 platformIdle 仅是调度提示。主机最终以 SQLite 为准，切换前通过 /opt/nan-table/.switching 临时阻止创建新房，等已进入事务的请求结束再查一次。标记在结束后移除，异常中断留下的标记五分钟后失效。等待和预检不能记为上线。
 

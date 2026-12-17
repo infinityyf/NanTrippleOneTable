@@ -6,7 +6,7 @@ import { resolve, join } from 'node:path'
 import { bridge } from '../deploy/feishu/bridge.mjs'
 import { State } from '../deploy/feishu/state.mjs'
 import { chat } from '../deploy/feishu/chat.mjs'
-import { github } from '../deploy/feishu/github.mjs'
+import { github, approvedMain } from '../deploy/feishu/github.mjs'
 
 const app = 'cli_demo',
   group = 'oc_internal',
@@ -60,10 +60,17 @@ async function setup(options = {}) {
     artifact: { ...artifact },
     job: 'success',
     idle: false,
+    clock: Date.parse('2026-12-16T21:59:59Z'),
+    approved: true,
     result: 'Platform deployment confirmed',
   }
   const api = async (path, body) => {
     if (body) {
+      if (path === 'actions/workflows/verify.yml/dispatches') {
+        assert.deepEqual(body, { ref: 'main', inputs: { platform: true, game: '' } })
+        requests.push('build')
+        return { workflow_run_id: 99 }
+      }
       assert.equal(path, 'actions/workflows/deploy-platform.yml/dispatches')
       assert.equal(body.ref, 'main')
       assert.deepEqual(body.inputs, {
@@ -76,8 +83,8 @@ async function setup(options = {}) {
       return { workflow_run_id: 100 + requests.length }
     }
     if (path === 'commits/main') return { sha: f.head }
-    if (path.startsWith('actions/workflows/verify.yml/runs?')) return { workflow_runs: [f.build] }
-    if (path.startsWith('actions/runs/77/artifacts?')) return { total_count: 1, artifacts: [f.artifact] }
+    if (path.startsWith('actions/workflows/verify.yml/runs?')) return { workflow_runs: f.noRun ? [] : [f.build] }
+    if (path.startsWith('actions/runs/77/artifacts?')) return f.missing ? {total_count: 0} : { total_count: 1, artifacts: [f.artifact] }
     if (/^actions\/runs\/10[12]\/artifacts$/.test(path)) return { artifacts: f.reasons }
     if (path.endsWith('/attempts/1/jobs'))
       return {
@@ -113,7 +120,9 @@ async function setup(options = {}) {
     assert.fail(path)
   }
   const service = bridge({
-    idle: async () => f.idle,
+    idle: async reason => f.idle || (reason === 'draining' && f.rolled),
+    approved: async current => f.approved && current === f.head,
+    now: () => f.clock,
     config: cfg,
     api,
     state,
@@ -164,6 +173,60 @@ for (const [i, mode] of ['safe', 'reconnect'].entries())
     for (const e of [event, f.event(i)]) assert.equal(f.handle(e).toast.type, 'error')
     assert.equal(f.state.flag('active'), undefined)
   })
+test('香港 06:00 只发布独立审核过的主线制品，每日去重，双版本满时等旧局自然结束', async () => {
+  const f = await setup({ daily: true })
+  assert.deepEqual(f.requests, [])
+  f.clock += 1000
+  f.result = 'Waiting for previous platform generation'
+  await Promise.all([f.poll(), f.poll()])
+  assert.deepEqual(f.requests, ['preview', 'safe'])
+  assert.match(f.state.flag('waiting'), /draining/)
+  await f.poll()
+  f.rolled = true
+  f.result = 'Platform deployment confirmed'
+  await f.poll()
+  await f.poll()
+  assert.deepEqual(f.requests, ['preview', 'safe', 'safe'])
+  assert.ok(f.state.flag('done'))
+  for (const config of [{ daily: false }, { daily: true, live: false }, { daily: true }]) {
+    const b = await setup(config)
+    b.clock += 1000
+    b.approved = false
+    await b.poll()
+    assert.deepEqual(b.requests, [])
+  }
+})
+test('06:00 缺包只补一次平台构建，预检中审批失效不切换', async () => {
+  const f = await setup({ daily: true })
+  f.clock += 1000
+  f.noRun = true
+  await f.poll()
+  f.noRun = false
+  f.missing = true
+  await f.poll()
+  assert.deepEqual(f.requests, ['build'])
+  f.missing = false
+  f.beforeResult = () => { f.approved = false }
+  await f.poll()
+  assert.deepEqual(f.requests, ['build', 'preview'])
+})
+test('定时审批绑定实际合并和同一 head 上的独立批准、gate、nan-review', async () => {
+  const head = 'c'.repeat(40)
+  const pr = { number: 30, merged_at: 'time', merge_commit_sha: sha, head: {sha:head},
+    user: { id: 42 }, base: {ref: 'main', repo} }
+  const vote = { commit_id: head, user: {id: 18}, state: 'APPROVED' }
+  const items = [[pr], {statuses:[{context:'nan-review',state:'success'}]},
+    {check_runs:[{app:{slug:'github-actions'},name:'gate',conclusion:'success'}]}, [vote]]
+  const check = () => { const queue = [...items]; return approvedMain(async () => queue.shift(), sha) }
+  assert.ok(await check())
+  vote.commit_id = sha
+  assert.equal(await check(), false)
+  vote.commit_id = head
+  vote.user.id = 42
+  assert.equal(await check(), false)
+  pr.merge_commit_sha = head
+  assert.equal(await check(), false)
+})
 test('无感上线等待空闲，重复点击和轮询不重复部署，空闲后复核并恢复', async () => {
   const f = await setup()
   const card = JSON.stringify(f.messages[0].card)

@@ -34,3 +34,28 @@ await build({
   // Android system browsers can lag behind embedded chat browsers.
   target: 'es2019',
 })
+
+// A replaceable business layer with a fixed interface to the live socket/DB host.
+// The generated module has no timers, database handles or platform-wide state.
+await build({
+  stdin: {
+    contents: `export { dispatch, onlineGames, gameCounts } from './lobby.js'
+      export { applyFrame, playBot } from './matches.js'`,
+    resolveDir: 'server',
+    sourcefile: 'platform-handlers.js',
+  },
+  outfile: 'dist/handlers.cjs',
+  platform: 'node',
+  target: 'node24',
+  format: 'cjs',
+  bundle: true,
+  banner: { js: 'module.exports = function load(require) { const module = {};' },
+  footer: { js: 'return module.exports }' },
+  plugins: [{
+    name: 'shared-host',
+    setup(api) {
+      api.onResolve({ filter: /^\.\/(security|operations|voice|rooms|catalog)\.js$/ },
+        ({ path }) => ({ path, external: true }))
+    },
+  }],
+})

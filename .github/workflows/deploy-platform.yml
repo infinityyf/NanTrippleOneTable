@@ -8,7 +8,7 @@ on:
         type: string
         required: true
       mode:
-        description: 'preview 预检，safe 前端热更新或返回等待，idle 仅空闲部署，reconnect 强制重连'
+        description: 'preview 预检，safe 热更新或返回等待，idle 仅空闲部署，reconnect 允许重连'
         type: choice
         required: true
         options: [preview, safe, idle, reconnect]
@@ -110,7 +110,7 @@ jobs:
               raise SystemExit(f'Platform rejected HTTP {e.code} ({code})') from None
           allowed = ('verified', 'current') if env['MODE'] == 'preview' else ('deployed', 'current')
           if env['MODE'] == 'safe':
-              allowed += ('waiting',)
+              allowed += ('waiting', 'draining')
           if result.get('sha') != env['SHA'] or result.get('result') not in allowed:
               raise SystemExit('No matching confirmation')
           with open(env['GITHUB_OUTPUT'], 'a') as output:
@@ -119,6 +119,9 @@ jobs:
               print('Host confirmed',result['result'],file=summary)
           print('Host confirmed',result['result'])
           PY
+      - name: Waiting for previous platform generation
+        if: steps.operation.outputs.result == 'draining'
+        run: echo 'No switch performed. Waiting for the previous generation to drain.'
       - name: Waiting for platform idle
         if: steps.operation.outputs.result == 'waiting'
         run: echo 'No switch performed. Feishu will recheck this build when idle.'

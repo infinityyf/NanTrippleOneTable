@@ -37,7 +37,7 @@ function reply({ ws, b }, result, e) {
 
 // Only authenticated, match-scoped connections opt in. A socket never chooses a
 // seat. HTTP and live requests use the same room, admission and controller guards.
-export function realtime({ db, transact, batch, limit, logger }) {
+export function realtime({ db, transact, batch, limit, logger, logic = { dispatch, frame: applyFrame } }) {
   const watching = new Map(),
     queued = new Map(),
     busy = new Map(),
@@ -45,7 +45,7 @@ export function realtime({ db, transact, batch, limit, logger }) {
   function request({ ws, b }, op, projection) {
     const { key, user } = ws
     ensure(principal(db, key) === user, 'UNAUTHORIZED', '请先登录', 401)
-    return dispatch({ db, user, key, b, op, projection, now: Date.now() })
+    return logic.dispatch({ db, user, key, b, op, projection, now: Date.now() })
   }
   function unwatch(ws) {
     const group = watching.get(ws.match)
@@ -144,7 +144,7 @@ export function realtime({ db, transact, batch, limit, logger }) {
             return { error }
           }
         })
-        applyFrame({ db, compute, notify, now }, match, [...commands.values()])
+        logic.frame({ db, compute, notify, now }, match, [...commands.values()])
         return replies
       })
       retry.delete(match)

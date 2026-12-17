@@ -30,7 +30,7 @@ export const panel = (target, live, choices) => {
         target.sha.slice(0, 12) +
         ' · 构建 ' +
         target.build +
-        '\n无感上线仅在大厅页面变化时热更新，服务端变更会等所有房间关闭后自动上线。\n强制上线会短暂断开连接，保留房间和对局。',
+        '\n无感上线保留旧局，兼容的大厅和对局逻辑直接更新。连接层变更等空闲自动上线。\n强制上线优先热切换，无法热切换时允许短暂重连，保留房间和对局。',
     ),
     text(live ? '点击即批准这一版，预检通过后按所选模式上线。' : '演练模式，不会发起任何 GitHub 工作流。'),
     actions(add('无感上线', 'safe', 'primary'), add('强制上线', 'reconnect', 'danger')),

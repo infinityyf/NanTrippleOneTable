@@ -341,6 +341,46 @@ class DeploymentTest(unittest.TestCase):
                 self.assertTrue(rel.shell_only(files, old))
                 self.assertFalse(rel.shell_only({**files, path: b'changed'}, old))
 
+    def test_rolling_only_for_paired_business_sources_and_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path(tmp)
+            guard = ['server/app.js', 'server/realtime.js', 'migrations/014.sql']
+            files = {k: b'old' for k in [*rel.LOGIC, rel.BUNDLE, *guard]}
+            for path, data in files.items():
+                (old / path).parent.mkdir(exist_ok=True)
+                (old / path).write_bytes(data)
+            status = {'platformLogic': rel.digest(b'old')}
+            files[rel.BUNDLE] = b'new'
+            self.assertFalse(rel.shell_only(files, old))
+            self.assertFalse(rel.can_roll(files, old, status))
+            self.assertTrue(rel.NEW_FILE.fullmatch(rel.BUNDLE))
+            self.assertFalse(rel.NEW_FILE.fullmatch('dist/other.cjs'))
+            for source in rel.LOGIC:
+                change = {**files, source: b'new', 'dist/app.js': b'new'}
+                self.assertTrue(rel.can_roll(change, old, status))
+                self.assertFalse(rel.can_roll(change, old, {}))
+                for other in [*guard, 'server/new.js']:
+                    self.assertFalse(rel.can_roll({**change, other: b'new'}, old, status))
+
+    def test_live_matches_do_not_force_a_restart_or_a_third_generation(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(rel, 'BACKUPS', Path(tmp)), \
+                patch.object(rel, 'CURRENT') as current, patch.object(rel, 'run'), \
+                patch.object(rel, 'delivery_lock'), patch.object(rel, 'unpack'), \
+                patch.object(rel, 'prepare'), patch.object(rel, 'backup'), patch.object(rel, 'preflight'), \
+                patch.object(rel, 'switch') as switch, patch.object(rel, 'health') as health, \
+                patch.object(rel, 'shell_only', return_value=False), patch.object(rel, 'can_roll', return_value=True), \
+                patch.object(rel, 'snapshot', return_value=([], 3, 2)), patch.object(rel, 'point') as point:
+            current.resolve.return_value = rel.RELEASES / OTHER
+            health.return_value = {'platformHot': True, 'platformCanRoll': False}
+            self.assertEqual(rel.deploy(b'zip', SHA, 'safe', Mock()), 'draining')
+            point.assert_not_called()
+            health.return_value['platformCanRoll'] = True
+            self.assertEqual(rel.deploy(b'zip', SHA, 'safe', Mock()), 'deployed')
+            point.assert_called_once_with(rel.RELEASES / SHA)
+            self.assertEqual(rel.deploy(b'zip', SHA, 'reconnect', Mock()), 'deployed')
+            self.assertEqual(point.call_count, 2)
+            switch.assert_not_called()
+
     def test_hot_update_preserves_service_and_reverts_on_failed_check(self):
         with patch.object(rel, 'CURRENT') as current, patch.object(rel, 'snapshot', return_value=([], 2, 1)), \
                 patch.object(rel, 'point') as point, patch.object(rel, 'run') as run, \

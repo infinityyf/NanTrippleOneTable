@@ -14,7 +14,7 @@ export function github(token, post = fetch) {
       headers: {
         'X-GitHub-Api-Version': '2026-03-10',
         'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + token,
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
         'Cache-Control': 'no-cache',
       },
       method: body ? 'POST' : 'GET',
@@ -34,7 +34,7 @@ const main = (run, sha) =>
   run.repository?.id === repoId
 
 // Require a current main build with exactly one unexpired platform package.
-export async function candidate(api) {
+export async function candidate(api, missing) {
   const { sha } = await api('commits/main')
   check(/^[0-9a-f]{40}$/.test(sha))
   const { workflow_runs: rows } = await api(
@@ -46,11 +46,18 @@ export async function candidate(api) {
       r.path === '.github/workflows/verify.yml' &&
       ['workflow_dispatch', 'push'].includes(r.event),
   )
-  if (!run || run.status !== 'completed' || run.conclusion !== 'success') return
+  if (!run) {
+    if (missing) await missing(sha)
+    return
+  }
+  if (run.status !== 'completed' || run.conclusion !== 'success') return
   check(valid(run.id) && valid(run.run_attempt))
   const name = 'platform-' + sha
   const { total_count, artifacts } = await api('actions/runs/' + run.id + '/artifacts?name=' + name)
-  if (!total_count) return
+  if (!total_count) {
+    if (missing) await missing(sha)
+    return
+  }
   const [a] = artifacts
   check(
     total_count === 1 &&
@@ -96,6 +103,32 @@ export async function finished(api, target, mode, id) {
   const passed = name => deployed?.steps?.some(s => s.name === name && s.conclusion === 'success')
   if (!passed('Verify immutable main artifact and request the selected operation')) return 'failed'
   if (mode !== 'safe') return 'success'
+  if (passed('Waiting for previous platform generation')) return 'draining'
   if (passed('Waiting for platform idle')) return 'waiting'
   return passed('Platform deployment confirmed') ? 'success' : 'failed'
+}
+
+// Scheduled authority is limited to an independently reviewed, merged PR.
+// Query public GitHub metadata, never give the bridge additional write scopes.
+export async function approvedMain(api, sha) {
+  if (!/^[a-f0-9]{40}$/.test(sha)) return false
+  const merged = (await api('commits/' + sha + '/pulls')).filter(p =>
+    p.merged_at && p.base?.repo?.id === repoId && p.base.ref === 'main' &&
+    p.merge_commit_sha === sha && valid(p.number) && /^[a-f0-9]{40}$/.test(p.head?.sha))
+  if (merged.length !== 1) return false
+  const [pr] = merged
+  const head = 'commits/' + pr.head.sha
+  const { statuses } = await api(head + '/status')
+  if (statuses.find(s => s.context === 'nan-review')?.state !== 'success') return false
+  const { check_runs: checks } = await api(head + '/check-runs?check_name=gate')
+  if (checks.find(c => c.name === 'gate' && c.app?.slug === 'github-actions')?.conclusion !== 'success')
+    return false
+  const votes = await api('pulls/' + pr.number + '/reviews?per_page=100')
+  if (votes.length >= 100) return false
+  const last = new Map()
+  for (const r of votes) {
+    if (r.commit_id === pr.head.sha && valid(r.user?.id) && r.user.id !== pr.user?.id &&
+      ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) last.set(r.user.id, r.state)
+  }
+  return [...last.values()].includes('APPROVED') && ![...last.values()].includes('CHANGES_REQUESTED')
 }
