@@ -1,7 +1,7 @@
 name: Platform
 on:
   push:
-    branches-ignore: ['nan-delivery', 'nan-automatic']
+    branches: [main]
   workflow_dispatch:
     inputs:
       game:
@@ -15,6 +15,10 @@ on:
         default: false
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+# Supersede only obsolete PR builds. Every main build and dispatch is independent.
+concurrency:
+  group: platform-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 permissions:
   contents: read
 jobs:
@@ -32,7 +36,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 0
+          # A PR compares the synthetic merge with its first parent. Main can span many commits.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/
@@ -49,6 +54,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node .github/game-risk.mjs
   verify:
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: verify
+            shard: 1/2
+          - check: verify-shard-2
+            shard: 2/2
     needs: changes
     if: needs.changes.outputs.platform == 'true'
     runs-on: ubuntu-latest
@@ -65,17 +79,25 @@ jobs:
           node-version: '24.13.0'
       - run: npm ci
       - run: npm run build
-      - run: npm test
+      - run: node tools/contracts.js --check
+        if: matrix.check == 'verify'
+      - name: Run platform tests on isolated runners
+        run: node --test --test-concurrency=1 --test-shard=${{ matrix.shard }} "tests/*.test.js"
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        if: matrix.check == 'verify'
         with:
           python-version: '3.12'
-      - run: >-
+      - if: matrix.check == 'verify'
+        run: >-
           python -m pip install --no-cache-dir --only-binary=:all: --require-hashes --no-deps -r .github/imgbot-requirements.txt
       - name: Test the isolated ImgBot verifier
+        if: matrix.check == 'verify'
         run: python -B .github/test_imgbot.py
       - name: Test platform deployment policy and rollback without credentials
+        if: matrix.check == 'verify'
         run: python -B deploy/test_platform.py
       - name: Assemble and check runtime allowlist
+        if: matrix.check == 'verify'
         run: |
           npm run production -- ci
           cd output/production-ci
@@ -84,7 +106,7 @@ jobs:
           node --input-type=module -e "import './server/app.js';import './tools/delivery/updater.js'"
           tar --exclude=node_modules -czf "$RUNNER_TEMP/platform.tgz" .
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/main'
+        if: matrix.check == 'verify' && github.ref == 'refs/heads/main'
         with:
           name: platform-${{ github.sha }}
           path: ${{ runner.temp }}/platform.tgz

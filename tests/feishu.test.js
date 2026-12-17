@@ -259,3 +259,14 @@ test('通知使用独立环境，只有读取权限，不检出 PR 或运行游�
   for (const line of yml.split(/\r?\n/).filter((l) => l.includes('- uses:')))
     assert.match(line, /@[0-9a-f]{40}$/)
 })
+
+test('等待回执时不重复提醒，超过 12 分钟提示只重跑审核，不转发评论', async () => {
+  const pending = (minutes) => [
+    { context: 'nan-review', state: 'pending', updated_at: new Date(now - minutes * 60000).toISOString() },
+  ]
+  assert.deepEqual(await pullNotices(p, fixture({ statuses: pending(11) }), now), [])
+  const notices = await pullNotices(p, fixture({ statuses: pending(13) }), now)
+  assert.equal(notices.length, 1)
+  assert.match(notices[0].body, /Game PR review/)
+  assert.deepEqual(await pullNotices(p, fixture({ runs: [], statuses: pending(15) }), now), [])
+})

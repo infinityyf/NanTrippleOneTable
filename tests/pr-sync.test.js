@@ -299,3 +299,32 @@ test('Resuming waits for approved CI and rejects replayed, changed or non-PR bui
   ])
     await assert.rejects(syncBuild(selector, base, simulate([{ ...ok, ...patch }])), /Missing successful/)
 })
+
+test('单个 PR 完成 CI 仅检查自身，未落后或没有新增改动时无需分配写任务', async () => {
+  for (const [behind_by, ahead_by] of [
+    [0, 2],
+    [2, 0],
+    [1, 3],
+  ]) {
+    const seen = []
+    const request = async (path) => {
+      seen.push(path)
+      return path === 'pulls/82' ? pr : { behind_by, ahead_by }
+    }
+    assert.deepEqual(await targets(request, base, '82'), behind_by && ahead_by ? [82] : [])
+    assert.deepEqual(seen, ['pulls/82', 'compare/' + base + '...' + head + '?per_page=1'])
+  }
+  await assert.rejects(
+    targets(async () => {}, base, '82/other'),
+    /Invalid PR/,
+  )
+  const other = { ...pr, number: 85, head: { ...pr.head, sha: updated } }
+  assert.deepEqual(
+    await targets(async (path) => {
+      if (path.startsWith('pulls?')) return [pr, other]
+      if (path.includes(updated)) throw Error('head removed')
+      return { behind_by: 2, ahead_by: 1 }
+    }, base),
+    [82, 85],
+  )
+})

@@ -18,11 +18,33 @@ const eligible = (p) =>
   sha(p.head.sha) &&
   Number.isSafeInteger(p.number)
 
-export async function targets(request = api) {
+export async function targets(request = api, base, number) {
+  if (number) {
+    if (!/^[1-9][0-9]{0,9}$/.test(number)) throw Error('Invalid PR number')
+    const p = await request('pulls/' + number)
+    return p.number === Number(number) && (await needsSync(p)) ? [p.number] : []
+  }
+  async function needsSync(p) {
+    if (!eligible(p)) return false
+    if (!base) return true
+    // Avoid allocating a runner with write access for an up-to-date branch.
+    try {
+      const comparison = await request('compare/' + base + '...' + p.head.sha + '?per_page=1')
+      return comparison.behind_by > 0 && comparison.ahead_by > 0
+    } catch {
+      // A deleted head must not suppress unrelated branches. The sync runner checks again.
+      console.log('Deferring comparison for #' + p.number)
+      return true
+    }
+  }
   const ids = []
   for (let page = 1; ; page++) {
     const pulls = await request('pulls?state=open&base=main&per_page=100&page=' + page)
-    ids.push(...pulls.filter(eligible).map((p) => p.number))
+    for (let i = 0; i < pulls.length; i += 4) {
+      const group = pulls.slice(i, i + 4)
+      const behind = await Promise.all(group.map(needsSync))
+      ids.push(...group.filter((_, index) => behind[index]).map((p) => p.number))
+    }
     if (pulls.length < 100) break
   }
   return [...new Set(ids)]
@@ -122,7 +144,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const env = process.env
   if (env.GITHUB_REPOSITORY !== repo || env.GITHUB_REF !== 'refs/heads/main') throw Error('Only main')
   if (process.argv[2] === 'list') {
-    const ids = await targets()
+    const ids = await targets(api, env.GITHUB_SHA, env.FINISHED_PR)
     appendFileSync(env.GITHUB_OUTPUT, 'pulls=' + JSON.stringify(ids) + '\n')
   } else {
     const result = await synchronize(Number(env.PR_NUMBER), env.GITHUB_SHA)
