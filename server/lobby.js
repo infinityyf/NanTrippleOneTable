@@ -1,4 +1,4 @@
-import { setPortrait,profilePhotos,matchPeople,socialTarget,playPulse,playSummary } from './people.js'
+import { setPortrait, lobbyPeople, matchPeople, socialTarget, playPulse, playSummary } from './people.js'
 import { admit, catalogStatus } from './operations.js'
 import { seatChanges } from './seating.js'
 import { randomInt } from 'node:crypto'
@@ -54,7 +54,8 @@ function depart({ db, now, notify, online }, room, user) {
   const { id } = room
   const match = active(db, id)
   if (match) {
-    db.run('UPDATE participants SET controller=NULL,session=NULL WHERE match=? AND uid=?', match, user)
+    const left = db.run('UPDATE participants SET controller=NULL,session=NULL WHERE match=? AND uid=?', match, user)
+    if (left.changes) notify.playing?.(user)
     notify.voice?.(match)
   }
   notify.room(id)
@@ -84,6 +85,7 @@ function addMember(c, r, u, source) {
   const seat = match && db.one('SELECT seat FROM participants WHERE match=? AND uid=?', match, u)?.seat
   if (source) depart(c, source, u)
   else cancelRequests(db, u, notify)
+  if (seat) notify.playing?.(u)
   db.run('INSERT INTO members(uid,room,joined,seen,seat,ready) VALUES(?,?,?,?,?,?)',
     u, r.id, now, online(u) ? 0 : now, seat ?? null, Number(!!seat))
   if (r.host && (!match || seat) && !db.one('SELECT 1 FROM members WHERE room=? AND uid=?', r.id, r.host))
@@ -95,13 +97,29 @@ function addMember(c, r, u, source) {
   notify.room(r.id)
   return true
 }
-function getState({ db, user, room, now, online }) {
-  const games = db
-    .all(
-      "SELECT manifest FROM releases r JOIN game_ops o ON r.game=o.game WHERE active=1 AND mode='online' ORDER BY published,r.game",
-    )
-    .map((r) => JSON.parse(r.manifest))
-  const state = { me: null, games, room: null, friends: [], invitations: [], history: [] }
+// Count human seats in the current room only, independent of social visibility.
+export function gameCounts(db, now) {
+  return db.all(
+    `SELECT r.game id,count(*) rooms,
+       sum((SELECT count(*) FROM members s WHERE s.room=r.id AND s.seat IS NOT NULL)) players
+     FROM rooms r WHERE r.closed IS NULL AND r.last_activity>? AND r.game IS NOT NULL
+     GROUP BY r.game ORDER BY r.game`,
+    now - IDLE_MS,
+  )
+}
+
+// The initial document and state must use the same order and the exact active release.
+export function onlineGames(db, limit = -1) {
+  return db.all(
+    `SELECT r.manifest, c.cover FROM releases r JOIN game_ops o ON r.game=o.game
+     LEFT JOIN release_checks c ON r.game=c.game AND r.version=c.version AND c.exposed IS NOT NULL
+     WHERE r.active=1 AND o.mode='online' ORDER BY r.published,r.game LIMIT ?`,
+    limit,
+  ).map(({ manifest, cover }) => cover ? { ...JSON.parse(manifest), cover } : JSON.parse(manifest))
+}
+function getState({ db, user, room, now }) {
+  const games = onlineGames(db)
+  const state = { me: null, games, gameCounts: gameCounts(db, now), room: null, friends: [], invitations: [], history: [] }
   if (!user) return state
   state.me = db.one('SELECT ' + profile + ' FROM users WHERE id=?', user)
   state.resumable = db.all(
@@ -123,7 +141,6 @@ function getState({ db, user, room, now, online }) {
     )
     .map(({ accepted, sender, ...p }) => ({
       ...p,
-      online: !!accepted && online(p.id),
       status: accepted ? 'accepted' : sender === user ? 'outgoing' : 'incoming',
     }))
   state.invitations = db.all(
@@ -155,7 +172,7 @@ function getState({ db, user, room, now, online }) {
       .all('SELECT seat FROM room_bots WHERE room=? ORDER BY seat', id)
       .map(({ seat }) => ({ ...botProfile(seat), ready: true })),
     members: [
-      ...members(db, id).map((p) => ({ ...p, online: online(p.id), ready: !!p.ready })),
+      ...members(db, id).map((p) => ({ ...p, ready: !!p.ready })),
       ...awayPlayers(db, matchId),
     ],
     requests:
@@ -247,7 +264,7 @@ function social(c) {
 }
 
 export function dispatch(c) {
-  const { db, op, user, b, now, notify, key, online } = c
+  const { db, op, user, b, now, notify, key } = c
   if (op === 'games/status') return catalogStatus(db, now)
   if (op === 'logout') {
     if (b.all) db.run('DELETE FROM sessions WHERE uid=?', user)
@@ -258,19 +275,23 @@ export function dispatch(c) {
   if (op==='account/time')return playSummary(c)
   if (op==='matches/people')return matchPeople(c)
   if (op==='matches/time')return playPulse(c)
-  if (op === 'profile') {
-    setPortrait(db,user,b.photo)
-    notify.people?.(user)
-    const table=db.one('SELECT room FROM members WHERE uid=?',user)
-    if(table)for(const m of db.all('SELECT uid FROM members WHERE room=?',table.room))notify.people?.(m.uid)
-    db.run('UPDATE users SET name=?,avatar=? WHERE id=?', b.name, b.avatar, user)
+  if (op === 'profile' || op === 'account/presence') {
+    if (op === 'profile') {
+      setPortrait(db, user, b.photo)
+      db.run('UPDATE users SET name=?,avatar=? WHERE id=?', b.name, b.avatar, user)
+    } else {
+      const sql = b.presence === 'offline'
+        ? 'INSERT OR IGNORE INTO offline_users(uid) VALUES(?)'
+        : 'DELETE FROM offline_users WHERE uid=?'
+      if (!db.run(sql, user).changes) return ok
+    }
     notify.related(user)
     return ok
   }
   if (op.startsWith('friends/')) return social(c)
   const room = user ? currentRoom(c, user) : null
   c.room = room
-  if (op === 'state') return profilePhotos(db,getState(c))
+  if (op === 'state') return lobbyPeople(c, getState(c))
   if (op.startsWith('invites/')) return invitations(c)
   if (op.startsWith('matches/') || op.startsWith('saves/')) return matchCall(c)
   if (op === 'rooms/create') {

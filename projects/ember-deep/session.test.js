@@ -1,6 +1,8 @@
+import './build.js' // Wait for the bundled resource index before reading it.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { art,thumbnail } from './cards.js'
 import { session } from './session.js'
 import { inspectCover } from './sdk/cover.mjs'
 import { validatePack, resourceView, verifyPack } from './sdk/resource-pack.mjs'
@@ -126,9 +128,49 @@ test('project cover and public resource inventory',()=>{
   assert.throws(()=>media.expand('nan-asset:boot/source.png'),/undeclared/)
   const preview = JSON.parse(readFileSync('dist/release.json','utf8'))
   assert.deepEqual(preview.resources.entries.slice(0,2),[entries[1],entries[0]])
-  assert.equal(preview.resources.entries.length,38)
+  assert.equal(preview.resources.entries.length,74)
+  const sizes=new Map(preview.resources.entries.map(e=>[e.path,e.bytes]))
+  for(let i=1;i<=36;i++){
+    assert.equal(thumbnail(-i),thumbnail(i))
+    assert.ok(sizes.get(thumbnail(i))<24*1024)
+    assert.ok(sizes.get(thumbnail(i))*20<sizes.get(art(i)))
+  }
   verifyPack(preview.resources,'dist/resources')
   assert.ok(!JSON.stringify(preview.files).includes('source.png'))
   assert.equal(preview.contract.bot,1)
   assert.ok(preview.worker.length>0)
+})
+
+test('confirmed card stays locked across stale views, then refreshes without replay',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  let requests=0
+  const {api,hooks,state,calls}=fixture({refresh:async()=>{
+    if(++requests===1) throw Error('interrupted')
+    return {...view,window:15,data:{hand:[12,14]}}
+  }})
+  await api.send({type:'discard',index:0})
+  hooks.onView({...view,data:{hand:[7,12]}})
+  assert.equal(state().ui.writable,false)
+  assert.equal(state().ui.syncing,true)
+  await api.send({type:'discard',index:0})
+  t.mock.timers.tick(1500)
+  await Promise.resolve()
+  assert.equal(requests,2)
+  assert.equal(calls.length,1)
+  assert.equal(state().ui.syncing,false)
+  assert.equal(state().ui.writable,true)
+  assert.deepEqual(state().v.data.hand,[12,14])
+})
+test('a fresh push or seat change cancels the delayed hand refresh',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  for(const next of [{...view,window:15},{...view,me:{seat:null},canAct:false}]){
+    let requests=0
+    const {api,hooks,state}=fixture({refresh:async()=>{requests++}})
+    await api.send({})
+    hooks.onView(next)
+    t.mock.timers.tick(5000)
+    assert.equal(requests,1)
+    assert.equal(state().ui.syncing,false)
+    assert.equal(state().ui.writable,!!next.canAct)
+  }
 })

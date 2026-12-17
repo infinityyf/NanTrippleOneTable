@@ -2,14 +2,35 @@ import host from '/config.js'
 import { connect } from './sdk/client.js'
 import { asset } from './sdk/resources.js'
 import { session } from './session.js'
-import { cards,card,art,coord,goals,hidden,tools,reach,placements,isRoad,toolOptions,shortName,dead,setupFor } from './cards.js'
+import { cards,card,art,thumbnail,coord,goals,hidden,tools,reach,placements,isRoad,toolOptions,shortName,dead,setupFor } from './cards.js'
 import { esc,icon } from './icons.js'
 
 const $=id=>document.getElementById(id)
 const dialog=$('dialog')
 const toolIcons={lantern:'lamp',pickaxe:'pick',cart:'cart'}
 const roleName=r=>r==='good'?'淘金者':'破坏者'
-const tileImg=(id,lazy=false)=>'<img class="face'+(id<0?' flipped':'')+'" draggable="false" '+(lazy?'loading="lazy" ':'')+'src="'+asset(art(id))+'" alt="'+esc(card(id).name_zh)+'">'
+function tileImg(id,mode=''){
+  const size=mode==='detail'?art:thumbnail
+  const options=mode==='lazy'?'loading="lazy" ':mode==='hand'?'fetchpriority="high" ':''
+  return '<img class="face'+(id<0?' flipped':'')+'" draggable="false" decoding="async" '+
+    options+'data-card="'+Math.abs(id)+'" src="'+asset(size(id))+'" alt="'+esc(card(id).name_zh)+'">'
+}
+// A failed thumbnail may fall back once, without resending any game action.
+document.addEventListener('error',({target:img})=>{
+  if(!(img instanceof HTMLImageElement) || !img.dataset.card || !img.isConnected)return
+  const id=Number(img.dataset.card)
+  if(!img.dataset.fallback){
+    img.dataset.fallback='1'
+    img.src=asset(img.getAttribute('src')===asset(thumbnail(id))?art(id):thumbnail(id))
+  }else img.dataset.failed='1'
+},true)
+function retryCards(){
+  for(const img of document.querySelectorAll('img[data-failed]')){
+    delete img.dataset.failed
+    delete img.dataset.fallback
+    img.src=asset(thumbnail(Number(img.dataset.card)))
+  }
+}
 const name=seat=>esc(view.players.find(p=>p.seat===seat)?.name ?? seat+' 号')
 const bySeat=seat=>data.players.find(p=>p.seat===seat)
 const seatName=seat=>seat===view.me.seat?'你':name(seat)
@@ -114,6 +135,7 @@ function hint() {
   if(view.status==='aborted')return '对局已中止'
   if(data.phase==='done')return '三轮结束 · 最高 '+Math.max(...data.players.map(p=>p.score))+' 金'
   if(!ui.online)return '连接已中断，等待房间同步'
+  if(ui.syncing)return '出牌已确认，正在同步手牌'
   if(ui.pending)return '正在确认上次操作'
   if(my&&!view.canAct)return '当前设备为只读，可在房间接管席位'
   if(data.phase==='pick')return '剩余 '+data.pool+' 张金矿卡，逆时针挑选'
@@ -130,21 +152,51 @@ function hint() {
   if(!data.players.some(p=>toolOptions(id,p.broken).length)) return '没有符合条件的工具，可换牌或暗弃'
   return '选择矿队中亮起的玩家'+(card(id).meta.action==='fix_tool'?'，修复一件工具':'，破坏其工具')
 }
+// Preserve decoded images and pending requests when selecting, rotating or drawing.
+// Match duplicates individually and always send the index in the latest personal view.
+function updateCards(ids,pick){
+  const hand=$('hand')
+  const spare=[...hand.querySelectorAll('.card')]
+  const buttons=ids.map((id,i)=>{
+    const index=spare.findIndex(b=>b.dataset.id===String(id))
+    let b
+    if(index>=0) b=spare.splice(index,1)[0]
+    else{
+      b=document.createElement('button')
+      b.dataset.id=String(id)
+      b.title=card(id).name_zh
+      b.innerHTML=tileImg(id,'hand')+'<span>'+esc(label(id))+'</span>'
+      b.className='card'+(dead(id)?' dead':'')
+    }
+    const chosen=!pick && selected===i
+    b.dataset.index=String(i)
+    b.setAttribute('aria-pressed',String(chosen))
+    b.classList.toggle('selected',chosen)
+    b.firstChild.classList.toggle('flipped',chosen && flip)
+    return b
+  })
+  hand.querySelector('.rest')?.remove()
+  for(const old of spare)old.remove()
+  buttons.forEach((b,i)=>{
+    if(hand.children[i]!==b)hand.insertBefore(b,hand.children[i]??null)
+  })
+}
 function renderHand(){
   const mine=active(),pick=data.phase==='pick',final=data.phase==='done'
   const caption=final?'终局':data.turn===my?.seat?(pick?'请你选金':'你的回合'):seatName(data.turn)+(pick?' 选金':' 行动')
-  const cta=final?actionButton('result','最终排名',false,'primary'):pick?actionButton('pick','查看分金',false,'primary'):
-    ui.pending?actionButton('receipt','查询回执'):!ui.online?'':''
+  const cta=final?actionButton('result','最终排名',false,'primary'):
+    ui.pending?actionButton('receipt','查询回执'):ui.syncing&&ui.online?actionButton('refresh','刷新手牌'):
+    pick?actionButton('pick','查看分金',false,'primary'):''
   set('turn','<b class="'+(mine?'glow':'')+'">'+caption+'</b><span>'+hint()+'</span>'+cta)
   const ids=pick?data.choices:final?[]:data.hand
   if(!ids.length){
-    set('hand','<span class="rest">'+(final?'本局结束':pick?'淘金者正在依次挑选金矿':my?'手牌已用完，自动跳过':'旁观席不显示玩家手牌')+'</span>')
+    const rest=final?'本局结束':pick?'淘金者正在依次挑选金矿':my?'手牌已用完，自动跳过':'旁观席不显示玩家手牌'
+    if($('hand').firstChild?.className!=='rest' || $('hand').textContent!==rest)
+      $('hand').innerHTML='<span class="rest">'+rest+'</span>'
     set('actions','')
     return
   }
-  set('hand',ids.map((id,i)=>'<button data-index="'+i+'" aria-pressed="'+(!pick&&selected===i)+'" class="card'+
-    (selected===i&&!pick?' selected':'')+(dead(id)?' dead':'')+'" title="'+esc(card(id).name_zh)+'">'+
-    tileImg(!pick && selected===i && flip?-id:id)+'<span>'+label(id)+'</span></button>').join(''))
+  updateCards(ids,pick)
   if(pick){set('actions','');return}
   const id=selectedId()
   set('actions',actionButton('zoom',icon('search')+'<span>详情</span>',!id)+
@@ -155,19 +207,19 @@ function paint(){
   if(!view)return
   live=reach(data.board)
   legalNow=active() && !my.broken.length && isRoad(selectedId())?placements(data.board,currentTile(),live):[]
+  renderHand()
   renderPlayers()
   renderIntel()
-  renderHand()
   renderBoard()
 }
 
 function inspect(id,subtitle='',fromBook=false){
   const c=card(id)
-  show('detail',c.name_zh,'<div class="inspect">'+tileImg(id)+'<article><small>'+esc(c.code)+' · 共 '+c.count+' 张</small><p>'+esc(c.summary)+'</p><b>'+esc(subtitle)+'</b>'+(fromBook?actionButton('atlas','返回图鉴'):'')+'</article></div>')
+  show('detail',c.name_zh,'<div class="inspect">'+tileImg(id,'detail')+'<article><small>'+esc(c.code)+' · 共 '+c.count+' 张</small><p>'+esc(c.summary)+'</p><b>'+esc(subtitle)+'</b>'+(fromBook?actionButton('atlas','返回图鉴'):'')+'</article></div>')
 }
 function showAtlas(){
   show('atlas','牌组图鉴 · 36 种 / 110 张','<div class="gallery">'+Object.entries(cards).map(([id,c])=>
-    '<button data-art="'+id+'">'+tileImg(id,true)+'<span>'+label(id)+' ×'+c.count+'</span></button>').join('')+'</div>')
+    '<button data-art="'+id+'">'+tileImg(id,'lazy')+'<span>'+label(id)+' ×'+c.count+'</span></button>').join('')+'</div>')
 }
 function showHelp(){
   show('help','玩法说明',`<article>
@@ -232,7 +284,7 @@ function send(action){
   table.send(action)
 }
 const commands={
-  back:()=>table.back(), receipt:()=>table.confirm(), logs:()=>show('logs','行动记录','<ol>'+logList()+'</ol>'),
+  refresh:()=>{retryCards();table.refresh()}, back:()=>table.back(), receipt:()=>table.confirm(), logs:()=>show('logs','行动记录','<ol>'+logList()+'</ol>'),
   flip:()=>{if(isRoad(selectedId())){flip=!flip;paint()}},
   zoom:()=>{if(selectedId())inspect(currentTile())},
   discard:()=>{if(active() && selectedId())show('discard','暗弃这张手牌？','<div class="inspect">'+tileImg(selectedId())+
@@ -284,6 +336,7 @@ document.addEventListener('keydown',e=>{
   }
 })
 function draw(next,state){
+  if(state.online && !ui?.online)retryCards()
   ui=state
   $('link').textContent=state.online?'已连接':'已断线'
   $('link').classList.toggle('offline',!state.online)
@@ -312,4 +365,7 @@ function draw(next,state){
   }
 }
 const table=session(connect,host,draw,message)
-window.addEventListener('pagehide',table.close,{once:true})
+window.addEventListener('pagehide',e=>{if(!e.persisted)table.close()})
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden)commands.refresh()
+})

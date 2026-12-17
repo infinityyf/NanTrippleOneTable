@@ -10,13 +10,57 @@ function clean(value, max = 300, allowNewlines = false) {
   text = allowNewlines
     ? text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ')
     : text.replace(/[\x00-\x1f\x7f]/g, ' ')
-  return text.length > max ? text.slice(0, max) + '…' : text
+  if (text.length <= max) return text
+  return max <= 1 ? text.slice(0, max) : text.slice(0, max - 1) + '…'
 }
 
 function safeId(value, max = 48, pattern = /^[a-zA-Z0-9_.-]+$/) {
   const s = clean(value, max).trim()
   if (!s) return undefined
   return pattern.test(s) ? s : s.replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, max) || undefined
+}
+
+function sanitizeNested(value, depth = 0, seen = new WeakSet()) {
+  if (value === null || value === undefined || typeof value === 'boolean') return value
+  if (typeof value === 'number') return Number.isFinite(value) ? value : String(value)
+  if (typeof value === 'bigint') return value.toString() + 'n'
+  if (typeof value === 'string') return clean(value, 256, true)
+  if (value instanceof Error) {
+    return {
+      name: clean(value.name, 64),
+      ...(value.code ? { code: clean(value.code, 48) } : {}),
+      message: clean(value.message, 256),
+    }
+  }
+  if (typeof value === 'object') {
+    if (seen.has(value)) return '[CIRCULAR]'
+    if (depth >= 2) return '[DEPTH_LIMIT]'
+    seen.add(value)
+    try {
+      if (Array.isArray(value)) return value.slice(0, 12).map((item) => sanitizeNested(item, depth + 1, seen))
+      const out = {}
+      let count = 0
+      for (const [rawKey, rawVal] of Object.entries(value)) {
+        if (rawVal === undefined) continue
+        if (++count > 16) break
+        const key = clean(rawKey, 48)
+        if (!key) continue
+        out[key] = REDACT_KEY.test(key) ? '[REDACTED]' : sanitizeNested(rawVal, depth + 1, seen)
+      }
+      return out
+    } finally {
+      seen.delete(value)
+    }
+  }
+  return clean(value, 128)
+}
+
+function safeStringify(value) {
+  try {
+    return JSON.stringify(sanitizeNested(value, 0))
+  } catch {
+    return '[UNSERIALIZABLE]'
+  }
 }
 
 function sanitizeDetail(input) {
@@ -35,32 +79,18 @@ function sanitizeDetail(input) {
     }
     if (rawVal === null || typeof rawVal === 'boolean') out[key] = rawVal
     else if (typeof rawVal === 'number') out[key] = Number.isFinite(rawVal) ? rawVal : String(rawVal)
+    else if (typeof rawVal === 'bigint') out[key] = clean(rawVal.toString() + 'n', 120)
     else if (typeof rawVal === 'string') out[key] = clean(rawVal, 120)
-    else out[key] = clean(JSON.stringify(rawVal), 120)
+    else out[key] = clean(safeStringify(rawVal), 120)
     count++
   }
   return count ? out : undefined
 }
 
-function sanitizeRuleMeta(value, depth = 0) {
-  if (value === null || value === undefined || typeof value === 'boolean') return value
-  if (typeof value === 'number') return Number.isFinite(value) ? value : String(value)
-  if (typeof value === 'string') return clean(value, 256, true)
-  if (depth >= 2) return '[DEPTH_LIMIT]'
-  if (Array.isArray(value)) return value.slice(0, 12).map((item) => sanitizeRuleMeta(item, depth + 1))
-  if (typeof value === 'object') {
-    const out = {}
-    let count = 0
-    for (const [rawKey, rawVal] of Object.entries(value)) {
-      if (rawVal === undefined) continue
-      if (++count > 16) break
-      const key = clean(rawKey, 48)
-      if (!key) continue
-      out[key] = REDACT_KEY.test(key) ? '[REDACTED]' : sanitizeRuleMeta(rawVal, depth + 1)
-    }
-    return count ? out : undefined
-  }
-  return clean(value, 128)
+function sanitizeRuleMeta(value) {
+  if (!value || typeof value !== 'object') return undefined
+  const cleaned = sanitizeNested(value, 0)
+  return cleaned && typeof cleaned === 'object' && Object.keys(cleaned).length ? cleaned : undefined
 }
 
 function normalize(event, msgOrMeta, maybeMeta, baseMeta) {

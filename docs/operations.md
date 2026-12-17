@@ -35,7 +35,7 @@
 
 ## 数据库模型
 
-[001.sql](../migrations/001.sql) 至 [013.sql](../migrations/013.sql) 为可执行基线。打开数据库时按文件名顺序，在 BEGIN IMMEDIATE 内应用 migrations 表未登记的编号。迁移只追加新编号。每个连接启用外键、WAL、FULL 同步与 5 秒忙等待。写事务内不能 await。
+[001.sql](../migrations/001.sql) 至 [014.sql](../migrations/014.sql) 为可执行基线。打开数据库时按文件名顺序，在 BEGIN IMMEDIATE 内应用 migrations 表未登记的编号。迁移只追加新编号。每个连接启用外键、WAL、FULL 同步与 5 秒忙等待。写事务内不能 await。
 
 | 表 | 权威职责 | 关键约束 |
 |---|---|---|
@@ -74,7 +74,7 @@ npm run platform -- log-bind <游戏ID> ./log-public.pem
 npm run platform -- log-level <游戏ID> info 60
 ```
 
-### 结构化日志与远程诊断（迁移 013）
+### 结构化日志与远程诊断（迁移 014）
 
 平台主进程与自动更新进程均输出结构化 JSON 到 `stdout`（供 `systemd/journald` 采集），并按源分片写入 `<NAN_DB>.logs/`（`site-*.jsonl` 与 `delivery-*.jsonl`），不占用主 SQLite 写锁，也不计入业务库备份。所有日志均经过控制字符清洗与敏感键名脱敏，严禁写入口令、会话、邀请令牌、完整 `matches.state` 或私密投影。
 

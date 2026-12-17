@@ -5,6 +5,13 @@ import { z } from 'zod'
 import { files, manifest, obj } from './schema.js'
 import { ensure, hash } from './security.js'
 
+// nip.io and sslip.io interpret a bare 32-hex label as an IPv6 address.
+// Keep the signed digest unchanged and namespace only the HTTPS hostname.
+export function bundlePrefix(origin) {
+  const url = new URL(origin)
+  return url.protocol === 'https:' && /(?:^|\.)(?:nip|sslip)\.io$/.test(url.hostname) ? 'b-' : ''
+}
+
 function driverFor(db, name) {
   const engine = db.one('SELECT worker,contract FROM templates WHERE name=?', name)
   ensure(engine, 'DRIVER_MISSING', '此公共规则模板未安装', 503)

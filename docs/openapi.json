@@ -348,6 +348,53 @@
         }
       }
     },
+    "/api/v1/account/presence": {
+      "post": {
+        "operationId": "account_presence",
+        "summary": "设置账号对外显示在线或离线",
+        "tags": [
+          "account"
+        ],
+        "x-access": "member",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/account_presenceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/account_presenceResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求失败，参见 error.code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/profile": {
       "post": {
         "operationId": "profile",
@@ -3006,13 +3053,42 @@
                     "type": "string",
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "online": {
+                    "type": "boolean"
+                  },
+                  "playing": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{1,39}$"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "presence": {
+                    "type": "string",
+                    "enum": [
+                      "online",
+                      "offline"
+                    ]
                   }
                 },
                 "required": [
                   "id",
                   "login",
                   "name",
-                  "avatar"
+                  "avatar",
+                  "online",
+                  "presence"
                 ],
                 "additionalProperties": false
               },
@@ -3102,6 +3178,10 @@
                 "bundleId": {
                   "type": "string",
                   "pattern": "^[0-9a-f]{32}$"
+                },
+                "cover": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
                 }
               },
               "required": [
@@ -3114,6 +3194,34 @@
                 "sdk",
                 "minPlayers",
                 "maxPlayers"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "gameCounts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,39}$"
+                },
+                "rooms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "players": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "id",
+                "rooms",
+                "players"
               ],
               "additionalProperties": false
             }
@@ -3564,6 +3672,23 @@
                 "online": {
                   "type": "boolean"
                 },
+                "playing": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,39}$"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                },
                 "status": {
                   "type": "string",
                   "enum": [
@@ -3694,6 +3819,7 @@
         "required": [
           "me",
           "games",
+          "gameCounts",
           "room",
           "friends",
           "invitations",
@@ -3782,6 +3908,35 @@
         "additionalProperties": false
       },
       "logoutResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false
+      },
+      "account_presenceRequest": {
+        "type": "object",
+        "properties": {
+          "presence": {
+            "type": "string",
+            "enum": [
+              "online",
+              "offline"
+            ]
+          }
+        },
+        "required": [
+          "presence"
+        ],
+        "additionalProperties": false
+      },
+      "account_presenceResponse": {
         "type": "object",
         "properties": {
           "ok": {

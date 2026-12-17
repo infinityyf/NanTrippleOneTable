@@ -105,7 +105,7 @@ footer{background:linear-gradient(#071e22ea,#05161cf7);border-top:1px solid #be9
 #turn b.glow{color:#99f6c4}
 #dock{justify-content:center;gap:20px;min-height:calc(var(--hand) + 23px)}
 #hand{display:flex;align-items:center;justify-content:center;gap:clamp(5px,1vw,14px);min-width:0}
-.card{position:relative;background:transparent;border:0;padding:0;display:block;min-height:0;max-width:calc(var(--hand) * 56 / 87);min-width:0;flex:1 1 auto;transition:transform .15s;overflow:visible}
+.card{position:relative;background:transparent;border:0;padding:0;display:block;min-height:0;width:calc(var(--hand) * 56 / 87);max-width:calc(var(--hand) * 56 / 87);min-width:0;flex:1 1 auto;transition:transform .15s;overflow:visible}
 .card .face{width:100%;height:auto;aspect-ratio:56/87;box-shadow:0 3px 9px #0009}
 .card span{display:block;white-space:nowrap;color:#c9d6d0;font-size:12px;padding-top:4px;line-height:18px}
 .card.dead span{color:#ffad8e}

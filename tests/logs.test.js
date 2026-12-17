@@ -106,6 +106,37 @@ test('滚动 JSONL 存储、自动清理、敏感字段脱敏与多源分页查�
   assert.equal(page2.entries.length, 4)
   const ids1 = new Set(page1.entries.map((e) => e.id))
   for (const e of page2.entries) assert.equal(ids1.has(e.id), false)
+
+  // Scan-limited pagination must advance past already-scanned ranges to reach older retained logs
+  const scanDir = makeTemp(t, 'nan-logs-scan-')
+  const scanLog = createLogger({ source: 'site', dir: scanDir, maxBytes: 700, maxFiles: 20, stdout: false })
+  const scanBase = Date.now() - 100000
+  for (let i = 0; i < 30; i++) {
+    scanLog.info('http', i === 0 ? 'oldest_needle' : 'filler_event', {
+      ts: scanBase + i * 100,
+      msg: 'entry-' + i,
+    })
+  }
+  let cur
+  let foundNeedle = false
+  for (let step = 0; step < 20; step++) {
+    const res = queryLogDir(scanDir, {
+      order: 'desc',
+      event: 'oldest_needle',
+      limit: 5,
+      cursor: cur,
+      maxScanLines: 6,
+      maxScanBytes: 1500,
+    })
+    if (res.entries.some((e) => e.event === 'oldest_needle')) {
+      foundNeedle = true
+      break
+    }
+    if (!res.hasMore) break
+    assert.ok(res.nextCursor && res.nextCursor !== cur, '受扫描上限截断时必须推进游标')
+    cur = res.nextCursor
+  }
+  assert.equal(foundNeedle, true, '分页应能跨越扫描上限到达更早的保留日志')
 })
 
 test('规则子进程 NAN_LOG 结构化通道、崩溃保留、限流与慢规则告警', async () => {
@@ -113,11 +144,12 @@ test('规则子进程 NAN_LOG 结构化通道、崩溃保留、限流与慢规�
   const ruleLogSrc = readFileSync('sdk/log.js', 'utf8')
     .replaceAll('export function ', 'function ')
 
-  // 1. Structured NAN_LOG + per-call rate cap (max 8) + debug ignored in production
+  // 1. Structured NAN_LOG + per-call rate cap (max 8) + debug ignored + 301-char truncation fits schema
   const okWorker = `
     ${ruleLogSrc}
     const log = createRuleLogger({ maxPerRun: 20 })
     log.debug('hidden_debug', 'should not appear')
+    log.error('long_msg', 'x'.repeat(305))
     for (let i = 0; i < 10; i++) {
       log.info('turn_trace', 'step ' + i, { idx: i, hand: 'secret-hand' })
     }
@@ -132,14 +164,35 @@ test('规则子进程 NAN_LOG 结构化通道、崩溃保留、限流与慢规�
   assert.deepEqual(out.state, { ok: 1 })
 
   const ruleLogs = logger.query({ categories: ['rule'], order: 'asc', limit: 50 }).entries
+  const longEntry = ruleLogs.find((e) => e.event === 'long_msg')
+  assert.ok(longEntry, '超长消息截断后应不超过 300 字符并被规则通道接纳')
+  assert.ok(longEntry.msg.length <= 300)
   const traces = ruleLogs.filter((e) => e.event === 'turn_trace')
-  assert.equal(traces.length, 8, '单次调用上限 8 条')
+  assert.equal(traces.length, 7, '含 long_msg 在内单次调用上限共 8 条')
   assert.equal(traces[0].gameId, 'alpha')
   assert.equal(traces[0].scope, 'game')
   assert.equal(traces[0].meta.hand, '[REDACTED]')
   assert.equal(ruleLogs.some((e) => e.event === 'hidden_debug'), false, '生产规则进程忽略 debug')
   assert.ok(ruleLogs.some((e) => e.event === 'rule_log_dropped'), '超限应折叠产生告警')
   assert.ok(ruleLogs.some((e) => e.event === 'slow_rule'), '超阈值应产生慢规则告警')
+
+  // 1b. Noisy stderr flood (>64 KiB & many NAN_LOG frames) is bounded before JSON/Zod parsing
+  const floodLogger = createLogger({ source: 'site', dir: null, stdout: false, slowRuleMs: 5000 })
+  const floodWorker = `
+    for (let i = 0; i < 2000; i++) {
+      process.stderr.write('NAN_LOG {"level":"info","event":"spam","msg":"' + 'a'.repeat(120) + '"}\\n')
+    }
+    process.stdout.write(JSON.stringify({ state: { ok: 1 }, views: [{}, {}], out: {} }))
+  `
+  const floodOut = await execute(
+    floodWorker,
+    { op: 'setup', seats: [1], hostSeat: 1 },
+    { logger: floodLogger, context: { gameId: 'alpha', version: '1.0.0' } },
+  )
+  assert.deepEqual(floodOut.state, { ok: 1 })
+  const floodLogs = floodLogger.query({ categories: ['rule'], limit: 50 }).entries
+  assert.equal(floodLogs.filter((e) => e.event === 'spam').length, 8)
+  assert.ok(floodLogs.some((e) => e.event === 'rule_log_dropped'))
 
   // 2. Crash preserves prior NAN_LOG and bounded raw stderr
   const crashWorker = `
@@ -211,6 +264,12 @@ test('分层 Ed25519 远程拉取、跨游戏隔离、客户端上报、动态 i
   })
   assert.equal(closedRes.status, 503)
   assert.equal((await closedRes.json()).error.code, 'LOGS_DISABLED')
+  // Server-side 5xx Problems (like 503 LOGS_DISABLED) must still emit HTTP error completion logs
+  const closedHttpErrs = closedApp.logger.query({ categories: ['http'], levels: ['error'], limit: 20 }).entries
+  assert.ok(
+    closedHttpErrs.some((e) => e.status === 503 && e.code === 'LOGS_DISABLED'),
+    '5xx Problem 响应必须保留 HTTP 错误日志',
+  )
 
   // 2. Enabled platform with ops key + game pull
   const dbPath = join(dir, 'table.sqlite')
@@ -391,6 +450,29 @@ test('分层 Ed25519 远程拉取、跨游戏隔离、客户端上报、动态 i
   assert.equal(staleRes.status, 403)
   await staleRes.json()
 
+  // Unauthenticated bad-signature flood must NOT exhaust shared game role quota (30/min)
+  for (let i = 0; i < 32; i++) {
+    const badPayload = { role: 'game', gameId: 'alpha', query: { limit: 1 }, issuedAt: Date.now(), nonce: randomUUID() }
+    const badRes = await fetch(app.origin + '/api/v1/logs/query', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: app.origin },
+      body: JSON.stringify({
+        ...badPayload,
+        signature: signBytes(strangerKey, logSignMessage(app.origin, badPayload)),
+      }),
+    })
+    assert.equal(badRes.status, 403)
+    await badRes.json()
+  }
+  const alphaStillAllowed = await remoteQuery({
+    origin: app.origin,
+    keyPem: privPem(alphaPubKey),
+    role: 'game',
+    gameId: 'alpha',
+    query: { limit: 5 },
+  })
+  assert.ok(alphaStillAllowed.entries.length >= 1, '未验签请求不应消耗共享游戏日志配额')
+
   // Revoke alpha dedicated log key -> dedicated key stops working immediately
   revokeLogKey(app.db, 'alpha')
   await assert.rejects(
@@ -473,19 +555,34 @@ test('子游戏通用 SDK（sdk/log.js）行为、去重限流、动态级别及
     bufferSize: 5,
     maxRemotePerMin: 3,
   })
-  log.info('boot', 'started', { token: 'secret-tok', ok: 1 })
+  log.info('boot', 'started', {
+    token: 'secret-tok',
+    ok: 1,
+    longText: 'z'.repeat(150),
+    context: { token: 'nested-secret', hand: ['ace'], keep: 'ok' },
+  })
   assert.equal(sent.length, 0, '默认 info 不上传服务端')
   assert.equal(log.history()[0].detail.token, '[REDACTED]')
+  assert.ok(log.history()[0].detail.longText.length <= 120, '浏览器 detail 截断应将省略号计入上限')
+  assert.equal(log.history()[0].detail.context.includes('nested-secret'), false, '嵌套对象序列化前须脱敏')
+  assert.equal(log.history()[0].detail.context.includes('ace'), false, '嵌套敏感键 hand 须脱敏')
+
+  // Circular object and BigInt metadata must never throw synchronously from logger
+  const cyclic = { label: 'loop' }
+  cyclic.self = cyclic
+  assert.doesNotThrow(() => log.warn('non_json', 'edge values', { elapsed: 12n, cyclic }))
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].detail.elapsed, '12n')
+  assert.match(sent[0].detail.cyclic, /CIRCULAR/)
 
   log.warn('miss', 'missing sprite')
   log.warn('miss', 'missing sprite') // deduped within 60s
-  assert.equal(sent.length, 1, '同内容 60 秒内去重')
+  assert.equal(sent.length, 2, '同内容 60 秒内去重')
 
   // Host dynamically promotes remoteLevel to 'info'
   configListener({ remoteLevel: 'info' })
   log.info('trace_a', 'now uploaded')
-  log.info('trace_b', 'also uploaded')
-  log.info('trace_c', 'throttled by maxRemotePerMin=3')
+  log.info('trace_b', 'throttled by maxRemotePerMin=3')
   assert.equal(sent.length, 3, '受每分钟远端限流约束')
 
   // Ring buffer bounded to 5

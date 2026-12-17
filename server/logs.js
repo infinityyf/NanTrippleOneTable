@@ -84,7 +84,7 @@ export function querySignedLogs(
   origin,
   input,
   now = Date.now(),
-  { opsKey = null, gamePull = false, seenNonces = new Map() } = {},
+  { opsKey = null, gamePull = false, seenNonces = new Map(), onAuthenticated } = {},
 ) {
   const { role, gameId: id, issuedAt, nonce, signature, query = {} } = input
   if (role === 'ops') {
@@ -116,6 +116,7 @@ export function querySignedLogs(
     }
   })
   ensure(verified, 'BAD_SIGNATURE', '请检查日志签名、目标大厅及系统时间', 403)
+  onAuthenticated?.()
 
   pruneNonces(seenNonces, now)
   const nonceKey = role + ':' + (id ?? '') + ':' + nonce

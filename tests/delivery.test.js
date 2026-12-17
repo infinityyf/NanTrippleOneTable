@@ -32,6 +32,16 @@ function snapshot(games, generation = games[0].generation, key = ops) {
   const payload = JSON.stringify({ format: 'nan-delivery-v1', generation, games, origin })
   return readChannel(JSON.stringify({ payload, signature: sig(key, payload) }), ops.publicKey, origin)
 }
+test('定时全量检查每天只在香港时间 06:00 触发，公开时间表与主机一致', () => {
+  const timer = readFileSync('deploy/nan-table-poll.timer', 'utf8').split(/\r?\n/)
+  assert.deepEqual(timer.filter((line) => line.startsWith('On')), ['OnCalendar=*-*-* 06:00:00 Asia/Hong_Kong'])
+  assert(timer.includes('Persistent=false'))
+  assert(timer.includes('Unit=nan-table-delivery@poll.service'))
+  const { updates } = JSON.parse(readFileSync('docs/discovery.json'))
+  assert.equal(updates.intervalHours, 24)
+  assert.equal(updates.scheduled.window, 'Asia/Hong_Kong 06')
+})
+
 const media = readFileSync('web/covers/gem-ateliers.webp')
 function candidate(id, generation, previous = null, revision = 0, capabilities = {}) {
   const version = generation + '.0.0'

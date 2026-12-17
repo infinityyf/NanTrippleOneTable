@@ -2,24 +2,53 @@ import {Icon,Avatar,Person,Modal,FriendButtons,PictureEditor,PlayStats,duration}
 import { render } from 'preact'
 import { useState, useEffect, useRef } from 'preact/hooks'
 import { call, subscribe } from './api.js'
+import { tabStore } from './tab-store.js'
 import { seatChanges } from '../server/seating.js'
 import { Art } from './art.jsx'
 import { Play } from './play.jsx'
 import './app.css'
 
 const legacyCovers = new Map(__COVER_URLS__)
-function GameCover({ game }) {
+function GameCover({ game, counts, firstRow }) {
+  const frame = useRef(null)
+  const [near, setNear] = useState(firstRow)
+  const eager = firstRow || !('IntersectionObserver' in window)
+  // Native lazy loading can start every cover on the page, over a thousand pixels ahead.
+  useEffect(() => {
+    if (near || eager) return
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setNear(true)
+    }, { rootMargin: '24px 0px' })
+    observer.observe(frame.current)
+    return () => observer.disconnect()
+  }, [near, eager])
   const [failed, setFailed] = useState(false)
   const url = game.cover ? '/game-covers/' + game.id + '/' + game.cover + '.webp' : legacyCovers.get(game.id)
   const src = failed ? null : url
   return (
-    <div class={'cover ' + (src ? 'illustrated' : game.theme || 'cubes')}>
-      {src ? <img class="art" src={src} onError={() => setFailed(true)} alt="" loading="lazy" decoding="async" /> : <Art kind={game.theme} />}
+    <div ref={frame} class={'cover ' + (src ? 'illustrated' : game.theme || 'cubes')}>
+      {!src ? <Art kind={game.theme} /> : (near || eager) &&
+        <img class="art" fetchpriority={eager ? 'high' : 'auto'} src={src}
+          onError={() => setFailed(true)} alt="" decoding="async" />}
       <span class="badge">
         <Icon i="users" size={16} />
         {count(game)}
       </span>
+      <span class="badge game-counts" title="有效房间数和已入座的真人玩家数，含等待开局">
+        <span><Icon i="door-open" size={15} />{counts?.rooms ?? 0} 间</span>
+        <span><Icon i="users" size={15} />{counts?.players ?? 0} 人</span>
+      </span>
     </div>
+  )
+}
+
+function Presence({ person, connected = true }) {
+  const online = connected && person.online
+  const playing = online && person.playing
+  return (
+    <span class={'presence' + (online ? ' is-online' : '')} title={playing ? playing.name : undefined}>
+      {playing ? '正在玩「' + playing.name + '」' : online ? '在线' : '离线'}
+    </span>
   )
 }
 
@@ -83,13 +112,19 @@ function App() {
   const assigned = r?.matchId && r.members.some((p) => p.id === me.id && p.seat) ? r.matchId : null
   async function joinGame(id, automatic = false) {
     // Manual entry can take over another device. Automatic entry never may.
-    if (entering.current === id || (automatic && sessionStorage.getItem(id))) return
+    if (entering.current === id || (automatic && tabStore.get(id))) return
+    // Without a tab-local handoff, let the player claim on the game page.
+    if (!tabStore.set('nanMatchId', id)) {
+      if (automatic) return
+      location.assign('/play/' + id)
+      return true
+    }
     entering.current = id
     try {
       const grant = await call('matches/claim', { matchId: id, ...(automatic ? { ifFree: true } : {}) })
       if (automatic && !grant.controller) return
       if (entering.current !== id) return
-      if (grant.controller) sessionStorage.setItem(id, grant.controller)
+      if (grant.controller) tabStore.set(id, grant.controller)
       location.assign('/play/' + id)
       return true
     } finally {
@@ -123,10 +158,15 @@ function App() {
   const loads=useRef({stamp:0})
   function refresh(event){
     const a=loads.current
+    if (event?.type === 'counts') {
+      a.latestCounts = event.gameCounts
+      setData((prev) => ({ ...prev, gameCounts: event.gameCounts }))
+      return
+    }
     // Supersede an old frozen request. A notification after a mutation must
     // still get a trailing read even when another request is already running.
-    if(event?.type==='resume' && a.abort){
-      a.abort.abort()
+    if (event?.type === 'resume' && a.cancel) {
+      a.cancel.abort?.()
       a.active=null
       a.repeat=false
     }
@@ -135,23 +175,23 @@ function App() {
       a.repeat=true
       return a.active
     }
-    a.abort=new AbortController()
-    const signal=AbortSignal.any([a.abort.signal,AbortSignal.timeout(8000)])
-    const work=load(signal).finally(()=>{
+    a.cancel = {}
+    const work = load(a.cancel).finally(() => {
       if(a.active!==work)return
-      a.abort=a.active=null
+      a.cancel = a.active = null
       if(a.repeat){a.repeat=false;return refresh()}
     })
     a.active=work
     return work
   }
-  async function load(signal) {
+  async function load(cancel) {
     const n = ++request.current
     try {
       // Opening a match only depends on authenticated room state. The optional
       // catalog may arrive several seconds later on a slow link.
-      const pending = call('state',undefined,{signal})
+      const pending = call('state', undefined, { cancel })
       const a=loads.current
+      a.latestCounts = null
       if(!a.catalog||Date.now()-a.stamp>30000){
         a.stamp=Date.now()
         a.catalog=call('games/status').catch(()=>null)
@@ -160,23 +200,24 @@ function App() {
       const state = await pending
       if (n !== request.current) return
       setError(old=>old==='连接失败，请检查网络后重试'?'':old)
-      const previous = sessionStorage.getItem('nanRoomId')
+      const previous = tabStore.get('nanRoomId')
       if (state.room) {
-        sessionStorage.setItem('nanRoomId', state.room.id)
-        if (state.room.matchId) sessionStorage.setItem('nanMatchId', state.room.matchId)
+        tabStore.set('nanRoomId', state.room.id)
+        if (state.room.matchId) tabStore.set('nanMatchId', state.room.matchId)
       } else {
         if (previous && previous === state.expiredRoomId) {
-          const match = sessionStorage.getItem('nanMatchId')
-          if (match) sessionStorage.removeItem(match)
+          const match = tabStore.get('nanMatchId')
+          if (match) tabStore.remove(match)
           setModal(null)
           setError('')
           note('房间已连续 60 分钟无人操作，已自动释放')
           if (location.hash === '#room') go('home')
         }
-        sessionStorage.removeItem('nanRoomId')
-        sessionStorage.removeItem('nanMatchId')
+        tabStore.remove('nanRoomId')
+        tabStore.remove('nanMatchId')
       }
-      setData((prev) => ({ ...state, catalog: prev?.catalog }))
+      // An in-flight state response can predate a counts push.
+      setData((prev) => ({ ...state, gameCounts: a.latestCounts ?? state.gameCounts, catalog: prev?.catalog }))
       catalog.then((info) => {
         if (!info && catalog===a.catalog)a.stamp=0
         if (info && n === request.current) setData((prev) => ({ ...prev, catalog: info.games }))
@@ -192,9 +233,9 @@ function App() {
       setError('')
       scrollTo(0, 0)
     }
-    const reason = sessionStorage.getItem('nanReleaseNote')
+    const reason = tabStore.get('nanReleaseNote')
     if (reason) {
-      sessionStorage.removeItem('nanReleaseNote')
+      tabStore.remove('nanReleaseNote')
       note(reason)
     }
     window.addEventListener('hashchange', change)
@@ -280,7 +321,7 @@ function App() {
       entering.current = null
       setModal(null)
       setError('')
-      if (prev.room.matchId) sessionStorage.removeItem(prev.room.matchId)
+      if (prev.room.matchId) tabStore.remove(prev.room.matchId)
     }
     const pending = prev.pendingRoom
     if (!pending || data.pendingRoom) return
@@ -311,7 +352,7 @@ function App() {
   function resume(matchId) {
     run(async () => {
       const grant = await call('rooms/resume', { matchId, fromRoomId: roomId })
-      sessionStorage.setItem(matchId, grant.controller)
+      tabStore.set(matchId, grant.controller)
       location.replace('/play/' + matchId)
     })
   }
@@ -395,7 +436,10 @@ function App() {
           {me ? (
             <button class="user" onClick={() => go('account')}>
               <Avatar p={me} />
-              <b>{me.name}</b>
+              <span class="user-summary">
+                <b>{me.name}</b>
+                <Presence person={me} connected={online} />
+              </span>
             </button>
           ) : (
             <button onClick={() => open('login')}>
@@ -615,7 +659,7 @@ function gameListings({ games, catalog }) {
     available.delete(row.id)
     if (current && current.version !== row.game.version) listings.push(current)
     else if (row.mode !== 'online') listings.push({ ...row.game, cover: row.cover, maintenance: row })
-    else if (current) listings.push({ ...current, cover: row.cover })
+    else if (current) listings.push(current.cover ? current : { ...current, cover: row.cover })
   }
   return [...listings, ...available.values()]
 }
@@ -623,6 +667,8 @@ function gameListings({ games, catalog }) {
 function Home({ maintenance, r, data, open, protect, choose, run, joinGame }) {
   const [query, setQuery] = useState(''),
     [players, setPlayers] = useState('')
+  const counts = new Map(data.gameCounts?.map((g) => [g.id, g]))
+  const columns = window.matchMedia?.('(min-width: 741px)').matches ? 3 : 1
   const games = gameListings(data).filter(
     (g) =>
       (!query || (g.name + g.genre).includes(query)) &&
@@ -695,13 +741,14 @@ function Home({ maintenance, r, data, open, protect, choose, run, joinGame }) {
         </div>
       </div>
       <div class="grid">
-        {games.map((g) => (
+        {games.map((g, index) => (
           <button
+            key={g.id}
             class="game"
             disabled={!!g.maintenance}
             onClick={() => choose(g)}
           >
-            <GameCover key={g.id + ':' + (g.cover ?? '')} game={g} />
+            <GameCover key={g.id + ':' + (g.cover ?? '')} game={g} counts={counts.get(g.id)} firstRow={index < columns} />
             <div class="info">
               <div class="line">
                 <GameTitle game={g} label="上架版" />
@@ -1025,7 +1072,7 @@ function Invite({ maintenance, data, r, roomId, mutate, note }) {
       {data.friends
         .filter((p) => p.status === 'accepted' && !r.members.some((m) => m.id === p.id))
         .map((p) => (
-          <Person p={p}>
+          <Person p={p} note={<FriendNote person={p} />}>
             <button
               onClick={() => mutate('rooms/invite', { roomId, target: p.id }, () => note('邀请已发送'))}
             >
@@ -1045,6 +1092,15 @@ function Invite({ maintenance, data, r, roomId, mutate, note }) {
         </div>
       ))}
     </div>
+  )
+}
+function FriendNote({ person }) {
+  return (
+    <span class="friend-note">
+      <span>@{person.login}</span>
+      {person.status === 'accepted' ? <Presence person={person} /> :
+        person.status === 'incoming' ? '好友申请' : '等待确认'}
+    </span>
   )
 }
 function Friends({ maintenance, data, mutate, note, roomId, r, moveToRoom, applyToRoom }) {
@@ -1067,32 +1123,26 @@ function Friends({ maintenance, data, mutate, note, roomId, r, moveToRoom, apply
           </div>
         ))}
         {data.friends.map((p) => (
-          <Person
-            p={p}
-            note={
-              '@' +
-              p.login +
-              ' · ' +
-              { incoming: '好友申请', accepted: p.online ? '在线' : '离线', outgoing: '等待确认' }[p.status]
-            }
-          >
-            {p.status === 'incoming' && (
-              <button onClick={() => mutate('friends/accept', { userId: p.id })}>同意</button>
-            )}
-            {p.status === 'accepted' && !r?.members.some((m) => m.id === p.id && !m.away) && (
-              <button onClick={() => applyToRoom({ friendId: p.id })}>一起游戏</button>
-            )}
-            {p.status === 'accepted' && roomId && (
-              <button
-                disabled={!!maintenance}
-                onClick={() => mutate('rooms/invite', { roomId, target: p.id }, () => note('已邀请'))}
-              >
-                邀请
+          <Person key={p.id} p={p} note={<FriendNote person={p} />}>
+            <div class="friend-actions">
+              {p.status === 'incoming' && (
+                <button onClick={() => mutate('friends/accept', { userId: p.id })}>同意</button>
+              )}
+              {p.status === 'accepted' && !r?.members.some((m) => m.id === p.id && !m.away) && (
+                <button onClick={() => applyToRoom({ friendId: p.id })}>一起游戏</button>
+              )}
+              {p.status === 'accepted' && roomId && (
+                <button
+                  disabled={!!maintenance}
+                  onClick={() => mutate('rooms/invite', { roomId, target: p.id }, () => note('已邀请'))}
+                >
+                  邀请
+                </button>
+              )}
+              <button onClick={() => mutate('friends/remove', { userId: p.id })}>
+                {p.status === 'accepted' ? '移除' : p.status === 'incoming' ? '拒绝' : '撤回'}
               </button>
-            )}
-            <button onClick={() => mutate('friends/remove', { userId: p.id })}>
-              {p.status === 'accepted' ? '移除' : p.status === 'incoming' ? '拒绝' : '撤回'}
-            </button>
+            </div>
           </Person>
         ))}
         {!data.friends.length && !data.invitations.length && <p>添加好友后，就能直接邀请对方加入好友房。</p>}
@@ -1130,6 +1180,27 @@ function Account({ data, me, note, mutate, logout }) {
         onSubmit={(e) => mutate('profile', { ...read(e), avatar,photo }, () => {setPhoto(undefined);note('资料已更新')})}
       >
         <h2>个人资料</h2>
+        <section class="presence-setting">
+          <div class="line">
+            <b>对外状态</b>
+            <div role="group" aria-label="对外状态">
+              {['online', 'offline'].map((presence) => (
+                <button
+                  type="button"
+                  key={presence}
+                  aria-pressed={me.presence === presence}
+                  onClick={() => {
+                    if (me.presence !== presence) mutate('account/presence', { presence })
+                  }}
+                >
+                  {presence === 'online' ? '在线' : '离线'}
+                </button>
+              ))}
+            </div>
+          </div>
+          <small>{me.presence === 'offline' ? '好友看不到你正在玩的游戏。你仍可正常游玩。' :
+            '对局中，好友可以看到你正在玩的游戏。'}</small>
+        </section>
         <PictureEditor key={me.portrait??'preset'} me={me} avatar={avatar} photo={photo} change={setPhoto} choose={setAvatar}/>
         <label>
           昵称

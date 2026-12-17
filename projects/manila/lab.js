@@ -12,7 +12,7 @@ const message=t=>{const el=$('#network');el.textContent=t;el.hidden=!t}
 $('#mast').innerHTML=`<b>${ic('steering-wheel')} 南桌游社</b><button class="plain" data-op="help">${ic('book-2')} 规则速查</button>`
 function popup(html){
  modal.innerHTML=`<button class="close" data-op="hide" aria-label="关闭">${ic('x')}</button>${html}`
- modal.showModal()
+ modal.showModal();modal.scrollTop=0
 }
 function login(){
  desk.innerHTML=`<div class="panel login">
@@ -37,8 +37,8 @@ function lobby(){
  desk.innerHTML=`<div class="panel room">
  <div class="room-title"><div><small>好友房间</small><h2>${code}</h2></div><button class="outline" data-op="invite">${ic('qrcode')} 邀请</button></div>
  <div class="room-info"><span>${view?(view.status==='finished'?'对局结束':'航行中'):watch?'旁观中':'已入座'}</span><b>${players.length} / 5 人</b></div>
- ${host&&!view?'<p class="elder-note">可预选最年长的真人首拍，未选时在开局后确认。</p>':''}
- <div class="people">${players.map(p=>`<div>${avatar(p.avatar)}<div><b>${safe(p.name)}${p.seat===me.seat?' · 我':''}</b><small>${p.seat} 号 · ID ${safe(p.id)}</small></div><small>${bots.includes(p.seat)?'电脑':owner===p.seat?'房主':'已入座'}</small>${!view&&!bots.includes(p.seat)?host?`<button data-op="oldest" data-seat="${p.seat}" class="plain elder" aria-pressed="${p.seat===current.oldest}">${p.seat===current.oldest?'✓ ':''}首拍</button>`:p.seat===current.oldest?'<small>首拍</small>':'':''}${!view&&host&&p.seat!==me.seat?`<button data-op="remove" data-seat="${p.seat}" class="plain" title="移出房间">${ic('x')}</button>`:''}</div>`).join('')}</div>
+ ${!view?'<p class="first-bid">开局随机选一人先叫价，电脑也可能先叫。</p>':''}
+ <div class="people">${players.map(p=>`<div>${avatar(p.avatar)}<div><b>${safe(p.name)}${p.seat===me.seat?' · 我':''}</b><small>${p.seat} 号 · ID ${safe(p.id)}</small></div><small>${bots.includes(p.seat)?'电脑':owner===p.seat?'房主':'已入座'}</small>${!view&&host&&p.seat!==me.seat?`<button data-op="remove" data-seat="${p.seat}" class="plain" title="移出房间">${ic('x')}</button>`:''}</div>`).join('')}</div>
  ${me.seat&&!controls?'<button class="gold wide" data-op="take">接管我的座位</button>':''}
  ${view?`<button class="gold wide" data-op="enter">${view.status==='finished'?'查看成绩':watch?'进入旁观':'回到游戏'} ${ic('arrow-right')}</button>${host&&view.status==='finished'?'<button class="outline wide" data-op="reset">再来一局</button>':''}`:
  host?`<div class="button-row">${[1,2,3,4,5].filter(i=>!players.some(p=>p.seat===i)).map(i=>`<button class="outline" data-op="bot" data-seat="${i}">${i} 号位添加 AI</button>`).join('')}<button class="gold" data-op="start" ${players.length<3?'disabled':''}>开始游戏</button></div><p class="hint">${players.length<3?'至少需要 3 位玩家，可添加电脑':'船员已到齐，可开航'}</p>`:''}

@@ -2,7 +2,7 @@ import { routing } from './voice.js'
 import { join } from 'node:path'
 import { ensure, hash } from './security.js'
 import { execute, stream } from './runtime.js'
-import { fingerprint } from './catalog.js'
+import { bundlePrefix, fingerprint } from './catalog.js'
 import { record } from './operations.js'
 import { verifyPack, resourceView } from '../sdk/resource-pack.mjs'
 
@@ -51,7 +51,7 @@ export async function verifyRelease(db, id, version, { gameOrigin, attest = fals
     }
     if (gameOrigin && new URL(gameOrigin).protocol === 'https:') {
       const probe = new URL('/.well-known/nan-bundle', gameOrigin)
-      probe.hostname = bundleId + '.' + probe.hostname
+      probe.hostname = bundlePrefix(gameOrigin) + bundleId + '.' + probe.hostname
       const remote = await fetch(probe, { redirect: 'error', signal: AbortSignal.timeout(10000) })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null)

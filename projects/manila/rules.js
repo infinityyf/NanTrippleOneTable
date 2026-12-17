@@ -2,21 +2,20 @@ import {think} from './bots.js'
 import {z} from 'zod'
 import {randomInt} from 'node:crypto'
 import {ensure} from './runtime.js'
-import {opening,goods,routes,phases,prices,finish,advance,repay,price,credit,breaksBid,freight,moorage,vacancies,net,canBoard,hazard,totalRounds,legalMoves,unresolvedPass} from './market.js'
+import {opening,goods,routes,phases,prices,finish,advance,repay,price,credit,breaksBid,moorage,vacancies,net,canBoard,hazard,totalRounds,legalMoves} from './market.js'
 const n=z.int(),p=n.positive(),id=n.min(0).max(3),nums=z.array(n),record=z.record(z.string(),n)
 const dest=z.enum(['dock','yard'])
 const a=(type,fields={})=>z.strictObject({type:z.literal(type),...fields})
 const action=z.discriminatedUnion('type',[
- a('oldest',{seat:p}),a('consent',{accept:z.boolean()}),
- a('bid',{amount:n.nonnegative(),agreed:p.optional()}),a('buy',{cargo:id.nullable()}),
+ a('bid',{amount:n.nonnegative()}),a('buy',{cargo:id.nullable()}),
  a('plan',{cargo:z.array(id).length(3),starts:z.array(n.min(0).max(5)).length(3)}),
  a('place',{spot:z.string().max(15)}),a('roll'),a('board',{lane:n.min(0).max(2).nullable()}),
- a('pilot',{moves:z.array(n.min(-2).max(2)).length(3)}),a('raid',{dest}),a('next'),a('redeem'),a('loan')
+ a('pilot',{moves:z.array(n.min(-2).max(2)).length(3)}),a('raid',{dest}),a('next'),a('redeem',{cargo:id.optional()}),a('loan',{cargo:id.optional()})
 ])
 const boat=z.strictObject({cargo:id,pos:n,crew:nums,dest:z.enum(['sea','dock','yard']),raided:z.boolean()})
 const view=z.strictObject({
- seats:nums,humans:nums,proposal:p.nullable(),turnId:n,phase:z.enum(Object.keys(phases)),turn:p.nullable(),captain:p.nullable(),first:p,round:p,pass:nums,
- bidder:p.nullable(),bid:n,prices:nums,bank:nums,counts:record,stock:nums.nullable(),debt:record,cash:record,
+ seats:nums,turnId:n,phase:z.enum(Object.keys(phases)),turn:p.nullable(),captain:p.nullable(),first:p,round:p,pass:nums,
+ bidder:p.nullable(),bid:n,prices:nums,bank:nums,counts:record,stock:nums.nullable(),pledged:nums.nullable(),debt:record,cash:record,
  boats:z.array(boat),jobs:record,pirates:nums,placement:n,dice:z.array(nums),
  pilot:n,target:n.nullable(),start:record,gains:record,repairs:n,covered:n,results:z.array(z.strictObject({seat:p,stock:nums,score:n})),
  log:z.array(z.strictObject({seat:p.nullable(),text:z.string()}))
@@ -29,25 +28,16 @@ function begin(s){
  s.round++
  Object.assign(s,{bid:0,bidder:null,pass:[],boats:[],dice:[],jobs:{},pirates:[],placement:0,queue:[],pilot:0,target:null,
    start:{...s.cash},gains:{},repairs:0,covered:0,captain:null})
- if(s.round===1&&s.humans.length>1){
-   go(s,'opening',s.humans[0])
-   note(s,null,'请同桌确认最年长的玩家，由其开始竞拍')
-   return
- }
- startAuction(s)
-}
-function startAuction(s){
- s.pass=[];s.queue=[];s.proposal=null
  go(s,'auction',s.first)
- note(s,null,`第 ${s.round} 航 · 竞拍港务长`)
+ note(s,s.first,s.round===1?'首航随机选中，先叫价':'第 '+s.round+' 航，上任港务长先叫价')
 }
-function setup({seats,bots=[]}){
+function setup({seats},pickFirst){
  ensure(seats.length>=3&&seats.length<=5&&new Set(seats).size===seats.length,'PLAYERS','请用 3 至 5 个座位开局')
- const humans=seats.filter(p=>!bots.includes(p))
- const s={seats,humans,proposal:null,turnId:0,round:0,first:humans[0]??seats[0],prices:goods.map(()=>prices[0]),bank:goods.map(()=>opening.sharesPerCargo),cash:{},debt:{},counts:{},hands:{},log:[],results:[]}
+ const s={seats,turnId:0,round:0,first:seats[pickFirst(seats.length)],prices:goods.map(()=>prices[0]),bank:goods.map(()=>opening.sharesPerCargo),cash:{},debt:{},counts:{},hands:{},mortgages:{},log:[],results:[]}
  const pile=goods.flatMap((_,k)=>Array(opening.dealPoolPerCargo).fill(k))
  for(const seat of seats){
    s.cash[seat]=opening.cash;s.debt[seat]=0;s.counts[seat]=opening.handSize
+   s.mortgages[seat]=goods.map(()=>0)
    const hand=s.hands[seat]=goods.map(()=>0)
    for(let j=0;j<opening.handSize;j++){
      const [k]=pile.splice(randomInt(pile.length),1)
@@ -57,45 +47,36 @@ function setup({seats,bots=[]}){
  begin(s);return s
 }
 function project(s,seat){
- const {hands,queue,...pub}=s
- return {...pub,stock:seat===null?null:hands[seat]}
+ const {hands,mortgages,queue,...pub}=s
+ return {...pub,stock:seat===null?null:hands[seat],pledged:seat===null?null:mortgages[seat]}
+}
+// Public logs only show the count. The collateral is private, even for forced loans.
+function mortgage(s,p,amount=1,cargo){
+ const held=s.hands[p],pledged=s.mortgages[p]
+ for(let i=0;i<amount;i++){
+   const k=cargo??held.findIndex((n,j)=>n>pledged[j])
+   ensure(held[k]>pledged[k],'DEBT','没有这类股票可抵押')
+   pledged[k]++
+ }
+ s.debt[p]+=amount;s.cash[p]+=advance*amount
+ note(s,p,'抵押 '+amount+' 股，借入 '+amount*advance+' 金')
 }
 function charge(s,p,cost){
  ensure(cost<=credit(s,p),'FUNDS','现金与可用抵押额度不足')
  const loans=Math.max(0,Math.ceil((cost-s.cash[p])/advance))
- if(loans){s.debt[p]+=loans;s.cash[p]+=advance*loans;note(s,p,'抵押 '+loans+' 股，借入 '+loans*advance+' 金')}
+ if(loans)mortgage(s,p,loans)
  s.cash[p]-=cost
 }
-function bid(s,p,b,agreed){
- const missing=!b&&unresolvedPass(s)
- ensure(missing?s.seats.includes(agreed):agreed===undefined,'RULING','首航无人竞价，没有上任港务长。请同桌确认人选。')
+function bid(s,p,b){
  ensure(!b||b>s.bid&&b<=credit(s,p),'BID','出价应高于当前竞价，且不得超过可用额度')
  if(b){s.bid=b;s.bidder=p}else s.pass.push(p)
  note(s,p,b?'出价 '+b+' 金':'退出竞价')
  const next=order(s,p).slice(1).find(k=>!s.pass.includes(k)&&k!==s.bidder)
  if(next){s.turn=next;return}
- if(missing){
-   s.proposal=agreed
-   s.queue=order(s,p).slice(1).filter(seat=>s.humans.includes(seat))
-   s.pass=[]
-   note(s,p,'提议由 '+agreed+' 号位担任首航港务长')
-   if(s.queue.length){go(s,'consent',s.queue.shift());return}
- }
- appoint(s)
-}
-function consent(s,p,accept){
- note(s,p,accept?'同意首航人选':'请求重新竞拍')
- if(!accept){startAuction(s);return}
- if(s.queue.length){s.turn=s.queue.shift();return}
- appoint(s)
-}
-function appoint(s){
- const agreed=s.proposal
- s.captain=s.bidder??agreed??s.first
- s.proposal=null
+ s.captain=s.bidder??s.first
  charge(s,s.captain,s.bid)
  s.pass=[];go(s,'buy',s.captain)
- note(s,s.captain,agreed?'经同桌确认担任首航港务长':s.bid?'以 '+s.bid+' 金当选港务长':'留任港务长')
+ note(s,s.captain,s.bid?'以 '+s.bid+' 金当选港务长':'无人出价，免费'+(s.round===1?'担任':'留任')+'港务长')
 }
 function purchase(s,p,k){
  if(k!==null){
@@ -133,7 +114,7 @@ function place(s,p,key){
   if(key.startsWith('boat'))s.boats[+key.at(-1)].crew.push(p)
   else if(key==='pirate')s.pirates.push(p)
   else s.jobs[key]=p
-  note(s,p,'派往'+v.name+' · '+(v.relief?'救济 ':'')+(v.cost<0?'收入 ':'支付 ')+Math.abs(v.cost)+' 金')
+  note(s,p,'派往'+v.name+' · '+(v.relief?'救济登船，':'')+(v.cost<0?'收入 ':'支付 ')+Math.abs(v.cost)+' 金')
  }
  nextCrew(s)
 }
@@ -197,17 +178,15 @@ function raid(s,p,dest){
 }
 function settle(s){
  const pay=(p,n)=>{if(p){s.gains[p]=(s.gains[p]??0)+n;s.cash[p]+=n}}
- let docks=0,yards=0
+ // Settle the four payouts before repricing any cargo.
+ const docks=s.boats.filter(b=>b.dest==='dock'),yards=s.boats.length-docks.length
  const insurer=s.jobs.insure
- for(const [i,b] of s.boats.entries()){
-  const group=b.raided?s.pirates:b.dest==='dock'?b.crew:[]
-  for(const p of group)pay(p,freight(s,i)/group.length)
-  if(b.dest==='dock'){
-    pay(s.jobs['dock'+docks],moorage[docks]);docks++
-    s.prices[b.cargo]=prices[prices.indexOf(s.prices[b.cargo])+1]
-  }else yards++
+ const split=(b,crew)=>{
+   for(const p of crew)pay(p,goods[b.cargo].purse/crew.length)
  }
- // Revenue and self-insured repair positions are resolved before net liabilities.
+ for(const b of s.boats)if(b.raided)split(b,s.pirates)
+ for(const b of docks)if(!b.raided)split(b,b.crew)
+ for(let k=0;k<docks.length;k++)pay(s.jobs['dock'+k],moorage[k])
  for(let k=0;k<yards;k++){
    const repairer=s.jobs['yard'+k]
    if(!insurer||repairer!==insurer){
@@ -221,7 +200,8 @@ function settle(s){
    s.gains[insurer]=(s.gains[insurer]??0)-cost
    note(s,insurer,`保险赔付 ${cost} 金${s.covered?'，公库补 '+s.covered+' 金':''}`)
  }
- note(s,null,`到港 ${docks} 艘 · 送修 ${yards} 艘`)
+ for(const {cargo} of docks)s.prices[cargo]=prices[prices.indexOf(s.prices[cargo])+1]
+ note(s,null,`到港 ${docks.length} 艘 · 送修 ${yards} 艘`)
  if(Math.max(...s.prices)>=finish){
    go(s,'end',null)
    s.results=s.seats.map(seat=>({seat,stock:s.hands[seat],score:net(s.cash[seat],s.debt[seat],s.hands[seat],s.prices)}))
@@ -229,8 +209,8 @@ function settle(s){
  }
  go(s,'ledger',s.captain)
 }
-export function makeDriver(d6=()=>randomInt(1,7)){
- return {min:3,max:5,action,view,setup,project,
+export function makeDriver(d6=()=>randomInt(1,7),pickFirst=randomInt){
+ return {min:3,max:5,action,view,setup:input=>setup(input,pickFirst),project,
  bot(view,seat){
   if(view.turn!==seat||!view.stock||view.phase==='end')return null
   return think(view)
@@ -238,22 +218,20 @@ export function makeDriver(d6=()=>randomInt(1,7)){
  reduce(s,{seat:p,action:a}){
   ensure(s.seats.includes(p)&&s.phase!=='end','TURN','不是可操作的座位')
   if(a.type==='loan'){
-   ensure(s.debt[p]<s.counts[p],'DEBT','没有可抵押的股份')
-   s.debt[p]++;s.cash[p]+=advance;note(s,p,'抵押一股，借入 '+advance+' 金');return {}
+   mortgage(s,p,1,a.cargo);return {}
   }
   if(a.type==='redeem'){
    ensure(s.debt[p]>0&&s.cash[p]>=repay,'DEBT','当前不能赎回')
    ensure(!breaksBid(s,p),'BID_RESERVED','赎回后将无法支付当前最高出价，请等竞拍结束或被超价后再赎回')
-   s.debt[p]--;s.cash[p]-=repay;note(s,p,'支付 '+repay+' 金赎回一股');return {}
+   const k=a.cargo??s.mortgages[p].findIndex(n=>n>0)
+   ensure(s.mortgages[p][k]>0,'DEBT','没有这类股票可赎回')
+   s.mortgages[p][k]--;s.debt[p]--;s.cash[p]-=repay;note(s,p,'支付 '+repay+' 金赎回一股');return {}
   }
   ensure(p===s.turn,'TURN','请等候你的行动')
-  ensure(a.type===({opening:'oldest',auction:'bid',consent:'consent',buy:'buy',plan:'plan',place:'place',roll:'roll',board:'board',pilot:'pilot',raid:'raid',ledger:'next'})[s.phase],'PHASE','当前阶段不能执行该动作')
-  if(a.type==='oldest')ensure(s.humans.includes(a.seat),'SEAT','请选择已入座的真人玩家')
+  ensure(a.type===({auction:'bid',buy:'buy',plan:'plan',place:'place',roll:'roll',board:'board',pilot:'pilot',raid:'raid',ledger:'next'})[s.phase],'PHASE','当前阶段不能执行该动作')
   s.turnId++
   switch(a.type){
-   case 'oldest':s.first=a.seat;note(s,a.seat,'经同桌确认，从此座位起拍');startAuction(s);break
-   case 'consent':consent(s,p,a.accept);break
-   case 'bid':bid(s,p,a.amount,a.agreed);break
+   case 'bid':bid(s,p,a.amount);break
    case 'buy':purchase(s,p,a.cargo);break
    case 'plan':plan(s,p,a);break
    case 'place':place(s,p,a.spot);break

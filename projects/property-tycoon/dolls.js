@@ -5,7 +5,7 @@ const white='#fff7e9',midnight='#202040',gold='#ffbd28',red='#ff425c',blue='#174
 const {sin,cos}=Math
 // Local +Z is the face. Limbs pivot around the shoulder/hip, and the head
 // looks up towards the camera independently of the body.
-export function doll(mesh,person,role,paint,{x=0,y=0,z=0,size=1,yaw=0,look=.27,t=0,jump=0,squash=0,lean=0,mood='',wave=0}={}){
+export function doll(mesh,person,role,paint,{x=0,y=0,z=0,size=1,yaw=0,look=.27,t=0,jump=0,squash=0,lean=0,mood='',wave=0,throwArm=0}={}){
   const {id}=role,avatar=avatarIndex(person.avatar)??-1
   const [,skin,hair]=styles[avatar]??[null,white,midnight],fur=role.fur??skin,coat=role.coat??paint
   const cat=id==='captain',rabbit=id==='courier',bear=id==='pilot',frog=id==='artist',panda=id==='chef',human=id==='self'
@@ -17,7 +17,8 @@ export function doll(mesh,person,role,paint,{x=0,y=0,z=0,size=1,yaw=0,look=.27,t
     const step=jump*side
     body('ball',midnight,.104*side,.083+step*.045,.035+step*.115,.097,.082,.138,-.08*side,-.16+step*.45)
     body('ball',white,.104*side,.055+step*.045,.048+step*.115,.099,.046,.143,0,step*.45)
-    const angle=.42+breath*3+jump*1.18+(wave&&side===1?wave*(1.72+.32*sin(t*18)):happy?.95:0)
+    const angle=throwArm*side>0?.42+throwArm*side*2.3:
+      .42+breath*3+jump*1.18+(wave&&side===1?wave*(1.72+.32*sin(t*18)):happy?.95:0)
     const sx=.147,sy=.367+nod*.5
     body('ball',coat,side*(sx+.079*sin(angle)),sy-.079*cos(angle),0,.078,.122,.092,side*angle)
     body('ball',fur,side*(sx+.195*sin(angle)),sy-.195*cos(angle),.036,.075,.073,.079)

@@ -28,7 +28,10 @@ const ruleLogFrame = z.strictObject({
 })
 const NAN_LOG_PREFIX = 'NAN_LOG '
 const MAX_STDERR_RAW = 4096
+const MAX_STDERR_PROCESS_BYTES = 64 * 1024
+const MAX_NAN_LOG_LINE = 4096
 const MAX_RULE_LOGS_PER_CALL = 8
+const MAX_NAN_LOG_ATTEMPTS_PER_CALL = 16
 const MAX_STREAM_LOGS_PER_MIN = 30
 
 function bounded(value, depth = 0) {
@@ -79,14 +82,39 @@ function decode(data, req) {
 
 function createStderrCollector({ logger, getContext, allowStreamSlot } = {}) {
   let lineBuf = ''
+  let processedBytes = 0
   let rawBytes = 0
   let rawText = ''
   let callCount = 0
+  let callAttempts = 0
   let callDropped = false
 
+  function markDropped(ctx, msg = '规则日志超出频率上限，已折叠') {
+    if (callDropped) return
+    callDropped = true
+    logger?.warn('rule', 'rule_log_dropped', {
+      scope: 'game',
+      gameId: ctx.gameId,
+      version: ctx.version,
+      matchId: ctx.matchId,
+      op: ctx.op,
+      code: 'RULE_LOG_RATE_LIMIT',
+      msg,
+    })
+  }
+
   function emitStructured(line) {
-    if (!logger) return
+    if (!logger || callDropped) return
     const ctx = getContext?.() ?? {}
+    if (
+      line.length > MAX_NAN_LOG_LINE ||
+      callCount >= MAX_RULE_LOGS_PER_CALL ||
+      callAttempts >= MAX_NAN_LOG_ATTEMPTS_PER_CALL
+    ) {
+      markDropped(ctx)
+      return
+    }
+    callAttempts++
     let parsed
     try {
       parsed = ruleLogFrame.parse(JSON.parse(line.slice(NAN_LOG_PREFIX.length)))
@@ -94,19 +122,8 @@ function createStderrCollector({ logger, getContext, allowStreamSlot } = {}) {
       return
     }
     if (parsed.level === 'debug') return
-    if (callCount >= MAX_RULE_LOGS_PER_CALL || (allowStreamSlot && !allowStreamSlot())) {
-      if (!callDropped) {
-        callDropped = true
-        logger.warn('rule', 'rule_log_dropped', {
-          scope: 'game',
-          gameId: ctx.gameId,
-          version: ctx.version,
-          matchId: ctx.matchId,
-          op: ctx.op,
-          code: 'RULE_LOG_RATE_LIMIT',
-          msg: '规则日志超出频率上限，已折叠',
-        })
-      }
+    if (allowStreamSlot && !allowStreamSlot()) {
+      markDropped(ctx)
       return
     }
     callCount++
@@ -133,20 +150,30 @@ function createStderrCollector({ logger, getContext, allowStreamSlot } = {}) {
 
   return {
     resetCall() {
+      lineBuf = ''
+      processedBytes = 0
       callCount = 0
+      callAttempts = 0
       callDropped = false
       rawBytes = 0
       rawText = ''
     },
     push(part) {
+      if (processedBytes >= MAX_STDERR_PROCESS_BYTES) return
+      const remaining = MAX_STDERR_PROCESS_BYTES - processedBytes
+      const chunk = part.length > remaining ? part.subarray(0, remaining) : part
+      processedBytes += chunk.length
       if (lineBuf.length > 16384) lineBuf = lineBuf.slice(-4096)
-      lineBuf += part.toString('utf8')
+      lineBuf += chunk.toString('utf8')
       let idx
       while ((idx = lineBuf.indexOf('\n')) !== -1) {
         const line = lineBuf.slice(0, idx).replace(/\r$/, '')
         lineBuf = lineBuf.slice(idx + 1)
         if (line.startsWith(NAN_LOG_PREFIX)) emitStructured(line)
         else appendRaw(line)
+      }
+      if (processedBytes >= MAX_STDERR_PROCESS_BYTES && !callDropped) {
+        markDropped(getContext?.() ?? {}, '规则 stderr 输出超出单次处理上限，已停止解析')
       }
     },
     flushRaw() {

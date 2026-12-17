@@ -210,10 +210,8 @@ async function main() {
       if (cursor) delete q.since
       try {
         const result = await remoteQuery({ origin, keyPem, role, gameId, query: q })
-        if (result.entries.length) {
-          emitEntries(result.entries, format, outPath)
-          cursor = result.nextCursor
-        }
+        if (result.entries.length) emitEntries(result.entries, format, outPath)
+        if (result.nextCursor && (result.entries.length || result.hasMore)) cursor = result.nextCursor
       } catch (e) {
         console.error(`[tail] ${e.code ?? 'ERR'}: ${e.message}`)
       }

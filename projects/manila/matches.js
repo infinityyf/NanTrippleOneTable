@@ -7,11 +7,7 @@ export function start(r){
  ensure(r.people.length>=driver.min&&r.people.length<=driver.max,'COUNT','需要 3 至 5 人，可以添加电脑')
  const seats=r.people.map(p=>p.seat).sort((a,b)=>a-b)
  const bots=r.people.filter(p=>p.bot).map(p=>p.seat)
- let step=run(driver,{op:'setup',seats,bots})
- if(r.oldest&&step.state.phase==='opening'){
-   step=run(driver,{op:'act',seats,state:step.state,seat:step.state.turn,action:{type:'oldest',seat:r.oldest}})
-   if(step.error)ensure(false,step.error.code,step.error.message)
- }
+ const step=run(driver,{op:'setup',seats,bots})
  r.game={id:randomUUID(),seats,window:1,step,receipts:new Map()}
  schedule(r)
 }

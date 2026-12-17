@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { bundlePrefix } from '../../server/catalog.js'
 import { openStore } from '../../server/db.js'
 import { createLogger } from '../../server/logger.js'
 import { ensure } from '../../server/security.js'
@@ -60,7 +61,7 @@ async function healthy(id, version, bundleId) {
       if (!contract.view || !contract.action) throw Error('Contract')
       if (bundleId) {
         const url = new URL(NAN_GAME_ORIGIN)
-        url.hostname = bundleId + '.' + url.hostname
+        url.hostname = bundlePrefix(NAN_GAME_ORIGIN) + bundleId + '.' + url.hostname
         for (const file of ['/index.html', '/client.js'])
           if (!(await get(url.origin + file)).length) throw Error('Empty client')
       }

@@ -81,7 +81,7 @@ fields 只在参数校验失败时出现。客户端依据 code 分支，中文 
 
 独立发布者的 `POST /api/v1/games/sync` 使用 publisher 权限，按[更新手册](game-updates.md#开发者主动同步)签名。它不接受会话代替签名，不属于局内 SDK。自动空闲切换可能一次提交两个发布修订，收到 catalog 后始终重新读取完整状态。
 
-发现文档 updates 指向 [维护协议](game-updates.md)。GET `/api/v1/games/status` 返回可展示的在线、即将维护和维护中版本。state.games 仅列可选项。游戏页可给实时连接加 `?match=<matchId>`，收到 `{"type":"catalog","gameId":"my-game","revision":7}` 后重新拉取。revision 是该游戏的发布修订号，与房间、对局和存档修订号相互独立。宿主处理 GAME_DRAINING、RELEASE_CHANGED（409），GAME_MAINTENANCE（503），MATCH_RELEASED、GAME_OFFLINE（410）。旧局终止后清除控制权并返回房间。只有本局参赛者可在维护截止前重连。
+发现文档 updates 指向 [维护协议](game-updates.md)。GET `/api/v1/games/status` 返回可展示的在线、即将维护和维护中版本。state.games 仅列可选项。已公开签名封面的条目可带 cover 字段，为该版本 WebP 的 64 位小写十六进制 SHA-256，缺失时可使用同版目录信息。游戏页可给实时连接加 `?match=<matchId>`，收到 `{"type":"catalog","gameId":"my-game","revision":7}` 后重新拉取。revision 是该游戏的发布修订号，与房间、对局和存档修订号相互独立。宿主处理 GAME_DRAINING、RELEASE_CHANGED（409），GAME_MAINTENANCE（503），MATCH_RELEASED、GAME_OFFLINE（410）。旧局终止后清除控制权并返回房间。只有本局参赛者可在维护截止前重连。
 
 ## 4　实时通知与断开
 
@@ -89,7 +89,8 @@ fields 只在参数校验失败时出现。客户端依据 code 分支，中文 
 
 新版宿主请求 WebSocket 子协议 `nan.live.v2`。只有收到 `{"type":"sync","push":1}` 后才启用下列扩展。旧宿主和旧版游戏 SDK 保留原接口。
 
-- 大厅继续拉取 state，并行获取目录。带 match 的游戏连接可发 `{type:"watch",controller,push:1}`，控制编号由宿主根据当前标签页填写，观众使用 null。成功订阅后，所有类型的游戏直接收到本人的 `{type:"snapshot",view}`。每次发送重新验证会话、房间归属、席位和控制权，私密动作只通知操作者，未获得私密投影的观众只能收到公开局面。普通操作继续走 matches/act，SDK 和 HTTP 回执格式不变。
+- 大厅继续拉取 state，并行获取目录。v2 大厅连接收到 `{type:"counts",gameCounts}` 时只替换整份公开统计。访客通过原有定时刷新更新。
+- 带 match 的游戏连接可发 `{type:"watch",controller,push:1}`，控制编号由宿主根据当前标签页填写，观众使用 null。成功订阅后，所有类型的游戏直接收到本人的 `{type:"snapshot",view}`。每次发送重新验证会话、房间归属、席位和控制权，私密动作只通知操作者，未获得私密投影的观众只能收到公开局面。普通操作继续走 matches/act，SDK 和 HTTP 回执格式不变。
 - 订阅失败、房间释放或权限变化时，可收到 `{type:"sync",recover:true}`，宿主通过 HTTP 重新判断房间和对局状态。动作成功后未订阅则直接拉取，已订阅时给推送 350 毫秒的补达时间。迟到的 HTTP 响应不能覆盖已推送的相同窗口私密状态或控制权。网络重试不自动重发游戏动作。
 - 浏览器会在空闲时发送 `{type:"ping",seq}`，服务端回同序号的 pong。流量持续时约每 15 秒更新一次往返估计。探测不改变房间活动时间。连接超过 8 秒没有初始消息，或探测后仍收不到任何消息超过宽限期，客户端会重建连接。对局宽限期根据往返估计调整为 1.8 到 6 秒。实时输入确认超时为 800 到 2500 毫秒。此期限仅用于发现未确认动作，没有额外的发送等待。
 - 协商压缩时，大于等于 1024 字节的消息独立压缩，双向均禁用跨消息字典。实时输入回执先于新一帧投影发送。发送队列积压超过 32 KiB 时跳过可被下一帧替换的中间帧，超过 256 KiB 时断开慢连接并重新同步。每个时钟在待执行集合里最多一项。
@@ -137,6 +138,13 @@ SDK 额外可能报告 NETWORK 或 TIMEOUT。收到超时无法推断服务端�
 ## 独立语音通道
 
 详见[语音协议](voice.md)。语音不进 live 和动作回执。声明语音的活动局拒绝 rooms/chat，返回 403 GAME_CHAT_ONLY，结束后恢复。SDK v1 保持兼容。
+
+## 在线状态与大厅统计
+
+- 登录后调用 `POST account/presence`，请求体为 `{"presence":"online"}` 或 `{"presence":"offline"}`。默认在线，设置立即保存并在所有设备生效。仅本人可读 `state.me.presence`。迁移 013 新增离线偏好表和好友查询索引，无须修改旧账号。
+- `me.online`、已确认好友、房间成员与 `matches/people` 的 `online` 同时要求账号选择在线并持有实时连接。暂离留座在原房成员中仍为离线。选择离线不会断开连接、转让房主、续期或放弃控制权。实际同桌的成员名单、聊天和行动仍然可见。
+- 仅当本人在线且在当前有效房间入座参赛时，自己和已确认的好友可在 `state.me` 或 `state.friends[]` 看到 `playing`，内容仅含游戏的 `id` 和 `name`。未确认好友、离线、等待、旁观、暂离原局和已结束的对局均不提供此字段。状态变更时通过原有大厅刷新通知重读。游戏 SDK 和局内投影保持不变。
+- `state.gameCounts` 对访客和登录用户返回相同的汇总，每项包含 `id`、`rooms`、`players`，没有房间的游戏按零展示。统计已选该游戏且未关闭、未过期的房间，含等待开局的房间。人数按当前房间的真人座位计算，含选择离线或断线后仍在座的玩家，不含旁观、机器人和暂离留座。统计不包含账号、房号和局号。
 
 ## 同桌、头像与时长
 

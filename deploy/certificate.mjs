@@ -27,13 +27,17 @@ function reload() {
   exec('/usr/sbin/nginx', '-t')
   exec('/usr/bin/systemctl', 'reload', 'nginx')
 }
+// Installed independently from the runtime. Match server/catalog.js, preserving
+// old certificate lineages and vhosts for already loaded clients.
+const prefix = /(?:^|\.)(?:nip|sslip)\.io$/.test(domain) ? 'b-' : ''
 function configure(id) {
-  const name = 'nan-table-auto-' + id
+  const label = prefix + id
+  const name = 'nan-table-auto-' + label
   const path = '/etc/nginx/conf.d/zz-' + name + '.conf'
-  const host = id + '.' + domain
+  const host = label + '.' + domain
   const serverName = '~^' + host.replaceAll('.', '\\.') + '$'
   const cert = '/etc/letsencrypt/live/' + name
-  const stamp = '/var/lib/nan-table-delivery/' + id
+  const stamp = '/var/lib/nan-table-delivery/' + label
   if (existsSync(stamp) && Date.now() - statSync(stamp).mtimeMs < 3600000) return
   writeFileSync(stamp, '')
   const webroot = '/var/www/nan-table-challenge'

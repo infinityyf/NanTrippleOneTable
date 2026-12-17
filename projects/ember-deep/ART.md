@@ -13,3 +13,8 @@
 1774 × 887，181430 字节。SHA-256 为 `17e23cc6162ee3b73461caf9e90e6529d95c9797507834aba4a575f546926d7b`。
 
 > Use case: illustration-story. Create a wide panoramic 2:1 environment art backdrop for a beautifully hand illustrated original dwarven mining board game. This is a playable board background. A vast very dark deep muted petrol blue mine cavern with subtle layers of natural smoky gradients in the center. The central 74% width and 84% height area must be mostly EMPTY low contrast dark shadowy blue teal negative space, like looking into the abyss. ALL detail, structures and lights confined to extreme margins of this panoramic image. A framing vignette. At far left: cropped timber scaffold, a rope and a warm, golden hanging oil lantern on a beam, faded blue quartz and a wooden mine cart on rails below in bottom left. At far right: jagged dark teal rocks with a cluster of bright glowing amber crystals sticking into view, mine scaffolding with tiny warm lights and chain far right behind. Tight to the lower edge: glints of a mining railway along the rocks, scattered stones, sparks of golden dust. Along top edge some silhouetted stalactites. Rich layered atmosphere. Very professional handpainted fantasy adventure book illustration, gouache brush textures, woodcut ink strokes, painterly and tactile, strong silhouettes. No characters, no people, no writing, no frame lines, no UI, no boxes or grids. Do not place any light in the middle of the image.
+
+
+## 1.0.1 牌图传输
+
+在本机 Chrome 中按编号解码上述 36 份原件，以 Canvas 2D 的 high 采样等比例缩至 224 × 348，编码为质量 0.82 的静态 WebP，随游戏提交。原件、牌号、方向、图案及使用范围不变。牌桌按可见牌请求小图，查看单牌详情时请求原图。

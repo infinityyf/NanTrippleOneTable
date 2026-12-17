@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'preact/hooks'
-import { call } from './api.js'
+import { call, fetchData } from './api.js'
 export function Icon({ i, size = 20 }) {
   return (
     <svg width={size} height={size} aria-hidden="true">
@@ -344,8 +344,9 @@ export function useTable(matchId, enabled) {
     const rows = players.length ? players : await reload()
     const p = rows.find((x) => x.seat === seat)
     if (!p?.portrait) return null
-    const response = await fetch('/avatars/' + p.portrait + '.png', { signal: AbortSignal.timeout(6000) })
-    return response.ok ? response.arrayBuffer() : null
+    return fetchData('/avatars/' + p.portrait + '.png', (response) =>
+      response.ok ? response.arrayBuffer() : null,
+    )
   }
   const selected = players.find((p) => p.seat === panel)
   const button = (

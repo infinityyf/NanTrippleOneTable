@@ -1,4 +1,15 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs'
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  statSync,
+  unlinkSync,
+} from 'node:fs'
 import { join, resolve } from 'node:path'
 
 export const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 }
@@ -18,8 +29,8 @@ export function cleanText(value, max = 300, allowNewlines = false) {
   text = allowNewlines
     ? text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ')
     : text.replace(/[\x00-\x1f\x7f]/g, ' ')
-  if (text.length > max) return text.slice(0, max) + '…'
-  return text
+  if (text.length <= max) return text
+  return max <= 1 ? text.slice(0, max) : text.slice(0, max - 1) + '…'
 }
 
 function sanitizeValue(value, depth = 0) {
@@ -171,9 +182,52 @@ function matchesEntry(entry, filters, cursor, order) {
   return true
 }
 
+function parseLineCursor(line) {
+  if (!line) return null
+  try {
+    const parsed = JSON.parse(line)
+    if (Number.isSafeInteger(parsed?.ts) && typeof parsed?.id === 'string')
+      return { ts: parsed.ts, id: parsed.id }
+  } catch {
+    /* ignore partial or malformed line */
+  }
+  return null
+}
+
+function fileBounds(filePath, size) {
+  if (!size) return null
+  const fd = openSync(filePath, 'r')
+  try {
+    const headLen = Math.min(size, 8192)
+    const headBuf = Buffer.allocUnsafe(headLen)
+    readSync(fd, headBuf, 0, headLen, 0)
+    let first = null
+    for (const line of headBuf.toString('utf8').split('\n')) {
+      first = parseLineCursor(line)
+      if (first) break
+    }
+    const tailLen = Math.min(size, 8192)
+    const tailPos = Math.max(0, size - tailLen)
+    const tailBuf = tailPos === 0 ? headBuf.subarray(0, headLen) : Buffer.allocUnsafe(tailLen)
+    if (tailPos > 0) readSync(fd, tailBuf, 0, tailLen, tailPos)
+    const tailLines = tailBuf.toString('utf8').split('\n')
+    let last = null
+    for (let i = tailLines.length - 1; i >= 0; i--) {
+      last = parseLineCursor(tailLines[i])
+      if (last) break
+    }
+    if (!first && !last) return null
+    return { first: first ?? last, last: last ?? first }
+  } finally {
+    closeSync(fd)
+  }
+}
+
 export function queryLogDir(dir, options = {}, memoryEntries = null) {
   const order = options.order === 'asc' ? 'asc' : 'desc'
   const limit = Math.max(1, Math.min(200, Number(options.limit) || 50))
+  const maxScanBytes = Number.isSafeInteger(options.maxScanBytes) && options.maxScanBytes > 0 ? options.maxScanBytes : MAX_SCAN_BYTES
+  const maxScanLines = Number.isSafeInteger(options.maxScanLines) && options.maxScanLines > 0 ? options.maxScanLines : MAX_SCAN_LINES
   const cursor = decodeCursor(options.cursor)
   const filters = {
     source: options.source || undefined,
@@ -193,6 +247,7 @@ export function queryLogDir(dir, options = {}, memoryEntries = null) {
   const stripOpsFields = Boolean(options.stripOpsFields)
   const matched = []
   let truncated = false
+  let scanBoundary = null
 
   if (!dir) {
     const sourceList = memoryEntries ?? []
@@ -200,8 +255,17 @@ export function queryLogDir(dir, options = {}, memoryEntries = null) {
       if (matchesEntry(entry, filters, cursor, order)) matched.push(entry)
     }
   } else {
-    const minDay = filters.since !== undefined ? dayOf(filters.since - 86400000) : null
-    const maxDay = filters.until !== undefined ? dayOf(filters.until + 86400000) : null
+    let minDay = filters.since !== undefined ? dayOf(filters.since - 86400000) : null
+    let maxDay = filters.until !== undefined ? dayOf(filters.until + 86400000) : null
+    if (cursor) {
+      if (order === 'desc') {
+        const cursorMax = dayOf(cursor.ts + 86400000)
+        maxDay = maxDay && maxDay < cursorMax ? maxDay : cursorMax
+      } else {
+        const cursorMin = dayOf(cursor.ts - 86400000)
+        minDay = minDay && minDay > cursorMin ? minDay : cursorMin
+      }
+    }
     const files = listFiles(dir, filters.source)
       .filter((f) => (!minDay || f.date >= minDay) && (!maxDay || f.date <= maxDay))
       .sort((a, b) => {
@@ -211,10 +275,17 @@ export function queryLogDir(dir, options = {}, memoryEntries = null) {
     let scannedBytes = 0
     let scannedLines = 0
     for (const file of files) {
-      let text
+      let st, text
       try {
-        const st = statSync(file.path)
-        if (scannedBytes + st.size > MAX_SCAN_BYTES && scannedBytes > 0) {
+        st = statSync(file.path)
+        if (cursor) {
+          const bounds = fileBounds(file.path, st.size)
+          if (bounds) {
+            if (order === 'desc' && compareEntries(bounds.first, cursor) >= 0) continue
+            if (order === 'asc' && compareEntries(bounds.last, cursor) <= 0) continue
+          }
+        }
+        if (scannedBytes + st.size > maxScanBytes && scannedBytes > 0) {
           truncated = true
           break
         }
@@ -227,17 +298,27 @@ export function queryLogDir(dir, options = {}, memoryEntries = null) {
       if (order === 'desc') lines.reverse()
       for (const line of lines) {
         if (!line) continue
-        if (++scannedLines > MAX_SCAN_LINES) {
-          truncated = true
-          break
-        }
         let entry
         try {
           entry = JSON.parse(line)
         } catch {
           continue
         }
-        if (matchesEntry(entry, filters, cursor, order)) matched.push(entry)
+        if (cursor) {
+          const cmp = compareEntries(entry, cursor)
+          if (order === 'desc' ? cmp >= 0 : cmp <= 0) continue
+        }
+        if (++scannedLines > maxScanLines) {
+          truncated = true
+          break
+        }
+        if (
+          !scanBoundary ||
+          (order === 'desc' ? compareEntries(entry, scanBoundary) < 0 : compareEntries(entry, scanBoundary) > 0)
+        ) {
+          scanBoundary = entry
+        }
+        if (matchesEntry(entry, filters, null, order)) matched.push(entry)
       }
       if (truncated) break
     }
@@ -246,7 +327,10 @@ export function queryLogDir(dir, options = {}, memoryEntries = null) {
   matched.sort((a, b) => (order === 'desc' ? -compareEntries(a, b) : compareEntries(a, b)))
   const hasMore = matched.length > limit || truncated
   const page = matched.slice(0, limit).map((e) => projectEntry(e, { stripOpsFields }))
-  const nextCursor = page.length ? encodeCursor(page[page.length - 1]) : null
+  let nextCursor = null
+  if (matched.length > limit) nextCursor = encodeCursor(page[page.length - 1])
+  else if (truncated && scanBoundary) nextCursor = encodeCursor(scanBoundary)
+  else if (page.length) nextCursor = encodeCursor(page[page.length - 1])
   return { entries: page, nextCursor, hasMore, truncated }
 }
 

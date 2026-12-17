@@ -1,0 +1,7 @@
+{
+  "name": "nan-platform-feishu-deploy",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.23.2" },
+  "dependencies": { "@larksuiteoapi/node-sdk": "1.78.0" }
+}

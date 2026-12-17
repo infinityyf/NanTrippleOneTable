@@ -11,7 +11,7 @@ export const berthHelp=`<h2>泊位怎么选</h2>
 <p>派人时先付钱，结算时达到列出的船数才能领钱。例如有 2 艘到港，「至少 1 艘」和「至少 2 艘」都达标。</p>
 <p><b>例如，选「码头 · ${thresholds[1]}」</b></p>
 <p>先付 ${berthFee[1]} 金。若有 2 艘或 3 艘到港，领 ${moorage[1]} 金，扣掉费用净赚 ${moorage[1]-berthFee[1]} 金。若只有 0 艘或 1 艘到港，领不到钱，亏 ${berthFee[1]} 金。</p>
-<p>每个位置限一名帮手。显示玩家名字的泊位已经有人，点开可以看详情。</p>`
+<p>每个位置限一名帮手。船到港后，从左到右依次锁定码头位。比如第 2 掷已有两艘到港，最后一圈只能选码头的「全部 3 艘」。先前派去的帮手仍照常领钱。</p>`
 
 export function berthInfo(s,key,offer){
  const j=positions.find(p=>p.key===key)

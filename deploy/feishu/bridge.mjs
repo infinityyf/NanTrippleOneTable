@@ -1,0 +1,175 @@
+import { setTimeout as wait } from 'node:timers/promises'
+import { candidate, dispatch, finished, check } from './github.mjs'
+import { isUser, panel, management, notice } from './chat.mjs'
+
+const info = (content, type = 'info') => ({ toast: { type, content } })
+const deny = () => info('未授权、卡片过期或请求已处理。', 'error')
+const minute = 60000
+
+export function bridge({ config, state, chat, api, pause = wait, report = () => {} }) {
+  const { app, owner, group, live } = config
+  const send = (title, body, id, color) => chat.send(group, notice(title, body, id, color))
+  const sendPrivate = (id, body) => chat.send(id, notice('部署助手', body))
+  const board = (target) => (live ? 'live/' : 'test/') + target.pin
+  let polling = false
+  async function poll() {
+    if (polling) return
+    polling = true
+    try {
+      state.clean()
+      const target = await candidate(api)
+      if (
+        !target ||
+        state.flag('done') === target.pin ||
+        (state.flag('panel') === board(target) &&
+          state.get(
+            'SELECT 1 FROM cards WHERE message=? AND expires>?',
+            state.flag('last') || '',
+            Date.now(),
+          ))
+      )
+        return
+      const members = await chat.members(group)
+      check(members.has(owner), 'owner')
+      const choices = {}
+      const sent = await chat.send(group, panel(target, live, choices))
+      check(sent.chat === group)
+      state.remember(sent, { choices, target, live }, 7 * 86400000)
+      state.set('panel', board(target))
+      state.set('last', sent.message)
+    } finally {
+      polling = false
+    }
+  }
+
+  // Only the pinned owner receives the management controls, in a private conversation.
+  async function manage(who, choice, event) {
+    check(who === owner)
+    const members = await chat.members(group)
+    check(members.has(owner))
+    if (choice.mode === 'manage') {
+      const users = [...members]
+      const session = event.event_id
+      state.set('admin', session)
+      for (let i = 0; i < users.length; i += 8) {
+        const choices = {}
+        const sent = await chat.send(
+          owner,
+          management(users.slice(i, i + 8), (id) => state.allowed(id), choices),
+        )
+        check(sent.chat !== group)
+        state.remember(sent, { choices, session }, 10 * minute)
+      }
+      return
+    }
+    check(state.flag('admin') === choice.session && members.has(choice.id))
+    state.set('admin', '')
+    state.set('access/' + choice.id, event.event_id)
+    state.allow(choice.id, choice.mode === 'grant')
+    state.record(who, choice.mode, choice.id)
+    await sendPrivate(
+      owner,
+      (choice.mode === 'grant' ? '已授权' : '已移除') +
+        ' · ' +
+        choice.id.slice(-8) +
+        '。要继续修改，请重新打开管理名单。',
+    )
+  }
+
+  async function verify(who, target, revision) {
+    check((await candidate(api))?.pin === target.pin, 'stale')
+    const members = await chat.members(group)
+    check(
+      members.has(who) &&
+        members.has(owner) &&
+        state.allowed(who) &&
+        (state.flag('access/' + who) || '') === revision,
+      'revoked',
+    )
+    check(state.flag('panel') === board(target) && state.flag('done') !== target.pin, 'stale')
+  }
+
+  async function launch(who, mode, target) {
+    const label = '构建 ' + target.build + ' · ' + mode + ' · 操作人尾号 ' + who.slice(-8)
+    const revision = state.flag('access/' + who) || ''
+    let unknown = false,
+      run,
+      phase = '检查'
+    try {
+      if (!live) {
+        await verify(who, target, revision)
+        await send('演练通过', label + '。未调用部署工作流。', target.build, 'blue')
+        return
+      }
+      for (const step of ['preview', mode]) {
+        phase = step
+        await verify(who, target, revision)
+        state.record(who, 'dispatch/' + step, target.pin)
+        // Persist the lock before a side effect. Never retry a POST after timeout or restart.
+        unknown = true
+        run = await dispatch(api, target, step)
+        state.record(who, 'run/' + step, run)
+        if (step === 'preview') await send('正在预检', label + '。预检通过后再次校验权限。', run, 'blue')
+        let status = 'pending'
+        const deadline = Date.now() + 10 * minute
+        while (status === 'pending' && Date.now() < deadline) {
+          await pause(5000)
+          status = await finished(api, target, step, run)
+        }
+        check(status !== 'pending', 'timeout')
+        unknown = false
+        if (status !== 'success') {
+          await send(
+            step === 'preview' ? '预检未通过' : '部署未通过',
+            label + '。请查看工作流记录。',
+            run,
+            'red',
+          )
+          return
+        }
+      }
+      state.set('done', target.pin)
+      state.record(who, 'confirmed/' + mode, target.pin)
+      // The existing read-only notifier reports the final host result to the group.
+    } catch (e) {
+      report(e)
+      state.record(who, unknown ? 'check-required' : 'stopped', phase)
+      const why = unknown
+        ? '工作流结果待核对，已暂停新部署。请管理员核实后解锁。'
+        : '构建、权限或服务状态已变化，未继续部署。'
+      await send(unknown ? '需要人工核对' : '部署已停止', label + '。' + why, run || target.build, 'orange')
+    } finally {
+      if (!unknown) state.release(target.pin)
+    }
+  }
+
+  // The WS client authenticates the channel. Resolve opaque keys only against the actual
+  // Feishu chat and message returned by the send API. Payloads never supply a build or user.
+  function handle(event) {
+    const who = event.operator?.open_id
+    if (event.app_id !== app || !isUser(who) || event.action?.tag !== 'button') return deny()
+    const entry = state.accept(event)
+    if (!entry) return deny()
+    const { choice, target, session } = entry
+    const { mode } = choice
+    const shared = event.context.open_chat_id === group
+    if (mode === 'manage' || mode === 'grant' || mode === 'remove') {
+      if (who !== owner || (mode === 'manage') !== shared) return deny()
+      if (mode !== 'manage' && (!session || session !== state.flag('admin'))) return deny()
+      return { ...info('请查看部署助手私聊。'), task: manage(who, { ...choice, session }, event) }
+    }
+    if (
+      !shared ||
+      !target ||
+      entry.live !== live ||
+      !['idle', 'reconnect'].includes(mode) ||
+      state.flag('last') !== event.context.open_message_id ||
+      !state.allowed(who) ||
+      state.flag('done') === target.pin
+    )
+      return deny()
+    if (!state.lock(target.pin)) return info('已有部署正在处理或等待核对。', 'warning')
+    return { ...info('正在核实成员身份和构建。'), task: launch(who, mode, target) }
+  }
+  return { poll, handle }
+}

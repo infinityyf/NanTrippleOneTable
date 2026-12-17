@@ -29,7 +29,7 @@ function canonical(data) {
   return data
 }
 
-export function startMatch({ db, room, now, compute }) {
+export function startMatch({ db, room, now, compute, notify }) {
   ensure(room.game, 'NO_GAME', '请先选择游戏')
   const game = release(db, room.game, room.version, true)
   const players = db.all(
@@ -60,7 +60,10 @@ export function startMatch({ db, room, now, compute }) {
     now,
   )
   if (game.voice) db.run('INSERT INTO room_voice VALUES(?,?,?)', room.id, id, routing(seats, voice))
-  for (const p of players) db.run('INSERT INTO participants(match,uid,seat) VALUES(?,?,?)', id, p.uid, p.seat)
+  for (const p of players) {
+    db.run('INSERT INTO participants(match,uid,seat) VALUES(?,?,?)', id, p.uid, p.seat)
+    notify?.playing?.(p.uid)
+  }
   for (const seat of bots) db.run('INSERT INTO match_bots(match,seat) VALUES(?,?)', id, seat)
   if (bots.length) wakeBots(db, id, now)
   return { matchId: id }
@@ -73,7 +76,10 @@ export function finish(db, m, reason, now, notify) {
   )
   db.run('UPDATE rooms SET updated=max(updated+1,?),presence_due=0 WHERE id=?', now, m.room)
   if (!notify) return
-  for (const { uid } of db.all('SELECT uid FROM participants WHERE match=?', m.id)) notify.user(uid)
+  for (const { uid } of db.all('SELECT uid FROM participants WHERE match=?', m.id)) {
+    notify.user(uid)
+    notify.playing?.(uid)
+  }
   const next = db.one('SELECT uid FROM members WHERE room=? ORDER BY joined,uid LIMIT 1', m.room)
   if (!next) closeRoom(db, m.room, now, notify)
   else db.run('UPDATE rooms SET host=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM members WHERE room=? AND uid=rooms.host)',

@@ -35,7 +35,13 @@ export const board=[
 ]
 export const START=board.findIndex(x=>x.kind==='start')
 export const JAIL=board.findIndex(x=>x.kind==='jail')
-export const settings={initial:1500,salary:200,houses:32,hotels:12,openBid:10,bail:50}
+export const settings={initial:1500,salary:200,houses:32,hotels:12,openBid:10,bail:50,throwRent:100}
+export const throwItems={tomato:'西红柿',grenade:'手雷',poop:'便便'}
+export function canThrow(s,seat){
+  const bill=s.paidRent
+  return !!bill&&s.phase==='end'&&s.turn===seat&&bill.from===seat&&bill.to!==seat&&
+    bill.amount>=settings.throwRent&&canOperate(s,seat)&&canOperate(s,bill.to)
+}
 export const groups=districts.map((_,g)=>board.flatMap((b,i)=>b.g===g?[i]:[]))
 export const railRents=[30,75,165]
 function price(b){
@@ -118,7 +124,8 @@ export function canOperate(s,seat){
   return !!p&&!p.out&&p.jail===null
 }
 const managementWindow=(s,seat)=>['roll','end','purchase'].includes(s.phase)||s.phase==='debt'&&s.debt.debtor===seat
-export const canOffer=(s,seat)=>managementWindow(s,seat)&&canOperate(s,seat)&&
+// Debt can make a different seat the active decision maker without passing the turn.
+export const canOffer=(s,seat)=>s.turn===seat&&managementWindow(s,seat)&&canOperate(s,seat)&&
   s.players.some(p=>p.seat!==seat&&canOperate(s,p.seat))
 export const passName=i=>'出狱卡 '+(cards.findIndex(c=>c.pass)===i?'Ⅰ':'Ⅱ')
 export const titles=(s,seat)=>s.lands.flatMap((l,i)=>l.owner===seat?[i]:[])

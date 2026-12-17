@@ -17,7 +17,7 @@ export function animate(el,frames,ms=500,delay=0){
   return el.animate(frames,{duration:ms,easing:curve,delay})
 }
 let audio,master,noise,muted=true
-export function audioSwitch(){
+export function audioSwitch(welcome=true){
   if(!window.AudioContext)return true
   if(!audio){
     audio=new AudioContext()
@@ -29,7 +29,7 @@ export function audioSwitch(){
   }
   muted=!muted
   master.gain.setValueAtTime(muted?0:.64,audio.currentTime)
-  if(!muted){audio.resume().catch(()=>{});cue('welcome')}
+  if(!muted){audio.resume().catch(()=>{});if(welcome)cue('welcome')}
   return muted
 }
 function tone(f,end,duration,delay,level=.105,wave='sine'){
@@ -59,6 +59,42 @@ const chords={welcome:[523,659,784,1047],land:[660,988,1318],buy:[880,1175,1760]
   turn:[523,784],card:[587,880,1318],sad:[392,330,261],win:[523,659,784,1047,1318,1568],trade:[740,988,1175],gain:[1175,1568]}
 export function cue(kind,k=0){
   if(muted)return
+  if(kind==='throw'){
+    tone(410,3700,.32,0,.24,'noise')
+    tone(510,1070,.24,.03,.08,'triangle')
+    tone(1070,280,.38,.24,.06)
+  }
+  if(kind==='tomato'){
+    tone(1700,230,.29,0,.42,'noise')
+    tone(390,78,.17,0,.25,'triangle')
+    for(let i=0;i<5;i++)tone(280+i*73,730+i*90,.11,.045+i*.042,.09)
+  }
+  if(kind==='grenade'){
+    tone(4600,340,.27,0,.46,'noise')
+    tone(178,38,.58,0,.32,'triangle')
+    tone(280,75,.35,.095,.47,'noise')
+    for(let i=0;i<4;i++)tone(950+i*312,780+i*238,.32,.21+i*.074,.08)
+  }
+  if(kind==='poop'){
+    tone(220,54,.22,0,.23,'triangle')
+    for(let i=0;i<9;i++)tone(134-i*6,80-i*4,.11,i*.042,.16,'sawtooth')
+    tone(290,510,.12,.43,.085)
+  }
+  if(kind==='siren'){
+    for(const f of [1,2]){
+      tone(620*f,970*f,.29,0,.115/f)
+      tone(970*f,620*f,.29,.25,.115/f)
+    }
+  }
+  if(kind==='engine'){
+    tone(68,158,.82,0,.125,'triangle')
+    tone(270,880,.36,0,.18,'noise')
+  }
+  if(kind==='door'){
+    tone(1900,430,.09,0,.25,'noise')
+    tone(175,56,.21,.15,.25,'triangle')
+    tone(660,140,.18,.15,.31,'noise')
+  }
   if(kind==='tap')tone(540,895,.084,0,.06)
   if(kind==='hop'){
     const f=[392,440,523,587,659,784][k%6]

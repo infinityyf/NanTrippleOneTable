@@ -120,7 +120,26 @@ export function cat(c, t, id, walking = false, face = 1, fx = '') {
   catHead(c, color, t, id, fx)
   c.restore()
 }
+// The head has four discrete looks. Keep the tail, hands and stride at display rate.
+const heads = new Map()
 function catHead(c, color, t, id, fx) {
+  const blink = (Math.floor(t / 85) + id * 11) % 41 === 0
+  const key = id * 5 + (fx === 'fallen' ? 4 : (fx === 'pulse' ? 2 : 0) + Number(blink))
+  let tile = heads.get(key)
+  if (!tile) {
+    tile = document.createElement('canvas')
+    tile.width = 180
+    tile.height = 162
+    const pen = tile.getContext('2d')
+    pen.scale(3, 3)
+    pen.translate(31, 75)
+    pen.lineCap = pen.lineJoin = 'round'
+    paintHead(pen, color, blink, fx)
+    heads.set(key, tile)
+  }
+  c.drawImage(tile, -31, -75, 60, 54)
+}
+function paintHead(c, color, blink, fx) {
   for (const d of [-1, 1]) {
     c.save()
     c.scale(d, 1)
@@ -171,7 +190,6 @@ function catHead(c, color, t, id, fx) {
         )
     }
   } else {
-    const blink = (Math.floor(t / 85) + id * 11) % 41 === 0
     for (const x of [-8, 10]) {
       const eyes = fx === 'pulse' ? red : cyan
       glow(c, x, -42, 10, eyes)
@@ -808,7 +826,7 @@ let deck,
 export function draw(canvas, v, id, names, t, actors) {
   const w = innerWidth,
     h = innerHeight,
-    scale = Math.min(2, devicePixelRatio || 1)
+    scale = Math.min(2, devicePixelRatio || 1, Math.max(1, Math.sqrt(3_200_000 / (w * h))))
   if (canvas.width !== Math.round(w * scale) || canvas.height !== Math.round(h * scale)) {
     canvas.width = Math.round(w * scale)
     canvas.height = Math.round(h * scale)
@@ -827,11 +845,16 @@ export function draw(canvas, v, id, names, t, actors) {
   c.fillRect(0, 0, w, h)
   const k = Math.max(0.63, Math.min(w / 1080, h / 680, 1.45))
   glow(c, w * 0.15, h * 0.8, w * 0.6, m.tint)
+  c.beginPath()
   for (let i = 0; i < 220; i++) {
     const x = (((i * 827 - w - self.x * 0.08) % w) + w) % w,
       y = (((i * i * 127 - self.y * 0.08) % h) + h) % h
-    orb(c, x, y, i % 13 ? 1 : 1.7, '#d0f2ff94')
+    const radius = i % 13 ? 1 : 1.7
+    c.moveTo(x + radius, y)
+    c.arc(x, y, radius, 0, tau)
   }
+  c.fillStyle = '#d0f2ff94'
+  c.fill()
   c.save()
   c.translate(w / 2, h / 2 + 10)
   c.scale(k, k)

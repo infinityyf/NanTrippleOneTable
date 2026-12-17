@@ -56,7 +56,9 @@ async function install(version) {
 const v1 = await install('1.0.0'),
   v2 = await install('1.1.0')
 const req = []
+const scripts = []
 const track = ({ request }) => {
+  if (request.url === '/client.js') scripts.push(request.headers.host)
   if (request.url.startsWith('/assets/')) req.push(request.url.split('/').at(-1))
 }
 const log = channel('http.server.request.start')
@@ -100,6 +102,7 @@ try {
   assert.deepEqual(await go('/v1'), { startup: [], more: [] })
   assert.deepEqual(await go('/v2'), { startup: [], more: [v2.changed] })
   assert.deepEqual(await go('/v1'), { startup: [], more: [] })
+  assert.deepEqual(scripts, [new URL(v1.src).host, new URL(v2.src).host])
 } finally {
   log.unsubscribe(track)
   await browser.close()

@@ -1,4 +1,4 @@
-import { gzipSync } from 'node:zlib'
+import { gzip, gzipSync } from 'node:zlib'
 import { hash, uid } from './security.js'
 import { advance } from './operations.js'
 import { publisherRequest } from './sync.js'
@@ -14,9 +14,9 @@ import { ZodError } from 'zod'
 import { root, openStore } from './db.js'
 import { api } from './schema.js'
 import { signIn, ensure, Problem, principal, sessionKey, duration } from './security.js'
-import { dispatch, sweep } from './lobby.js'
+import { dispatch, gameCounts, onlineGames, sweep } from './lobby.js'
 import { SWEEP_MS } from './rooms.js'
-import { templates } from './catalog.js'
+import { bundlePrefix, templates } from './catalog.js'
 import { createRuntime } from './runtime.js'
 import { realtime } from './realtime.js'
 import { voiceRelay } from './voice.js'
@@ -51,6 +51,52 @@ function publicAssets(){
    files.set(path,{bytes,gzip:gzipSync(bytes),type:mime[name.split('.').pop()]})
  }
  return {files,html}
+}
+// Start only the first row while the client is loading. Never preload game art on /play.
+function lobbyDocument(db, html) {
+  const hints = onlineGames(db, 3).map(({ id, cover }, index) => {
+    if (!cover || !/^[a-z][a-z0-9-]{1,39}$/.test(id) || !/^[a-f0-9]{64}$/.test(cover)) return ''
+    const media = index ? ' media="(min-width: 741px)"' : ''
+    return '<link rel="preload" as="image" fetchpriority="low" href="/game-covers/' + id + '/' + cover + '.webp"' + media + '>'
+  })
+  return html.replace('</head>', hints.join('') + '</head>')
+}
+function wantsGzip(req) {
+  const items = (req.headers['accept-encoding'] ?? '').toLowerCase().split(',').map((s) => s.trim())
+  const item = items.find((s) => /^gzip(?:\s*;|$)/.test(s)) ?? items.find((s) => /^\*(?:\s*;|$)/.test(s))
+  if (!item) return false
+  const weight = item.match(/;\s*q\s*=\s*([\d.]+)/)
+  return !weight || Number(weight[1]) > 0
+}
+
+// Check exposure and maintenance before serving even cached representations.
+// Compression runs off the main thread, with a bounded cache per platform instance.
+function gameText() {
+  const cache = new Map()
+  return (req, res, name, body, policy, key) => {
+    res.setHeader('Content-Type', mime[name.split('.').pop()] + '; charset=utf-8')
+    res.setHeader('Vary', 'Accept-Encoding')
+    res.setHeader('Cache-Control', policy)
+    if (policy === 'no-cache') {
+      const etag = 'W/"' + hash(body) + '"'
+      res.setHeader('ETag', etag)
+      if (req.headers['if-none-match'] === etag) return res.writeHead(304).end()
+    }
+    if (!wantsGzip(req)) return res.end(body)
+    const send = (bytes) => {
+      res.setHeader('Content-Encoding', 'gzip')
+      res.end(bytes)
+    }
+    if (key && cache.has(key)) return send(cache.get(key))
+    gzip(body, (err, bytes) => {
+      if (err) return res.end(body)
+      if (key) {
+        if (cache.size >= 64) cache.delete(cache.keys().next().value)
+        cache.set(key, bytes)
+      }
+      if (!res.destroyed) send(bytes)
+    })
+  }
 }
 function asset(res, path) {
   const file = join(root, path)
@@ -98,6 +144,7 @@ function fail(res, e, logger, ctx) {
     .filter((s) => s.startsWith('    at '))
     .slice(0, 6)
   if (logger) {
+    ctx.logged = true
     logger.error('http', 'internal_error', {
       scope: 'ops',
       op: ctx.op || undefined,
@@ -132,6 +179,8 @@ export function platform({
   gameOrigin = 'http://localhost:' + gamePort,
 } = {}) {
   const assets=publicAssets()
+  const sendGameText = gameText()
+  const prefix = bundlePrefix(gameOrigin)
   const db = openStore(path)
   const dbPath = path ?? process.env.NAN_DB ?? join(root, 'data/platform.sqlite')
   const logger = injectedLogger ?? createLogger({ source: 'site', dbPath, ...(logs.logger ?? {}) })
@@ -186,8 +235,11 @@ export function platform({
   const audio = voiceRelay(db, voice, limit, logger)
   const clients = new Map()
   const online = (u) => !!clients.get(u)?.size
+  let roomsChanged = false, lastCounts
   const batch = () => {
-    const people=new Set()
+    let checkCounts = false
+    const people = new Set()
+    const lobby = new Set()
     const users = new Set()
     const changed = new Set()
     const released = new Set()
@@ -196,27 +248,47 @@ export function platform({
       voice: (id) => changed.add(id),
       release: (id) => released.add(id),
       user: (id) => users.add(id),
-      room: (id) => db.all('SELECT uid FROM members WHERE room=?', id).forEach((p) => users.add(p.uid)),
-      related(u) {
+      room(id) {
+        checkCounts = true
+        for (const p of db.all('SELECT uid FROM members WHERE room=?', id)) users.add(p.uid)
+      },
+      // A match transition changes friends' lobby displays, not their game views.
+      playing(u) {
+        if (!online(u) || db.one('SELECT 1 FROM offline_users WHERE uid=?', u)) return
+        for (const f of db.all('SELECT sender,recipient FROM friends WHERE accepted=1 AND (sender=? OR recipient=?)', u, u))
+          lobby.add(f.sender === u ? f.recipient : f.sender)
+      },
+      related(u, connection = false) {
         users.add(u)
-        const m = db.one('SELECT room FROM members WHERE uid=?', u)
-        if (m) this.room(m.room)
+        if (connection && db.one('SELECT 1 FROM offline_users WHERE uid=?', u)) return
+        // The first live message must remain the capability handshake.
+        if (!connection) people.add(u)
+        for (const p of db.all('SELECT uid FROM members WHERE room=(SELECT room FROM members WHERE uid=?)', u)) {
+          users.add(p.uid)
+          if (p.uid !== u) people.add(p.uid)
+        }
         for (const f of db.all('SELECT sender,recipient FROM friends WHERE sender=? OR recipient=?', u, u))
           users.add(f.sender === u ? f.recipient : f.sender)
       },
       flush() {
+        if (checkCounts) roomsChanged = true
         for (const match of released) {
           live.release(match)
           changed.add(match)
         }
         for (const match of changed) audio.sync(match)
+        for (const id of lobby) {
+          if (users.has(id)) continue
+          for (const s of clients.get(id) ?? [])
+            if (!s.match && s.readyState === 1 && principal(db, s.key)) live.sync(s)
+        }
         for (const id of users)
           for (const s of clients.get(id) ?? []) {
             if (!principal(db, s.key)) s.close(4001, 'signed out')
             else if (s.readyState === 1) {
- if(people.has(id) && s.match && s.protocol==='nan.live.v2')s.send(JSON.stringify({type:'people'}))
- live.sync(s)
-}
+              if (people.has(id) && s.match && s.protocol === 'nan.live.v2') s.send(JSON.stringify({ type: 'people' }))
+              live.sync(s)
+            }
           }
       },
     }
@@ -276,7 +348,7 @@ export function platform({
     if (pathname === '/voice.md') return asset(res, 'docs/voice.md')
     if (pathname === '/' || isPlay){
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'})
-      return res.end(assets.html)
+      return res.end(isPlay ? assets.html : lobbyDocument(db, assets.html))
     }
     const file=assets.files.get(pathname)
     if(file){
@@ -364,6 +436,7 @@ export function platform({
     if (pathname === '/config.json')
       return json(res, 200, {
         gameOrigin,
+        bundlePrefix: prefix,
         voice: audio.enabled,
         logLevel: clientLogLevel,
         infoGames: activeInfoGames(db),
@@ -389,8 +462,6 @@ export function platform({
       limit('logs:' + ip, 60)
       const input = spec.input.parse(await readBody(req, 4096))
       ctx.gameId = input.gameId
-      if (input.role === 'ops') limit('logs:ops', 120)
-      else if (input.gameId) limit('logs:game:' + input.gameId, 30)
       return json(
         res,
         200,
@@ -399,6 +470,10 @@ export function platform({
             opsKey,
             gamePull,
             seenNonces: seenLogNonces,
+            onAuthenticated() {
+              if (input.role === 'ops') limit('logs:ops', 120)
+              else if (input.gameId) limit('logs:game:' + input.gameId, 30)
+            },
           }),
         ),
       )
@@ -453,11 +528,20 @@ export function platform({
   }
   const site = createServer((req, res) => {
     const started = performance.now()
-    const ctx = { reqId: uid().slice(0, 12), path: '', op: '', code: null, status: null, user: null, gameId: null }
+    const ctx = {
+      reqId: uid().slice(0, 12),
+      path: '',
+      op: '',
+      code: null,
+      status: null,
+      user: null,
+      gameId: null,
+      logged: false,
+    }
     res.on('finish', () => {
       const ms = performance.now() - started
       const status = ctx.status ?? res.statusCode
-      if (status >= 500 && ctx.code) return // already logged with stack in fail()
+      if (ctx.logged) return // already logged with stack in fail()
       const isApi = Boolean(ctx.op)
       const slow = ms >= logger.slowHttpMs
       const noisyStatic = !isApi && status < 400 && !slow
@@ -520,13 +604,13 @@ export function platform({
           if (!closing) {
             db.run('UPDATE members SET seen=? WHERE uid=?', Date.now(), user)
             const n = batch()
-            n.related(user)
+            n.related(user, true)
             n.flush()
           }
         }
       })
       const n = batch()
-      if (first) n.related(user)
+      if (first) n.related(user, true)
       else n.user(user)
       n.flush()
     })
@@ -543,7 +627,8 @@ export function platform({
     const sub = host.endsWith('.' + front.host) ? host.slice(0, -front.host.length - 1) : ''
     const site =
       front.hostname === 'localhost' ? sub.match(/^([a-f0-9]{32})\.game-([a-z][a-z0-9-]{1,39})$/) : null
-    const bundle = site ? site[1] : sub
+    // Existing unprefixed URLs remain valid for tabs opened before the switch.
+    const bundle = site ? site[1] : prefix && sub.startsWith(prefix) ? sub.slice(prefix.length) : sub
     if (host !== front.host && !/^[a-f0-9]{32}$/.test(bundle)) return res.writeHead(403).end()
     const resource = resourceRoute.exec(req.url)
     if (resource && !bundle) {
@@ -580,24 +665,25 @@ export function platform({
         if (name === 'index.html') files[name] = media.html(files[name])
         if (name === 'game.css' && files[name]) files[name] = media.expand(files[name])
         if (name === 'config.js') {
-          res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': immutable })
-          return res.end(media.module + 'export default ' + JSON.stringify(origin))
+          return sendGameText(req, res, name, media.module + 'export default ' + JSON.stringify(origin), immutable, bundle + '/' + name)
         }
       }
-      if (name === 'sdk/resources.js') return asset(res, 'sdk/resources.js')
-      if (name === 'sdk/log.js') return asset(res, 'sdk/log.js')
-      if (Object.hasOwn(files, name)) {
-        res.writeHead(200, { 'Content-Type': mime[name.split('.').pop()] + '; charset=utf-8' })
-        return res.end(files[name])
+      if (name === 'index.html') {
+        // Discover the module dependency with the document, before client.js has arrived.
+        if (files['client.js'].includes('/config.js'))
+          res.setHeader('Link', '</config.js>; rel=modulepreload; fetchpriority=high')
+        return sendGameText(req, res, name, files[name], 'no-store')
       }
-      if (!['/sdk/client.js', '/sdk/log.js', '/config.js'].includes(req.url)) return res.writeHead(404).end()
+      if (Object.hasOwn(files, name))
+        return sendGameText(req, res, name, files[name], immutable, bundle + '/' + name)
     }
-    if (req.url === '/sdk/client.js') return asset(res, 'sdk/client.js')
-    if (req.url === '/sdk/log.js') return asset(res, 'sdk/log.js')
-    if (req.url === '/config.js') {
-      res.writeHead(200, { 'Content-Type': 'text/javascript' })
-      return res.end('export default ' + JSON.stringify(origin))
+    if (req.url === '/sdk/client.js' || req.url === '/sdk/log.js' || (bundle && req.url === '/sdk/resources.js')) {
+      // These are platform files, not part of the signed bundle digest.
+      const name = req.url.slice(1)
+      return sendGameText(req, res, name, readFileSync(join(root, name)), 'no-cache')
     }
+    if (req.url === '/config.js')
+      return sendGameText(req, res, 'config.js', 'export default ' + JSON.stringify(origin), 'no-cache')
     res.writeHead(404).end()
   })
   let closing = false
@@ -639,6 +725,20 @@ export function platform({
       for (const event of events) {
         cursor = event.seq
         if (!['stage', 'verify'].includes(event.kind)) dirty.set(event.game, event.revision)
+      }
+      // Coalesce room notifications. Other lobbies only need the public totals,
+      // never a site-wide refetch of every member's private state.
+      if (roomsChanged || dirty.size) {
+        const payload = JSON.stringify({ type: 'counts', gameCounts: gameCounts(db, Date.now()) })
+        if (payload !== lastCounts) {
+          for (const ws of sockets.clients) {
+            if (ws.match || ws.protocol !== 'nan.live.v2' || ws.readyState !== 1) continue
+            if (ws.bufferedAmount > 262144) ws.terminate()
+            else ws.send(payload)
+          }
+          lastCounts = payload
+        }
+        roomsChanged = false
       }
       for (const [gameId, revision] of dirty) {
         const payload = JSON.stringify({ type: 'catalog', gameId, revision })

@@ -3,14 +3,22 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, copyFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
 import { request } from 'node:http'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { platform } from '../server/app.js'
 import { bind, installSigned } from '../server/packages.js'
 import { transition, plan } from '../server/operations.js'
-import { release } from '../server/catalog.js'
+import { bundlePrefix, release } from '../server/catalog.js'
 import { buildResources, validatePack, fileKey, resourceView } from '../sdk/resource-pack.mjs'
+
+test('only HTTPS wildcard DNS providers need a non-hex digest label', () => {
+  for (const host of ['g.2b81adad.sslip.io', 'g.2b81adad.nip.io', 'nip.io'])
+    assert.equal(bundlePrefix('https://' + host), 'b-')
+  for (const origin of ['http://localhost:4311', 'https://notnip.io', 'https://nip.io.example.org'])
+    assert.equal(bundlePrefix(origin), '')
+})
 
 test('lobby cover uses the approved WebP by content hash and supports immutable caching', async (t) => {
   const app = platform({ path: ':memory:', port: 14783, gamePort: 14784 })
@@ -92,7 +100,7 @@ test('signed delivery, rollback, cross-game isolation, cache, stable hashes and 
     files: {
       'index.html': '<html><head></head></html>',
       'game.css': 'body{background:url(nan-asset:boot/first.png)}',
-      'client.js': 'void 0',
+      'client.js': "import origin from '/config.js';console.log(origin)",
     },
     resources,
     worker: stubRule,
@@ -143,6 +151,50 @@ test('signed delivery, rollback, cross-game isolation, cache, stable hashes and 
     /img-src 'self' http:\/\/localhost:14674\/assets\/v1\/alpha\//,
   )
   assert.ok(page.buf.includes(boot) && !page.buf.includes(next))
+  assert.match(page.headers.link, /<\/config\.js>; rel=modulepreload/)
+  assert.equal(page.headers['cache-control'], 'no-store')
+  assert.match(page.buf.toString(), /as="image" fetchpriority="low"/)
+  for (const name of ['index.html', 'client.js', 'game.css', 'config.js', 'sdk/client.js', 'sdk/resources.js']) {
+    const normal = await get('/' + name, oldHost, { 'accept-encoding': 'gzip;q=0, *;q=1' })
+    const zipped = await get('/' + name, oldHost, { 'accept-encoding': 'br, gzip;q=0.8' })
+    assert.equal(normal.headers['content-encoding'], undefined)
+    assert.equal(zipped.headers['content-encoding'], 'gzip')
+    assert.equal(zipped.headers.vary, 'Accept-Encoding')
+    assert.deepEqual(gunzipSync(zipped.buf), normal.buf)
+    if (name.startsWith('sdk/')) {
+      assert.equal(zipped.headers['cache-control'], 'no-cache')
+      assert.equal((await get('/' + name, oldHost, { 'if-none-match': zipped.headers.etag })).code, 304)
+    } else if (name !== 'index.html') assert.match(zipped.headers['cache-control'], /immutable/)
+  }
+  assert.equal((await get('/client.js', 'b-' + oldHost)).code, 403)
+  const publicApp = platform({
+    path: join(tmp, 'sample.db'), port: 14675, gamePort: 14676,
+    origin: 'https://table.example.com', gameOrigin: 'https://g.2b81adad.sslip.io',
+  })
+  await publicApp.start()
+  try {
+    const probe = (port, host, path) => new Promise((resolve, reject) => {
+      request({ host: '127.0.0.1', port, headers: { host }, path }, async (res) => {
+        const chunks = []
+        for await (const data of res) chunks.push(data)
+        resolve([res.statusCode, Buffer.concat(chunks).toString()])
+      }).on('error', reject).end()
+    })
+    const [, config] = await probe(14675, 'table.example.com', '/config.json')
+    assert.equal(JSON.parse(config).bundlePrefix, 'b-')
+    const hostname = old.bundleId + '.g.2b81adad.sslip.io'
+    for (const label of ['', 'b-']) {
+      const [code, data] = await probe(14676, label + hostname, '/.well-known/nan-bundle')
+      assert.equal(code, 200)
+      assert.equal(JSON.parse(data).bundleId, old.bundleId)
+      assert.equal((await probe(14676, label + hostname, '/client.js'))[1], v1.files['client.js'])
+    }
+    for (const label of ['foo-', 'b-b-', 'b-.', 'b-0'])
+      assert.equal((await probe(14676, label + hostname, '/client.js'))[0], 403)
+  } finally {
+    await publicApp.close()
+    db.run('DELETE FROM release_site')
+  }
   assert.ok((await get('/config.js', oldHost)).buf.includes(next))
   assert.ok((await get('/game.css', oldHost)).buf.includes(boot))
   const item = await get(boot)
@@ -161,18 +213,32 @@ test('signed delivery, rollback, cross-game isolation, cache, stable hashes and 
   const live = deploy(pkg('1.0.1', second))
   const key = second.entries.find((e) => e.path === 'boot/cover.webp').sha256
   const cover = app.origin + '/game-covers/alpha/' + key + '.webp'
+  const home = () => fetch(app.origin).then((r) => r.text())
+  const state = () => fetch(app.origin + '/api/v1/state').then((r) => r.json())
+  assert.equal((await state()).games[0].cover, undefined)
+  assert(!(await home()).includes(key))
   assert.equal((await fetch(cover)).status, 404)
   assert.equal(
     JSON.parse((await get('/.well-known/nan-bundle', live.bundleId + '.localhost:14674')).buf).bundleId,
     live.bundleId,
   )
   await promote(db, 'alpha', '1.0.1')
+  const listing = (await state()).games[0]
+  assert.equal(listing.version, '1.0.1')
+  assert.equal(listing.cover, key)
+  const hint = 'href="/game-covers/alpha/' + key + '.webp"'
+  assert((await home()).includes(hint))
+  const play = await fetch(app.origin + '/play/00000000-0000-0000-0000-000000000000')
+  assert(!(await play.text()).includes(hint))
   const image = await fetch(cover)
   assert.equal(image.status, 200)
   assert.match(image.headers.get('cache-control'), /immutable/)
   assert.deepEqual(Buffer.from(await image.arrayBuffer()), readFileSync(join(input, 'boot', 'cover.webp')))
   assert.equal((await fetch(app.origin + '/api/v1/games/status').then((r) => r.json())).games[0].cover, key)
   const newer = resourceView('alpha', second).urls
+  const currentHost = live.bundleId + '.localhost:14674'
+  assert.ok(!(await get('/index.html', currentHost)).buf.includes(newer['boot/cover.webp']))
+  assert.ok((await get('/config.js', currentHost)).buf.includes(newer['boot/cover.webp']))
   assert.notEqual(live.bundleId, old.bundleId)
   assert.equal(newer['boot/first.png'], boot)
   assert.notEqual(newer['play/next.png'], next)
@@ -181,9 +247,12 @@ test('signed delivery, rollback, cross-game isolation, cache, stable hashes and 
   assert.equal(db.one('select count(*) as n from resource_objects').n, 4)
   await promote(db, 'alpha', '1.0.0', 'rollback')
   assert.equal((await fetch(app.origin + '/api/v1/games/status').then((r) => r.json())).games[0].cover, null)
+  assert.equal((await state()).games[0].cover, undefined)
+  assert(!(await home()).includes(key))
   assert.deepEqual(release(db, 'alpha', '1.0.0', true), old)
   assert.ok((await get('/config.js', oldHost)).buf.includes(next))
   transition(db, 'alpha', 'maintain', { revision: plan(db, 'alpha').revision })
   assert.equal((await get('/index.html', oldHost)).code, 503)
+  assert.equal((await get('/client.js', oldHost, { 'accept-encoding': 'gzip' })).code, 503)
   assert.equal((await get('/.well-known/nan-bundle', oldHost)).code, 200)
 })

@@ -1,6 +1,7 @@
 import { connect } from './sdk/client.js'
 import host from '/config.js'
-import { maps, roles, roleNotes, dist, roomOf, weather, roleTeam } from './maps.js'
+import { motion } from './motion.js'
+import { maps, roles, roleNotes, roomOf, weather, roleTeam } from './maps.js'
 import { missionTitle, inReach, taskLabel, groupNames, effects } from './missions.js'
 import { controls } from './actions.js'
 import { draw, portrait, chart } from './paint.js'
@@ -25,7 +26,6 @@ let online = true,
   scene,
   modalType = '',
   taskId,
-  actors = [],
   mapFocus = -1,
   lastStatus = '',
   notice = '',
@@ -34,6 +34,7 @@ let online = true,
   voteKey = '',
   picker = 0,
   loading = false
+const poses = motion()
 const can = () => online && session?.canAct && session.status === 'active' && session.game.realtime === 1
 const act = (type, more = {}) => send({ type, ...more })
 function status() {
@@ -72,7 +73,11 @@ async function send(action) {
   if (start) loading = true
   try {
     if (start) await sdk.act(action, session.window, key)
-    else await sdk.input(action, key)
+    else {
+      const sent = performance.now()
+      await sdk.input(action, key)
+      if (action.type === 'move' && can()) poses.latency(performance.now() - sent)
+    }
   } catch (e) {
     if (e.code === 'NETWORK' || e.code === 'TIMEOUT') {
       try {
@@ -400,31 +405,37 @@ function actionRow() {
   const route = options.find((o) => o.enabled && o.type === 'tunnel')
   if (route) $('.info').textContent = route.label + ' ' + route.hint
 }
+function say(node, text) {
+  if (node.textContent !== text) node.textContent = text
+}
+let miniKey = ''
 function updateHud() {
   const r = roomOf(m, self),
     fog = v.clearAir ? -1 : weather(v.map, v.elapsed)
-  $('.role').textContent = me.ghost ? '失联回声' : roles[me.role]
-  $('.time').textContent = clock(v.left)
-  $('.progressText').textContent = '全队 ' + v.teamJobs + ' / ' + v.total
-  $('progress').value = v.teamJobs
+  say($('.role'), me.ghost ? '失联回声' : roles[me.role])
+  say($('.time'), clock(v.left))
+  say($('.progressText'), '全队 ' + v.teamJobs + ' / ' + v.total)
+  const meter = $('progress')
+  if (meter.value !== v.teamJobs) meter.value = v.teamJobs
   for (const [i, b] of [...$('.jobs').children].entries()) {
     const j = me.jobs[i]
     const timing = j.until > v.elapsed
-    b.querySelector('.category').textContent = j.done
+    say(b.querySelector('.category'), j.done
       ? '✓'
       : j.group === 'long'
         ? j.step + 1 + '/2'
         : j.group === 'visual' && !v.visual
           ? '短程'
-          : groupNames[j.group]
-    b.querySelector('span').textContent = m.rooms[j.id].label
-    b.querySelector('small').textContent = timing ? seconds(j.until - v.elapsed) + 's' : taskLabel(v.map, j)
-    b.title = missionTitle(v.map, j, v.visual) + (j.next >= 0 ? ' → ' + m.rooms[j.next].label : '')
-    b.disabled = j.done || !can()
+          : groupNames[j.group])
+    say(b.querySelector('span'), m.rooms[j.id].label)
+    say(b.querySelector('small'), timing ? seconds(j.until - v.elapsed) + 's' : taskLabel(v.map, j))
+    const title = missionTitle(v.map, j, v.visual) + (j.next >= 0 ? ' → ' + m.rooms[j.next].label : '')
+    if (b.title !== title) b.title = title
+    if (b.disabled !== (j.done || !can())) b.disabled = j.done || !can()
     b.classList.toggle('done', j.done)
     b.classList.toggle('focus', !j.done && r === j.id && inReach(m, self, j.id))
   }
-  $('.place').textContent = r === -1 ? m.name + ' · 通道' : m.name + ' · ' + m.rooms[r].label
+  say($('.place'), r === -1 ? m.name + ' · 通道' : m.name + ' · ' + m.rooms[r].label)
   $('.alert').hidden = !v.jam
   const alarm = $('.alert')
   if (alarm.dataset.repairs !== v.repairs.join()) {
@@ -434,7 +445,7 @@ function updateHud() {
   if (v.jam) alarm.firstChild.textContent = '抢修 ' + seconds(v.jam) + 's'
   const feed = $('.feed')
   const ids = v.visible.filter((p) => p.fx === 'certified').map((p) => p.id)
-  feed.textContent = me.recordTime
+  say(feed, me.recordTime
     ? '门禁记录\n' +
       me.records
         .map(
@@ -447,8 +458,9 @@ function updateHud() {
       : v.clearAir
         ? '空气净化 ' + seconds(v.clearAir) + 's'
         : ''
+  )
   feed.hidden = !feed.textContent
-  $('.info').textContent = me.ghost
+  say($('.info'), me.ghost
     ? '回声状态 · 仍可检修'
     : me.clue
       ? '你看到 ' + me.clue + ' 号出刀了'
@@ -460,8 +472,14 @@ function updateHud() {
             ? (me.cd ? '击杀冷却 ' + seconds(me.cd) + 's' : '靠近目标点刀键') +
               (me.allies.length ? ' · 同伴 ' + me.allies[0] + ' 号' : '')
             : '点任务看位置 · 靠近后交互'
+  )
   actionRow()
-  chart($('.mini canvas'), v.map, v, self)
+  const key = [Math.round(self.x / 5), Math.round(self.y / 5), v.repairs.join(','),
+    ...me.jobs.map(j => j.done ? -1 : j.id)].join('/')
+  if (miniKey !== key) {
+    chart($('.mini canvas'), v.map, v, self)
+    miniKey = key
+  }
   if (modalType === 'map') chart($('.largeMap'), v.map, v, self, 'full', mapFocus)
   if (
     modalType === 'task' &&
@@ -601,12 +619,14 @@ function drive() {
     joy[1] || Number(keys.has('s') || keys.has('arrowdown')) - Number(keys.has('w') || keys.has('arrowup'))
   const val = x || y ? x.toFixed(2) + ',' + y.toFixed(2) : ''
   const now = performance.now()
-  if ((!val && !lastMove) || (val && now - prev < (val === lastMove ? 122 : 48))) return
+  poses.input(x, y, now)
+  if ((!val && !lastMove) || (val && lastMove && now - prev < (val === lastMove ? 122 : 35))) return
   lastMove = val
   prev = now
   act('move', { x, y })
 }
 function stop() {
+  poses.input(0, 0, performance.now())
   keys.clear()
   joy = [0, 0]
   if (lastMove && can() && v.phase === 'run') act('move', { x: 0, y: 0 })
@@ -655,14 +675,15 @@ function accept(next) {
   if (old?.canAct && !can()) {
     stop()
     close()
-    actors = []
+    poses.reset()
   }
-  const key = [next.matchId, id, v.phase, !!me, v.phase === 'pick' && can()].join('/')
+  const key = [next.matchId, id, v.map, v.round, v.phase, !!me, v.phase === 'pick' && can()].join('/')
   if (key !== scene) {
     stop()
     close()
     scene = key
-    actors = []
+    miniKey = ''
+    poses.reset()
     voteKey = chatKey = ''
     document.body.dataset.phase = v.phase
     world.hidden = v.phase !== 'run' || !me
@@ -684,7 +705,11 @@ function accept(next) {
     close()
     sound.play([420, 310, 120])
   }
-  if (v.phase === 'run' && self) updateHud()
+  if (v.phase === 'run' && self) {
+    if (me.transit || last?.me?.transit || me.ghost !== last?.me?.ghost || !can()) poses.reset()
+    poses.snapshot(v.visible, v.elapsed, performance.now())
+    updateHud()
+  }
   if (v.phase === 'meeting') updateCouncil()
   if ($('.count')) $('.count').textContent = seconds(v.remaining)
   if ($('.watchText'))
@@ -714,7 +739,7 @@ const sdk = connect({
     if (!ok) {
       stop()
       close()
-      actors = []
+      poses.reset()
     }
     if (session) accept(session)
   },
@@ -722,18 +747,12 @@ const sdk = connect({
 sdk.connected.catch((e) => {
   $('.loading').textContent = e.message
 })
-let lastPaint = 0
 function animate(t) {
   requestAnimationFrame(animate)
   if (v?.phase !== 'run' || !self || document.hidden) return
   drive()
-  const factor = Math.min(1, (t - lastPaint) / 62)
-  lastPaint = t
-  actors = v.visible.map((p) => {
-    const old = actors.find((a) => a.id === p.id)
-    if (!old || dist(old, p) > 110) return { ...p }
-    return { ...p, x: old.x + (p.x - old.x) * factor, y: old.y + (p.y - old.y) * factor }
-  })
+  const seat = can() && !me.transit ? id : null
+  const actors = poses.render(m, v.visible, seat, performance.now())
   draw(world, v, id, names, t, actors)
 }
 requestAnimationFrame(animate)

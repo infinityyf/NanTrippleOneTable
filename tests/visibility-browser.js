@@ -1,7 +1,8 @@
 // Run a separate, temporary Chrome profile. Playwright's emulated focus keeps
 // its own tabs visible, so this check drives native visibility through CDP.
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
@@ -130,5 +131,6 @@ try {
   await app.close()
   await delay(600)
   if (proc.exitCode === null) proc.kill()
-  rmSync(temp, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 })
+  // Allow Chrome to release its profile handles on Windows before retrying cleanup.
+  await rm(temp, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 })
 }

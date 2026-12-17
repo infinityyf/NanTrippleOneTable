@@ -1,5 +1,14 @@
 # 自动构建和单游戏部署
 
+## 飞书开发通知
+
+[飞书开发通知](https://github.com/infinityyf/NanTrippleOneTable/actions/workflows/feishu.yml) 独立于审批和签发。仅在网站仓库的 main 上运行。通知任务无仓库写权限，不检出投稿分支，不读取游戏包、构建日志、签发密钥或玩家数据。飞书失败不会阻止审核、合并或发布。禁止把通知任务设为合并必需检查。
+
+- 飞书群自定义机器人启用签名校验。在仅允许 main 分支、无标签的 GitHub 环境 nan-feishu-notify 中设置 FEISHU_WEBHOOK 和 FEISHU_SIGN_SECRET。不要将地址或密钥放入仓库、普通变量、日志和 PR。轮换后，由仓库所有者在该工作流选择 main 并点 Run workflow，只发送一张测试卡片，不重放历史事件。
+- 只推送需处理的审核阻塞、CI 失败或等待批准、PR 合并、游戏签发流程失败、游戏实际在线版本变化和平台部署结果。卡片显示 GitHub 作者名和链接，不直接 @ 群成员，不转发源代码、评论正文或日志。P3 单独出现且通过审核校验时不发提醒。平台预检成功与游戏签发成功均不当作上线。
+- 工作流结束时扫描，另有每 15 分钟一次的补查。即使机器人合并未产生关闭事件，也能查到近期合并。检查最近 48 小时更新的开放 PR、近 6 小时合并和主线运行。首次读取大厅公开 games/status 时建立基线，之后仅在 online 版本变动时报告。两次检查间短暂上线后又回退的版本可能无法观察到。
+- 去重回执 nan-feishu-v1 只含摘要、时间及初始化标志，保留 7 天。只恢复本仓库主线同一通知工作流的回执。同一阻塞在重复扫描时不刷屏，未被飞书确认的通知可在后续扫描重试。回执过期、上传失败或网络超时可能导致重复。需要暂停时可单独禁用该工作流，保留原审核和发布配置。
+
 ## PR 代码审查
 
 仓库在 Codex 的代码审查设置中选择「所有 PR」和「每次推送时」。打开 PR 或推送变更时由 GitHub 触发审查，无需发送聊天消息。仓库管理员可在 [代码审查设置](https://chatgpt.com/settings/code-review) 确认配置。审查使用 GitHub 应用，不向 PR 任务发放模型密钥或发布密钥。
@@ -44,9 +53,9 @@ CI 成功后，Game PR review 的机器人审核路径和成员合并路径都�
 
 **运行配置**。平台迁移 011。先建立用独立审批密钥签名的空 nan-automatic 索引，初始代次使用毫秒时间戳。服务器只安装对应 Ed25519 公钥 `/etc/nan-table/automatic.pem`，旧公钥继续保留。主服务设置 NAN_AUTOMATIC_KEY 指向此文件、NAN_DELIVERY=1 和 NAN_DELIVERY_WAKE=/var/lib/nan-table/live/delivery.wake。安装更新器、证书助手与 nan-table-wake.path，启用路径监听和原有两个 timer。签名 notify 到达即唤醒单项目队列，每分钟处理遗漏唤醒和待重试任务。空闲立即切换，旧房占用只等待，其他项目不参与。
 
-**恢复和维护**。香港时间每天 00、06、12、18 点补偿。只有已明确签发 scheduled 的目标在验证新包、证书、旧版健康和存档兼容后仍有房间，才通知该游戏提前 600 秒暂停新局。截止时复核批准、修订和目标，原子中止未完局、释放该游戏座位并切换，玩家留在好友房。目标不可信或错过维护窗口时保留旧局。截止前可由运维执行 `node tools/admin.js cancel-game-plan <id> --reviewed`。取消后重新审核与签发，切换后的健康检查失败按安全条件回退。
+**恢复和维护**。香港时间每天 06:00 定时检查。只有已明确签发 scheduled 的目标在验证新包、证书、旧版健康和存档兼容后仍有房间，才通知该游戏提前 600 秒暂停新局。截止时复核批准、修订和目标，原子中止未完局、释放该游戏座位并切换，玩家留在好友房。目标不可信或错过维护窗口时保留旧局。截止前可由运维执行 `node tools/admin.js cancel-game-plan <id> --reviewed`。取消后重新审核与签发，切换后的健康检查失败按安全条件回退。
 
-全站维护只能由平台所有者独立决定。当明确需要停服且已验收的目标平台包、哈希和备份都准备好时，在维护主机使用 `node tools/admin.js site-schedule <平台完整提交号> --reviewed`。下一次六小时检查才开始全站十分钟通知，普通游戏请求不能触发。期间停止新开房，截止后结束各游戏旧局、保留好友关系和房间。用 `site-cancel` 加同一提交号和 --reviewed 可撤销。维护者确认所有局已释放后单独切换已审核的平台运行包，再用 `site-finish` 加同一提交号和 --reviewed 恢复。排期七小时内未被消费即失效，截止后十五分钟仍未完成会解除维护。这个操作不会自行更新主机代码、下载任意 URL 或重启服务。
+全站维护只能由平台所有者独立决定。当明确需要停服且已验收的目标平台包、哈希和备份都准备好时，在维护主机使用 `node tools/admin.js site-schedule <平台完整提交号> --reviewed`。下一次全量检查才开始全站十分钟通知。按定时器执行时，请在香港时间 06:00 前七小时内排期，普通游戏请求不能触发。期间停止新开房，截止后结束各游戏旧局、保留好友关系和房间。用 `site-cancel` 加同一提交号和 --reviewed 可撤销。维护者确认所有局已释放后单独切换已审核的平台运行包，再用 `site-finish` 加同一提交号和 --reviewed 恢复。排期七小时内未被消费即失效，截止后十五分钟仍未完成会解除维护。这个操作不会自行更新主机代码、下载任意 URL 或重启服务。
 
 ## ImgBot 图片审核
 
@@ -99,7 +108,9 @@ PR 检查记录候选 SHA-256 和语音、实时通道、机器人三项能力�
 
 ## 部署平台
 
-GitHub 工作流和评审规则从受保护的主线执行。平台合并只构建生产包。**所有者在 GitHub 发起，正式服务器执行**，无需等待六小时。游戏签名、同步和热更新仍走独立流程。
+可选的[飞书上线助手](../deploy/feishu/README.md)使用独立自建应用。只有所有者在私聊指定的本群成员能发起两种模式，先预检再复核。GitHub 通过所有者限定到本仓库的授权执行。普通通知群成员不会自动获得上线资格。
+
+GitHub 工作流和评审规则从受保护的主线执行。平台合并只构建生产包。**所有者在 GitHub 发起，正式服务器执行**，无需等待定时检查。游戏签名、同步和热更新仍走独立流程。
 
 1. 在 [Platform](https://github.com/infinityyf/NanTrippleOneTable/actions/workflows/verify.yml) 找到 main 成功的构建，确认提交和 `platform-<完整提交号>` 制品。复制网址 `/actions/runs/` 后的数字。若需要重建，选 Run workflow → main，只勾选平台构建，游戏留空。
 2. 仓库所有者进入 [部署平台](https://github.com/infinityyf/NanTrippleOneTable/actions/workflows/deploy-platform.yml) → Run workflow，使用 main，输入上一步的构建运行号。先选 `preview` 检查制品和副本启动，正式服务不切换。
@@ -125,13 +136,19 @@ npm run delivery -- approve my-game "$CANDIDATE" 1.0.0 3 "$SHA256" "$PUBLISHER_P
 
 平台审批密钥与每款游戏的签名密钥独立。签名清单绑定大厅、递增代次、项目、旧版本、修订、新版本、包摘要、提交、签名、bundleId 和 7 天有效期。审批不会修改源码分支。并发推送冲突时重新读取目标状态并复核，禁止强推。已绑定项目可按更新手册主动请求检查，维护者可启动 poll 服务。批准后撤销或人工回退后固定现状，使用 `npm run delivery -- observe my-game 1.0.0 "$CURRENT_RELEASE_DIGEST"` 发布更高代的只读基线。摘要取当前 releases.digest，不是 release.json 的文件哈希。撤销不能中断已开始执行的任务，紧急时先暂停两个计时器并确认任务停止，再检查 plan。
 
+## 游戏版本域名
+
+HTTPS 游戏站使用 nip.io 或 sslip.io 时，入口主机名为 `b-<bundleId>.<游戏站>`，避免 32 位十六进制标签被解析为 IPv6。签名、安装摘要和证书票据仍使用原 bundleId。其他站点继续使用原格式。宿主通过 /config.json 的 bundlePrefix 选择入口，旧地址继续接受。
+
+升级前为所有在用和需回退的版本准备带前缀的证书与虚拟主机，检查 A、AAAA、证书域名和上游 Host。保留原证书和旧入口。核对版本清单未变化，独立安装审核后的 deploy/certificate.mjs，与平台在同一更新锁保护下切换。检查每版新域名的 /.well-known/nan-bundle 返回原始摘要，再检查入口及脚本。回退平台时一并恢复旧证书助手，保留两套主机配置。
+
 ## 首次配置及平台更新
 
 - 首次由维护者在独立签名环境 `npm run delivery -- keygen`。私钥最小权限、离线加密备份、永不上传。只将 public.pem 安装为 /etc/nan-table/delivery.pem。轮换须单独审核公钥、清单代次和恢复路径。已有发布分支不可重新初始化。
 - 首次用只读查询 `SELECT game AS id,version,digest FROM releases WHERE active=1 ORDER BY game` 导出 JSON 数组到受控目录，确认后 `npm run delivery -- init "$BASELINE"`。清单 observe 只做对账，不发布、下架或改变任何游戏。
 - 核验 Actions 运行状态及平台 ZIP 摘要，在服务器新 releases/<commit> 解压受信运行包，校验并安装精简依赖。使用服务账号备份 SQLite 和 .assets，先在隔离副本迁移并核对完整性。平台服务使用绝对 NAN_DB，current 指向发布目录，配置 NAN_DELIVERY=1 后启动。平台升级前暂停两个计时器并等 updater 退出。切换失败恢复旧 current 和服务配置，保留数据库及备份，切忌覆盖恢复后的新用户写入。
 - 配套 [deploy](../deploy) 只由维护者安装。模板针对 /opt/nan-table/current、/opt/nan-table/runtime/bin/node、/etc/nan-table/site.env、nantable 服务账号和 /var/lib/nan-table/live。将 .service、.timer、.path 安装到 /etc/systemd/system。将 certificate.mjs 安装到 /etc/nan-table，脚本、单元和审批公钥均为 root 所有，更新器不可写。创建 root 持有的 /var/lib/nan-table-delivery 和仅 nantable 可写的 requests 子目录。使用通配 TLS 时去掉 NAN_CERT_QUEUE，无需证书助手。单版本证书方式要求已完成 Certbot 账号初始化、DNS、HTTP 80、游戏端口 4311 和 ACME webroot /var/www/nan-table-challenge。仅在 HTTPS 预检失败且票据有效时尝试配置。申请限频、nginx -t、平滑 reload、失败恢复原配置，保留旧版本域名。证书失败时不切换。
-- 依次执行下列命令。首次手动 poll 核对现有版本。更新服务使用独立 systemd 进程，flock 串行化本机任务。全量检查在香港时间每天 00、06、12、18 点，Persistent 补查错过的周期。queue 每分钟只看本地请求和待处理任务，空队列不访问 GitHub。手工提前扫描不会改变六小时计划。
+- 依次执行下列命令。首次手动 poll 核对现有版本。更新服务使用独立 systemd 进程，flock 串行化本机任务。定时全量检查仅在香港时间每天 06:00 运行。Persistent=false，错过时不在重启后补跑。queue 每分钟只看本地请求和待处理任务，空队列不访问 GitHub。手工提前扫描不会改变每日计划。
 
 ```sh
 systemctl daemon-reload

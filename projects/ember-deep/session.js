@@ -2,19 +2,25 @@
 // Never replay a command over a newly acquired seat or a different action window.
 export function session(connect, host, draw, notify) {
   let view = null, online = true, closed = false, pending = null
-  let revision = 0
-  const editable = () => !closed && online && view?.status === 'active' &&
+  let revision = 0, awaiting = null, retry
+  const editable = () => !closed && online && !awaiting && view?.status === 'active' &&
     view.canAct === true && Number.isInteger(view.me.seat) && view.me.seat > 0 &&
     view.players.some(p => p.id === view.me.id && p.seat === view.me.seat)
   const show = () => {
     if (!closed) draw(view, {
       online, writable: editable() && !pending,
+      syncing: !!awaiting,
       pending: !!pending?.unknown && !pending.checking,
     })
   }
   function onView(next) {
     if (closed || !online) return
     if (view && view.matchId === next.matchId && next.window < view.window) return
+    if (awaiting && (view.matchId !== next.matchId || view.me.id !== next.me.id ||
+        view.me.seat !== next.me.seat || next.window >= awaiting.window || next.status !== 'active')) {
+      clearTimeout(retry)
+      awaiting = null
+    }
     if (!view || view.matchId !== next.matchId || view.me.id !== next.me.id ||
         view.me.seat !== next.me.seat || view.window !== next.window ||
         next.status !== 'active' || !next.canAct) pending = null
@@ -47,8 +53,13 @@ export function session(connect, host, draw, notify) {
     }
   }
   function committed(receipt) {
-    if (view && (receipt.finished || receipt.window > view.window))
+    if (view && (receipt.finished || receipt.window > view.window)) {
+      // A delayed old snapshot is still read-only until we see the committed window.
+      awaiting = receipt
       view = {...view, canAct:false}
+      revision++
+      retry = setTimeout(refresh, 1500)
+    }
     pending = null
     show()
   }
@@ -97,7 +108,8 @@ export function session(connect, host, draw, notify) {
     back: () => api.back().catch(e => { if (!closed) notify(e.message) }),
     close() {
       closed = true
-      view = pending = null
+      clearTimeout(retry)
+      view = pending = awaiting = null
       revision++
       api.close()
     },

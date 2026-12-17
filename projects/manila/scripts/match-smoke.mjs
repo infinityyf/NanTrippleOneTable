@@ -5,9 +5,9 @@ import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 import {mkdirSync} from 'node:fs'
 import {once} from 'node:events'
-const out='output/playwright',root='http://127.0.0.1:30483/'
+const out='output/playwright/1.8.0',root='http://127.0.0.1:30483/'
 mkdirSync(out,{recursive:true})
-const srv=spawn(process.execPath,['preview.js'],{windowsHide:true,env:{...process.env,PORT:'30483'},stdio:['ignore','pipe','inherit']})
+const srv=spawn(process.execPath,['preview.js'],{windowsHide:true,env:{...process.env,LOCAL_ONLY:'1',PORT:'30483'},stdio:['ignore','pipe','inherit']})
 let browser,errors=[],pages=[]
 const click=(p,op)=>p.locator('[data-op="'+op+'"]').first().click()
 const shot=async(p,name)=>{await p.waitForTimeout(640);await p.screenshot({path:out+'/'+name+'.png',fullPage:true})}
@@ -23,7 +23,15 @@ const frame=p=>p.frameLocator('iframe')
 const button=(p,key)=>frame(p).locator('[data-cmd="'+key+'"]')
 const act=(p,key)=>button(p,key).first().click({timeout:5500})
 const until=(p,phase)=>frame(p).locator('#table[data-phase='+phase+']').waitFor()
-const ready=p=>frame(p).locator('#action.mine').waitFor({timeout:4600})
+const ready=p=>frame(p).locator('#action.mine').waitFor({timeout:7500})
+// Follow the randomly drawn opener using the public turn indicator.
+async function auctionOrder(seats){
+ await Promise.all(seats.map(p=>until(p,'auction')))
+ const i=await frame(seats[0]).locator('#players .person').evaluateAll(players=>players.findIndex(p=>p.classList.contains('now')))
+ assert(i>=0&&i<seats.length)
+ return [...seats.slice(i),...seats.slice(0,i)]
+}
+const financeButton=(p,cmd)=>frame(p).locator('[data-cmd^="'+cmd+':"]:enabled').first()
 async function layout(){
  const p=await add(390,844,root)
  await p.fill('#nick','翻山越海的小船长')
@@ -84,27 +92,29 @@ async function full(){
  }
  await click(d,'watch');await d.locator('.people').waitFor()
  await click(p,'start')
- await Promise.all(pages.map(n=>until(n,'opening')))
- assert.equal(await button(d,'oldest').count(),0)
- await act(p,'oldest');await act(p,'oldest:1')
- await Promise.all(pages.map(n=>until(n,'auction')))
+ const order=await auctionOrder([p,b,c])
+ await until(d,'auction')
+ const first=order[0]
  await shot(p,'match-auction');await shot(b,'mobile-auction');await shot(d,'spectator')
  assert.equal(await button(d,'offer').count(),0)
  assert(!((await frame(d).locator('#stocks').innerText()).includes('我的')))
- await act(p,'bid:+')
- await act(b,'wallet');await act(b,'loan')
+ await act(first,'bid:+')
+ await act(b,'wallet');await financeButton(b,'loan').click()
  await frame(b).locator('#stocks').getByText('抵押 1 股').waitFor({state:'attached'})
- await act(b,'wallet');await act(b,'redeem')
+ await act(b,'wallet');await financeButton(b,'redeem').click()
  await frame(b).locator('#stocks').getByText('抵押 0 股').waitFor({state:'attached'})
- await frame(p).locator('#players .person').nth(1).getByText(String(opening.cash+advance-repay)).waitFor()
- assert.equal(await frame(p).locator('.stepper b').innerText(),'2')
- await act(p,'offer');await act(b,'offer');await act(c,'pass');await act(p,'pass')
+ // Wait for the bidder's own SDK window to catch up with the other seat's redemption.
+ await frame(first).locator('#players .person').nth(1).getByText(String(opening.cash+advance-repay)).waitFor()
+ assert.equal(await frame(first).locator('.stepper b').innerText(),'2')
+ await act(first,'offer')
+ for(const q of order.slice(1)){await ready(q);await act(q,q===b?'offer':'pass')}
+ if(first!==b){await ready(first);await act(first,'pass')}
  await until(b,'buy');await shot(b,'mobile-buy')
  await act(b,'buy:0');await act(b,'purchase')
  await until(b,'plan');await shot(b,'mobile-plan')
  await act(b,'lane:2')
  await act(b,'start:0:+');assert(await button(b,'plan').isDisabled())
- await act(c,'wallet');await act(c,'loan')
+ await act(c,'wallet');await financeButton(c,'loan').click()
  await frame(b).locator('#players .person').nth(2).getByText(String(opening.cash+advance)).waitFor()
  assert.equal(await frame(b).locator('.lane .stepper b').first().innerText(),'4')
  await act(b,'start:1:-');await act(b,'plan')
@@ -133,7 +143,15 @@ async function full(){
  await until(b,'place');await b.waitForTimeout(660);await shot(b,'mobile-travel');await shot(p,'travel')
  await act(b,'berths');await shot(b,'berth-help');await act(b,'close')
  await frame(p).locator('#berths').screenshot({path:out+'/berth-panel.png'})
- await act(b,'guide');await frame(b).locator('.glyph-key').waitFor();await shot(b,'icon-guide');await act(b,'close')
+ await act(b,'guide');await frame(b).locator('.glyph-key').waitFor();await shot(b,'guide-start')
+ await frame(b).getByText('停在第 13 格，会发生什么？').click()
+ await frame(b).getByText('第三掷停在 13。',{exact:true}).scrollIntoViewIfNeeded()
+ await shot(b,'guide-pirates')
+ await frame(b).locator('.guide details').evaluateAll(items=>items.forEach(el=>el.open=true))
+ assert(await frame(b).locator('#modal').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+ await frame(b).getByText('做保险人会赔多少？').scrollIntoViewIfNeeded()
+ await shot(b,'guide-insurance')
+ await act(b,'close')
  await act(b,'stop');await act(b,'send')
  await act(c,'stop');await act(c,'send')
  await act(p,'stop');await act(p,'send')
@@ -181,13 +199,12 @@ async function full(){
   assert(await frame(n).locator('body').evaluate(el=>el.scrollWidth<=innerWidth+1),'overflow '+n.viewportSize().width)
  }
  await act(p,'back');await click(p,'reset');await p.locator('[data-op=bot][data-seat="4"]').waitFor()
- await p.locator('[data-op="oldest"][data-seat="2"]').click()
  await click(p,'start')
- await ready(b);await act(b,'pass');await ready(c);await act(c,'pass');await ready(p)
- await act(p,'pass');await frame(p).getByText('首航无人竞价').waitFor()
- await act(p,'agreed:3');await until(b,'consent');await ready(b)
- await b.reload();await ready(b);await act(b,'agree');await ready(c);await act(c,'agree')
- await until(c,'buy');await ready(c)
+ const second=await auctionOrder(people)
+ for(const q of second){await ready(q);await act(q,'pass')}
+ await until(second[0],'buy');await ready(second[0])
+ await second[0].reload();await until(second[0],'buy');await ready(second[0])
+ assert.deepEqual((await frame(second[0]).locator('#players .person .money').allTextContents()).map(Number),[30,30,30])
  console.log('multiplayer OK')
 }
 // Fill a three-seat or four-seat barge through client actions and follow it after rolling.
@@ -209,11 +226,11 @@ async function pieces(four=false){
  await click(d,'watch');await d.locator('.people').waitFor()
  await a.locator('.people>div').nth(guests.length).waitFor()
  await a.locator('.people').getByText('已入座',{exact:true}).nth(guests.length-1).waitFor()
- await click(a,'start');await until(a,'opening')
- await act(a,'oldest');await act(a,'oldest:1');await until(a,'auction')
- for(const [p,key] of [[a,'offer'],...guests.map(([q])=>[q,'pass']),[a,'skipBuy']]){
-  await ready(p);await act(p,key)
+ await click(a,'start')
+ for(const q of await auctionOrder([a,...guests.map(([p])=>p)])){
+   await ready(q);await act(q,q===a?'offer':'pass')
  }
+ await until(a,'buy');await act(a,'skipBuy')
  await until(a,'plan')
  const other=four?0:2
  for(let i=0;i<2;i++){
@@ -228,7 +245,7 @@ async function pieces(four=false){
   await act(p,'lane:'+lane)
   if(p===extra){
    assert.equal(await frame(p).locator('#craft2 .pawn').count(),3)
-   assert.match(await frame(p).locator('#action').innerText(),/每人可分 9 金，上船后满员/)
+   assert.match(await frame(p).locator('#action').innerText(),/每个帮手可分 9 金，上船后满员/)
    await shot(p,'fourth-seat-offer')
   }
   await act(p,'send')
@@ -297,12 +314,12 @@ async function auction(){
    await host.locator('[data-op="bot"][data-seat="'+seat+'"]').click()
    await host.locator('.people>div').nth(seat-1).waitFor()
  }
- await click(host,'start');await until(host,'opening')
- await act(host,'oldest')
- assert.equal(await frame(host).locator('[data-cmd^="oldest:"]').count(),2)
- await act(host,'oldest:2')
- await until(mobile,'auction');await ready(mobile)
- await act(mobile,'wallet');await act(mobile,'loan')
+ await click(host,'start')
+ await until(mobile,'auction')
+ const firstHuman=await Promise.race([host,mobile].map(async p=>{await ready(p);return p}))
+ if(firstHuman===host)await act(host,'offer')
+ await ready(mobile)
+ await act(mobile,'wallet');await financeButton(mobile,'loan').click()
  await frame(mobile).locator('#players .person').nth(1).getByText('42').waitFor()
  await frame(mobile).locator('#action').evaluate(el=>{
    for(let i=1;i<54;i++)el.querySelector('[data-cmd="bid:+"]').click()
@@ -312,14 +329,15 @@ async function auction(){
  await ready(host)
  await mobile.reload();await until(mobile,'auction')
  await act(mobile,'wallet')
- assert(await button(mobile,'redeem').isDisabled())
+ assert.equal(await financeButton(mobile,'redeem').count(),0)
+ await shot(mobile,'reserved')
  await frame(mobile).getByText(/需要保留 54 金/).waitFor()
  await act(mobile,'close')
  await act(host,'pass');await until(mobile,'buy');await ready(mobile)
  await frame(mobile).locator('#players .person').nth(1).getByText('0',{exact:true}).waitFor()
  await frame(mobile).locator('#stocks').getByText('抵押 2 股').waitFor({state:'attached'})
  await act(mobile,'skipBuy');await until(host,'plan')
- console.log('five seats, human first, max bid reserved on reconnect, final pass OK')
+ console.log('five seats, random first, max bid reserved on reconnect, final pass OK')
 }
 async function solo(){
  const p=await add(1280,800,root)

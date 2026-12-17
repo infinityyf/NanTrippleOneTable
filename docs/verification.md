@@ -1,12 +1,24 @@
 # 本地验收
 
+## 手机浏览器启动
+
+运行 `npm run build` 后执行 `node --test tests/mobile-loading.test.js` 和 `node tests/mobile-loading-browser.js`。前者覆盖缺少取消接口、响应体超时和取消旧请求。后者使用本机 Chrome、390 × 844 视口和内存数据库，分别模拟网络方法缺失、会话存储被禁用和空间不足，检查能进入大厅、打开登录框、重试和手动接管座位。实际手机仍需在对应系统浏览器复测。
+
+## 在线状态、好友游戏和封面人数
+
+构建后运行 `node tests/cover-browser.js`。脚本使用本机 Chrome 和独立临时库，生成 14 个已签名的测试条目。阻塞目录响应时核对桌面和手机首排加载，恢复后检查重复请求、滚动、搜索与刷新缓存。`tests/resources.test.js` 另查新图正式开放前、切换、游戏页和回退时的封面地址。
+
+构建并生成契约后运行 `npm test`。其中 `tests/people.test.js` 使用隔离库与真实连接检查好友权限、账户离线偏好、多连接、断开、跨房、开局结束、统计推送和过期房间。`tests/room-switch.test.js` 检查换桌后的分组、旁观者和机器人计数。
+
+按下文浏览器路径启动使用全新 `NAN_DB` 的 `tests/preview.js`，打开 14310 后执行 `playwright-cli run-code --filename tests/browser-presence.js`。隔离的两个浏览器账号互加好友，检查开局、离线、刷新、恢复在线、关房后另一端卡片更新，以及 320 到 1250 像素宽度下的封面角标。截图保存在 `output/playwright/presence-*.png`。
+
 ## 换房与跨局留座
 
 构建后运行 `node --test tests/room-hop.test.js`，再执行 `node tests/room-hop-browser.js`。使用内存数据库和隔离测试游戏。检查邀请、好友定位及审批、撤回、并发换房、满房留座、全部暂离、过期控制权、语音断开、计时停止和原位返回操作。浏览器使用两个桌面窗口与一个手机尺寸窗口，验证局内和大厅换房、跨端审批通知及重复返回。
 
 ## 成员审核和两类维护窗口
 
-在独立 NAN_DB 运行 `node --test --test-concurrency=1 tests/repository-policy.test.js tests/review.test.js tests/multi-game.test.js tests/delivery.test.js tests/updates.test.js`。测试用临时 Ed25519 密钥和受控时钟，不读取正式数据库。覆核作者自批、过期与撤销票、非成员、变更请求、依赖升级、错误签名、重放、新游戏首次绑定、旧公钥保留、即时等待、六小时补偿触发的通知期、截止切换、取消、预检结果变更、跨项目隔离和全站维护授权。另运行全套 `npm test`。
+在独立 NAN_DB 运行 `node --test --test-concurrency=1 tests/repository-policy.test.js tests/review.test.js tests/multi-game.test.js tests/delivery.test.js tests/updates.test.js`。测试用临时 Ed25519 密钥和受控时钟，不读取正式数据库。覆核作者自批、过期与撤销票、非成员、变更请求、依赖升级、错误签名、重放、新游戏首次绑定、旧公钥保留、即时等待、香港时间每日 06:00 的定时检查触发的通知期、截止切换、取消、预检结果变更、跨项目隔离和全站维护授权。另运行全套 `npm test`。
 
 GitHub 验收使用 Publish approved game 的只读 inspect，选中已经在线且内容一致的成功 Platform 主分支构建。新版本真实上架须经正常的成员评审。查看服务器 systemd 发布任务和公开版本目录，不为测试清退真实玩家或发布虚构游戏。
 

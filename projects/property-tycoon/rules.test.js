@@ -7,7 +7,7 @@ import {targets} from './events.js'
 import driver,{createDriver} from './rules.js'
 import {run} from './runtime.js'
 import {createRoom} from './room.js'
-import {assets,roadLots,board,groups,rent,settings,stock,grid,player,START,JAIL,controls,cards,activeSeat,canBid,canOffer,nameOf,transferable} from './table.js'
+import {assets,roadLots,board,groups,rent,settings,stock,grid,player,START,JAIL,controls,cards,activeSeat,canBid,canOffer,nameOf,transferable,canThrow,throwItems} from './table.js'
 import {checkRoster,avatarIndex,playerTitle} from './identity.js'
 import {landmarks} from './landmarks.js'
 import './maps.test.js'
@@ -161,6 +161,32 @@ test('双骰后可加盖再走，其他人的抵押动作不消耗我的落点�
   assert.equal(play(s,1,'build',{at:11}).lands[11].level,1)
 })
 const offer={other:3,give:[0],take:[3],ask:100,pay:0}
+test('掷骰、买地和结束前只有回合玩家能发起交易，轮换后权限随之转移',()=>{
+  for(const phase of ['roll','purchase','end']){
+    const s=purchase()
+    s.phase=phase
+    own(s,3,3)
+    const sale={other:5,give:[3],take:[],ask:80,pay:0}
+    assert.equal(canOffer(s,3),false)
+    assert.equal(controls(s,3,3).trade,false)
+    assert.ok(attempt(s,3,'offer',sale).error)
+    assert.ok(attempt(s,3,'offer',{...sale,other:1}).error)
+    assert.equal(canOffer(s,1),true)
+    const t=play(s,1,'offer',{other:3,give:[],take:[3],ask:0,pay:80})
+    assert.equal(activeSeat(t),3)
+    assert.equal(play(t,3,'decline').phase,phase)
+    assert.equal(play(t,1,'cancel').phase,phase)
+    const accepted=play(t,3,'accept')
+    assert.equal(accepted.phase,phase)
+    assert.equal(accepted.lands[3].owner,1)
+    if(phase==='end'){
+      const next=play(s,1,'end')
+      assert.equal(next.turn,3)
+      assert.equal(canOffer(next,1),false)
+      assert.equal(play(next,3,'offer',sale).trade.by,3)
+    }
+  }
+})
 test('双方确认交易，不能重复接受、冒领、跟卖建筑或在锁定中变更资产',()=>{
   let s=initial()
   own(s,1,0);own(s,3,3)
@@ -243,6 +269,67 @@ test('经过市政厅只领一次，落入他人地块由业主确认收租',()=
   assert.equal(after.players[1].cash,1500+rent(s,at))
   assert.ok(attempt(after,3,'claim').error)
 })
+function invoice(amount=settings.throwRent){
+  const s=initial()
+  own(s,3,4,25)
+  player(s,1).at=4
+  s.phase='rent';s.claim={owner:3,amount}
+  return s
+}
+test('实付满门槛才可投掷，拒绝代投、指定他人、重复和未知道具，全桌共享且不改资产',()=>{
+  const s=invoice()
+  s.phase='utility';s.claim=null
+  const billed=toss(s,[4,6],'meter')
+  assert.equal(billed.claim.amount,settings.throwRent)
+  const paid=play(billed,3,'claim')
+  assert.ok(canThrow(paid,1))
+  for(const [seat,extra] of [[1,{item:'tomato',to:5}],[1,{item:'other'}],[5,{item:'poop'}],[3,{item:'tomato'}],[null,{item:'grenade'}]])
+    assert.ok(attempt(paid,seat,'throwItem',extra).error)
+  for(const item of Object.keys(throwItems)){
+    const {state,views}=attempt(paid,1,'throwItem',{item})
+    assert.deepEqual(state.players,paid.players)
+    assert.deepEqual(state.lands,paid.lands)
+    assert.deepEqual(state.deck,paid.deck)
+    for(const v of views){
+      assert.deepEqual(v.lastThrow,{from:1,to:3,fromAt:4,toAt:START,item,serial:state.serial})
+      assert.equal(canThrow(v,1),false)
+      assert.equal(v.actor,1)
+    }
+    assert.ok(attempt(state,1,'throwItem',{item}).error)
+    assert.equal(play(state,1,'end').turn,3)
+  }
+})
+test('免租、门槛以下、破产、普通付款、换回合与双骰加掷均无遗留机会',()=>{
+  const paid=play(invoice(),3,'claim')
+  const poor=invoice()
+  player(poor,1).cash=0
+  const debt=play(poor,3,'claim')
+  const again=toss({...paid,doubles:1},[1,2])
+  const cash=initial([1,3])
+  cash.phase='debt';cash.debt={amount:150,debtor:1,to:3,reason:'其他付款'}
+  own(cash,1,0)
+  for(const s of [invoice(),play(invoice(),3,'waive'),play(invoice(settings.throwRent-1),3,'claim'),
+    debt,play(debt,1,'bankrupt'),play(cash,1,'mortgage',{at:0}),play(paid,1,'end'),again]){
+    assert.equal(s.paidRent,undefined)
+    assert.ok(attempt(s,1,'throwItem',{item:'tomato'}).error)
+  }
+})
+test('欠租经抵押或交易补齐才获得一次机会，换装及重连保留原收租人',()=>{
+  const s=invoice()
+  player(s,1).cash=50
+  own(s,1,0)
+  const due=play(s,3,'claim')
+  const pending=play(due,1,'offer',{other:5,give:[0],take:[],ask:50,pay:0})
+  assert.ok(attempt(pending,1,'throwItem',{item:'poop'}).error)
+  for(const paid of [play(pending,5,'accept'),play(due,1,'mortgage',{at:0})]){
+    const fresh=play(paid,1,'chooseRole',{role:'chef'})
+    const restored=run(driver,{op:'project',state:JSON.parse(JSON.stringify(fresh)),seats:[1,3,5]})
+    assert.deepEqual(restored.views[1].paidRent,{from:1,to:3,amount:100})
+    assert.equal(player(paid,1).cash,0)
+    assert.equal(player(paid,3).cash,1600)
+    assert.equal(play(fresh,1,'throwItem',{item:'tomato'}).lastThrow.to,3)
+  }
+})
 test('本机房间的回执、重载、旧窗口、换局与旁观隔离',()=>{
   const room=createRoom({id:'property-tycoon',version:'0.2.0'},6)
   const watch=room({method:'view',seat:0}).view
@@ -320,12 +407,13 @@ test('双骰加掷机会在买地、竞拍、收租和交易后保留',()=>{
   s=toss(s,[1,1])
   assert.equal(activeSeat(s),3)
   s=play(s,3,'claim')
-  s=play(s,3,'offer',{other:5,give:[9],take:[],ask:30,pay:0})
-  assert.equal(activeSeat(s),5)
-  s=play(s,5,'accept')
+  assert.ok(attempt(s,3,'offer',{other:5,give:[9],take:[],ask:30,pay:0}).error)
+  s=play(s,1,'offer',{other:3,give:[],take:[9],ask:0,pay:30})
+  assert.equal(activeSeat(s),3)
+  s=play(s,3,'accept')
   assert.equal(s.turn,1)
   assert.equal(s.doubles,2)
-  assert.equal(s.lands[9].owner,5)
+  assert.equal(s.lands[9].owner,1)
 })
 test('探监和免费停车不处罚，移送监狱取消双骰，不额外领薪',()=>{
   const visit=toss(initial(),[2,3])
@@ -577,21 +665,40 @@ test('发布包不含试玩账号、平台账号接口或本地预览地址',()=
   assert.doesNotMatch(packet.files['client.js'],/local-101|demo-pine|127\.0\.0\.1|\/api\/v1\/|\/step/)
   assert.ok(Buffer.byteLength(JSON.stringify(packet))<=2097152)
 })
-test('承接费未支付时，不允许提前把待处理的产权转让出去',()=>{
-  let s=debt(5,100)
+test('本人回合承接费欠款可交易筹钱，但不能转让待处理的产权',()=>{
+  let s=debt(3,100)
   own(s,1,0,1)
   for(const i of [0,1])s.lands[i].mortgaged=true
+  player(s,1).cash=player(s,3).cash=0
+  s=play(play(s,1,'bankrupt'),3,'keep')
+  assert.equal(s.phase,'debt')
+  assert.equal(s.turn,3)
+  assert.equal(canOffer(s,3),true)
+  assert.equal(transferable(s,1),false)
+  assert.ok(attempt(s,3,'offer',{other:5,give:[1],take:[],pay:0,ask:15}).error)
+  s=play(s,3,'offer',{other:5,give:[0],take:[],pay:0,ask:15})
+  s=play(s,5,'accept')
+  assert.equal(s.phase,'inherit')
+  s=play(s,3,'keep')
+  assert.equal(player(s,3).cash,4)
+  assert.equal(s.turn,3)
+})
+test('回合外承接欠款不能交易，仍可卖房后继续原回合',()=>{
+  let s=debt(5,100)
+  own(s,1,0)
+  s.lands[0].mortgaged=true
+  own(s,5,3)
+  s.lands[3].level=1
   player(s,1).cash=player(s,5).cash=0
   s=play(play(s,1,'bankrupt'),5,'keep')
-  assert.equal(s.phase,'debt')
-  assert.equal(transferable(s,1),false)
-  assert.ok(attempt(s,5,'offer',{other:3,give:[1],take:[],pay:0,ask:15}).error)
-  s=play(s,5,'offer',{other:3,give:[0],take:[],pay:0,ask:15})
-  s=play(s,3,'accept')
-  assert.equal(s.phase,'inherit')
-  s=play(s,5,'keep')
-  assert.equal(player(s,5).cash,4)
   assert.equal(s.turn,3)
+  assert.equal(activeSeat(s),5)
+  assert.equal(canOffer(s,5),false)
+  assert.ok(attempt(s,5,'offer',{other:3,give:[0],take:[],pay:0,ask:15}).error)
+  s=play(s,5,'sell',{at:3})
+  assert.equal(s.debt,null)
+  assert.equal(s.phase,'roll')
+  assert.equal(activeSeat(s),3)
 })
 
 function robot(s,seat=activeSeat(s)){
@@ -809,6 +916,11 @@ test('生日收款逐人暂停，欠款人可抵押，重连后不漏收，保�
   s=draw(s,cardWhere(c=>c.each===10))
   assert.equal(activeSeat(s),5)
   assert.equal(s.debt.to,1)
+  assert.equal(s.turn,1)
+  assert.equal(canOffer(s,5),false)
+  assert.equal(canOffer(s,1),false)
+  assert.ok(attempt(s,5,'offer',{other:3,give:[0],take:[],pay:0,ask:15}).error)
+  assert.ok(attempt(s,1,'offer',{other:5,give:[],take:[0],pay:15,ask:0}).error)
   assert.deepEqual(s.players.map(p=>p.cash),[1510,1490,3,1500])
   assert.ok(!('collection' in driver.project(s,null)))
   s=play(JSON.parse(JSON.stringify(s)),5,'mortgage',{at:0})
