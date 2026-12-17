@@ -8,7 +8,7 @@ discovery.resources 提供资源版本、Schema、SDK 和[资源手册](resource
 
 ## 1　传输和身份
 
-所有业务路径以 `/api/v1/` 开头。`GET state` 与 `GET games/status` 支持匿名浏览。实时通知走 `/api/v1/live` 的 WebSocket 升级。其余业务操作使用 POST，发送 `Content-Type: application/json` 和 JSON 对象，空对象写 `{}`。浏览器从宿主同源调用，自动发送 Cookie 和 Origin。命令行测试自行保存 Cookie 并发送配置的完整 Origin。服务不向跨域脚本开放凭证读取。常规请求上限 32 KiB，games/sync 上限 1 KiB。成功 HTTP 200 直接返回对应对象，错误使用统一结构。
+所有业务路径以 `/api/v1/` 开头。`GET state` 与 `GET games/status` 支持匿名浏览。实时通知走 `/api/v1/live` 的 WebSocket 升级。其余业务操作使用 POST，除附图反馈使用 multipart/form-data 外，发送 `Content-Type: application/json` 和 JSON 对象，空对象写 `{}`。浏览器从宿主同源调用，自动发送 Cookie 和 Origin。命令行测试自行保存 Cookie 并发送配置的完整 Origin。服务不向跨域脚本开放凭证读取。常规请求上限 32 KiB，games/sync 上限 1 KiB。成功 HTTP 200 直接返回对应对象，错误使用统一结构。
 
 ```json
 {
@@ -26,6 +26,12 @@ fields 只在参数校验失败时出现。客户端依据 code 分支，中文 
 - `GET state` 返回 me、games、friends、room、invitations、history。history 取最近 30 份本人的已结束记录。游戏 iframe 无权调用这些接口。普通玩家身份只在房间成员和好友等授权范围共享，局内 SDK 使用按游戏映射的 ID。
 - `GET /health` 检查进程与数据库连通。发现文档、SDK、Schema 和 OpenAPI 是公开资源。注册、登录、动作等请求不要写入反向代理的请求体日志。
 - 当前每分钟限制包括单来源注册和登录合计 30 次、发布者签名接口 60 次、全部业务接口 6000 次，每账号 1200 次，聊天、入房申请、房内邀请、好友申请另各 30 次。基于直连来源，代理部署需在边缘额外限速。并发密码派生上限 3。限额在进程内维护。
+
+### 可选的宿主反馈
+
+仅在宿主启用时显示入口。`POST feedback` 提交 JSON，8 KiB 上限。`POST feedback/images` 提交 multipart/form-data，含边界最多 520 KiB。均需要有效会话、同源 Origin 和 Content-Length。使用同一份字段 `commandId`（UUID v4）、`category`（bug、performance、idea、other）、`text`（去首尾空白后 1 至 500 个代码单元）。对局附 `matchId`，房间附 `roomId`，大厅两者都省略。图片接口额外重复提交 1 至 2 个 `pictures` 文件，每个至多 256 KiB，基线 JPEG，长边至多 1280 像素。浏览器自行生成 multipart 边界。
+
+成功返回 `{number}` 表示已在本地持久化。相同用户重复提交同一编号和相同内容返回原编号，改变内容返回 ID_REUSED。超时保留原请求重试。图片限额不足时返回 IMAGES_BUSY，可移除附件再发送。未启用时返回 FEEDBACK_DISABLED。反馈不要求座位控制权，不经游戏 SDK 或 WebSocket，不续期房间。详见[反馈部署与归档](../deploy/feedback/README.md)。
 
 ## 2　典型请求顺序
 

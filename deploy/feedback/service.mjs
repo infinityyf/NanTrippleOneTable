@@ -6,58 +6,78 @@ import { openFeedback } from '../../server/feedback-store.js'
 import { feishu } from './feishu.mjs'
 
 // This process is installed separately, has no HTTP listener and never opens the game DB.
-export function cleanImage(input){
-  const script=fileURLToPath(new URL('./image.py',import.meta.url))
-  const run=spawnSync(process.env.NAN_FEEDBACK_PYTHON|| (process.platform==='win32'?'python':'python3'),
-    ['-I','-B',script],{input,windowsHide:true,timeout:5000,maxBuffer:262144,
-      env:{PATH:process.env.PATH,...(process.platform==='win32'?{SystemRoot:process.env.SystemRoot}:{})}})
-  if(run.status===2&&!run.error&&!run.stderr.length)return null
-  if(run.error||run.status!==0||!run.stdout.length)throw Error('image-worker')
+export function cleanImage(input) {
+  const script = fileURLToPath(new URL('./image.py', import.meta.url))
+  const run = spawnSync(
+    process.env.NAN_FEEDBACK_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
+    ['-I', '-B', script],
+    {
+      input,
+      windowsHide: true,
+      timeout: 5000,
+      maxBuffer: 262144,
+      env: {
+        PATH: process.env.PATH,
+        ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}),
+      },
+    },
+  )
+  if (run.status === 2 && !run.error && !run.stderr.length) return null
+  if (run.error || run.status !== 0 || !run.stdout.length) throw Error('image-worker')
   return run.stdout
 }
-function reason(e){
-  return /^(?:api-\d+|http-\d+|lease|schema|configuration|destination|response|pagination|ambiguous-chat|budget|duplicate|image-worker)$/.test(e?.message)
-    ? e.message:'unavailable'
+function reason(e) {
+  return /^(?:api-\d+|http-\d+|lease|schema|configuration|destination|response|pagination|ambiguous-chat|budget|duplicate|image-worker)$/.test(
+    e?.message,
+  )
+    ? e.message
+    : 'unavailable'
 }
-export async function processOne(store,client,clean=cleanImage,now=Date.now){
-  const row=store.next(now())
-  if(!row)return 'empty'
-  try{
-    await client.deliver(row,clean,store.reserve)
+export async function processOne(store, client, clean = cleanImage, now = Date.now) {
+  const row = store.next(now())
+  if (!row) return 'empty'
+  try {
+    await client.deliver(row, clean, store.reserve)
     return 'sent'
-  }catch(e){
-    const code=reason(e)
-    const delay=code==='budget'?3600000:Math.min(3600000,30000*2**Math.min(8,row.attempts))
-    if(code!=='lease')row.retry(now()+delay,code)
+  } catch (e) {
+    const code = reason(e)
+    const delay = code === 'budget' ? 3600000 : Math.min(3600000, 30000 * 2 ** Math.min(8, row.attempts))
+    if (code !== 'lease') row.retry(now() + delay, code)
     return code
   }
 }
-async function main(mode='run'){
-  if(!['run','prepare','find-chat','status'].includes(mode))throw Error('configuration')
-  const client=mode==='status'?null:feishu()
-  if(mode==='find-chat')return console.log('NAN_FEEDBACK_CHAT_ID='+await client.findChat())
-  if(mode==='prepare'){
+async function main(mode = 'run') {
+  if (!['run', 'prepare', 'find-chat', 'status'].includes(mode)) throw Error('configuration')
+  const client = mode === 'status' ? null : feishu()
+  if (mode === 'find-chat') return console.log('NAN_FEEDBACK_CHAT_ID=' + (await client.findChat()))
+  if (mode === 'prepare') {
     await client.prepare()
     return console.log('反馈表已就绪')
   }
-  if(!process.env.NAN_FEEDBACK_DB)throw Error('configuration')
-  const store=openFeedback(process.env.NAN_FEEDBACK_DB)
-  try{
-    if(mode==='status')return console.log(JSON.stringify(store.stats()))
-    let nextCleanup=0
-    for(;;){
-      if(Date.now()>=nextCleanup){
+  if (!process.env.NAN_FEEDBACK_DB) throw Error('configuration')
+  const store = openFeedback(process.env.NAN_FEEDBACK_DB)
+  try {
+    if (mode === 'status') return console.log(JSON.stringify(store.stats()))
+    let nextCleanup = 0
+    for (;;) {
+      if (Date.now() >= nextCleanup) {
         store.cleanup()
-        nextCleanup=Date.now()+3600000
+        nextCleanup = Date.now() + 3600000
       }
-      if(loadavg()[0]>availableParallelism()*0.85){await wait(15000);continue}
-      const status=await processOne(store,client)
-      if(!['empty','sent'].includes(status))console.error('feedback:',status)
-      await wait(status==='sent'?1200:status==='empty'?5000:15000)
+      if (loadavg()[0] > availableParallelism() * 0.85) {
+        await wait(15000)
+        continue
+      }
+      const status = await processOne(store, client)
+      if (!['empty', 'sent'].includes(status)) console.error('feedback:', status)
+      await wait(status === 'sent' ? 1200 : status === 'empty' ? 5000 : 15000)
     }
-  }finally{store.close()}
+  } finally {
+    store.close()
+  }
 }
-if(import.meta.main)main(process.argv[2]).catch(e=>{
-  console.error('feedback:',reason(e))
-  process.exitCode=1
-})
+if (import.meta.main)
+  main(process.argv[2]).catch((e) => {
+    console.error('feedback:', reason(e))
+    process.exitCode = 1
+  })

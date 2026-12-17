@@ -2,156 +2,228 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import { numberOf } from '../../server/feedback-store.js'
 
-const name='南桌游社反馈'
-const labels={bug:'游戏问题',performance:'卡顿掉线',idea:'建议',other:'其他'}
-const columns=['反馈编号','提交时间','来源','游戏','版本','分类','反馈内容','设备','玩家代号','对局','状态','归档键','附件说明','截图']
-const fields=columns.map(field_name=>({field_name,type:field_name==='截图'?17:field_name==='提交时间'?5:1}))
-function requireValue(value,code='response'){
-  if(!value)throw Error(code)
+const name = '南桌游社反馈'
+const labels = { bug: '游戏问题', performance: '卡顿掉线', idea: '建议', other: '其他' }
+const columns = [
+  '反馈编号',
+  '提交时间',
+  '来源',
+  '游戏',
+  '版本',
+  '分类',
+  '反馈内容',
+  '设备',
+  '玩家代号',
+  '对局',
+  '状态',
+  '归档键',
+  '附件说明',
+  '截图',
+]
+const fields = columns.map((field_name) => ({
+  field_name,
+  type: field_name === '截图' ? 17 : field_name === '提交时间' ? 5 : 1,
+}))
+function requireValue(value, code = 'response') {
+  if (!value) throw Error(code)
   return value
 }
-const plain=content=>({tag:'plain_text',content})
-const id=value=>requireValue(typeof value==='string'&&/^[a-zA-Z0-9_-]+$/.test(value)&&value)
+const plain = (content) => ({ tag: 'plain_text', content })
+const id = (value) => requireValue(typeof value === 'string' && /^[a-zA-Z0-9_-]+$/.test(value) && value)
 
 // Pace actual request bytes, including multipart framing, instead of sleeping after a burst.
-async function* paced(bytes){
-  for(let i=0;i<bytes.length;i+=8192){
-    const part=bytes.subarray(i,i+8192)
-    await wait(Math.ceil(part.length*1000/131072))
+async function* paced(bytes) {
+  for (let i = 0; i < bytes.length; i += 8192) {
+    const part = bytes.subarray(i, i + 8192)
+    await wait(Math.ceil((part.length * 1000) / 131072))
     yield part
   }
 }
-export function feishu(env=process.env,request=fetch){
-  const {NAN_FEEDBACK_APP_ID:app,NAN_FEEDBACK_APP_SECRET:secret,NAN_FEEDBACK_CHAT_ID:chat}=env
-  const base=/^(https:\/\/[a-z0-9-]+\.feishu\.cn\/base\/([A-Za-z0-9]+))\/?(?:\?.*)?$/.exec(env.NAN_FEEDBACK_BASE_URL)
-  requireValue(app&&secret,'configuration')
-  const tables='bitable/v1/apps/'+base?.[2]+'/tables'
-  let token,expires=0,table
-  async function api(path,body,auth=true,upload=false){
-    if(auth && Date.now()>=expires){
-      const login=await api('auth/v3/tenant_access_token/internal',{app_id:app,app_secret:secret},false)
-      token=requireValue(login.tenant_access_token)
-      expires=Date.now()+1000*(requireValue(Number(login.expire))-90)
+export function feishu(env = process.env, request = fetch) {
+  const { NAN_FEEDBACK_APP_ID: app, NAN_FEEDBACK_APP_SECRET: secret, NAN_FEEDBACK_CHAT_ID: chat } = env
+  const base = /^(https:\/\/[a-z0-9-]+\.feishu\.cn\/base\/([A-Za-z0-9]+))\/?(?:\?.*)?$/.exec(
+    env.NAN_FEEDBACK_BASE_URL,
+  )
+  requireValue(app && secret, 'configuration')
+  const tables = 'bitable/v1/apps/' + base?.[2] + '/tables'
+  let token,
+    expires = 0,
+    table
+  async function api(path, body, auth = true, upload = false) {
+    if (auth && Date.now() >= expires) {
+      const login = await api(
+        'auth/v3/tenant_access_token/internal',
+        { app_id: app, app_secret: secret },
+        false,
+      )
+      token = requireValue(login.tenant_access_token)
+      expires = Date.now() + 1000 * (requireValue(Number(login.expire)) - 90)
     }
-    const headers=auth?{Authorization:'Bearer '+token}:{}
+    const headers = auth ? { Authorization: 'Bearer ' + token } : {}
     let data
-    if(upload){
-      headers['Content-Type']=body.type
-      headers['Content-Length']=String(body.bytes.length)
-      data=paced(body.bytes)
-    }else if(body){
-      headers['Content-Type']='application/json'
-      data=JSON.stringify(body)
+    if (upload) {
+      headers['Content-Type'] = body.type
+      headers['Content-Length'] = String(body.bytes.length)
+      data = paced(body.bytes)
+    } else if (body) {
+      headers['Content-Type'] = 'application/json'
+      data = JSON.stringify(body)
     }
-    const r=await request('https://open.feishu.cn/open-apis/'+path,{
-      method:body?'POST':'GET',headers,body:data,...(upload?{duplex:'half'}:{}),
-      signal:AbortSignal.timeout(15000),redirect:'error',
+    const r = await request('https://open.feishu.cn/open-apis/' + path, {
+      method: body ? 'POST' : 'GET',
+      headers,
+      body: data,
+      ...(upload ? { duplex: 'half' } : {}),
+      signal: AbortSignal.timeout(15000),
+      redirect: 'error',
     })
-    if(!r.ok){expires=0;throw Error('http-'+r.status)}
-    const response=await r.json()
-    if(response.code!==0){
-      expires=0
-      throw Error('api-'+Number(response.code))
+    if (!r.ok) {
+      expires = 0
+      throw Error('http-' + r.status)
     }
-    return auth?requireValue(response.data):response
+    const response = await r.json()
+    if (response.code !== 0) {
+      expires = 0
+      throw Error('api-' + Number(response.code))
+    }
+    return auth ? requireValue(response.data) : response
   }
-  async function list(path){
-    const items=[]
+  async function list(path) {
+    const items = []
     let cursor
-    for(let i=0;i<10;i++){
-      const page=await api(path+'?page_size=100'+(cursor?'&page_token='+encodeURIComponent(cursor):''))
-      items.push(...(page.items||[]))
-      if(!page.has_more)return items
-      cursor=requireValue(page.page_token && page.page_token!==cursor && page.page_token)
+    for (let i = 0; i < 10; i++) {
+      const page = await api(
+        path + '?page_size=100' + (cursor ? '&page_token=' + encodeURIComponent(cursor) : ''),
+      )
+      items.push(...(page.items || []))
+      if (!page.has_more) return items
+      cursor = requireValue(page.page_token && page.page_token !== cursor && page.page_token)
     }
     throw Error('pagination')
   }
-  async function findChat(){
-    const found=(await list('im/v1/chats')).filter(c=>c.name==='南桌游社 · 玩家反馈')
-    requireValue(found.length===1 && /^oc_[a-zA-Z0-9_-]+$/.test(found[0].chat_id),'ambiguous-chat')
+  async function findChat() {
+    const found = (await list('im/v1/chats')).filter((c) => c.name === '南桌游社 · 玩家反馈')
+    requireValue(found.length === 1 && /^oc_[a-zA-Z0-9_-]+$/.test(found[0].chat_id), 'ambiguous-chat')
     return found[0].chat_id
   }
-  async function prepare(){
-    if(table)return table
-    requireValue(base&&/^oc_[a-zA-Z0-9_-]+$/.test(chat),'configuration')
-    const matches=(await list(tables)).filter(t=>t.name===name)
-    requireValue(matches.length<=1,'schema')
+  async function prepare() {
+    if (table) return table
+    requireValue(base && /^oc_[a-zA-Z0-9_-]+$/.test(chat), 'configuration')
+    const matches = (await list(tables)).filter((t) => t.name === name)
+    requireValue(matches.length <= 1, 'schema')
     // Recover an ambiguous table creation by listing again on the next attempt.
-    const target=matches[0]||await api(tables,{table:{name,default_view_name:'全部反馈',fields}})
-    const tid=id(target.table_id)
-    const actual=await list(tables+'/'+tid+'/fields')
-    requireValue(fields.every(f=>actual.some(x=>x.field_name===f.field_name&&x.type===f.type)),'schema')
-    const destination=createHash('sha256').update([app,base[1],tid,chat].join('|')).digest('hex')
-    return table={tid,destination,records:tables+'/'+tid+'/records'}
+    const target =
+      matches[0] || (await api(tables, { table: { name, default_view_name: '全部反馈', fields } }))
+    const tid = id(target.table_id)
+    const actual = await list(tables + '/' + tid + '/fields')
+    requireValue(
+      fields.every((f) => actual.some((x) => x.field_name === f.field_name && x.type === f.type)),
+      'schema',
+    )
+    const destination = createHash('sha256').update([app, base[1], tid, chat].join('|')).digest('hex')
+    return (table = { tid, destination, records: tables + '/' + tid + '/records' })
   }
-  async function photo(jpeg,filename,reserve){
-    const form=new FormData()
-    form.set('file_name',filename)
-    form.set('parent_type','bitable_image')
-    form.set('parent_node',base[2])
-    form.set('size',String(jpeg.length))
-    form.set('file',new Blob([jpeg],{type:'image/jpeg'}),filename)
-    const encoded=new Response(form)
-    const bytes=Buffer.from(await encoded.arrayBuffer())
-    if(!reserve('out',bytes.length))throw Error('budget')
-    const result=await api('drive/v1/medias/upload_all',{bytes,type:encoded.headers.get('content-type')},true,true)
+  async function photo(jpeg, filename, reserve) {
+    const form = new FormData()
+    form.set('file_name', filename)
+    form.set('parent_type', 'bitable_image')
+    form.set('parent_node', base[2])
+    form.set('size', String(jpeg.length))
+    form.set('file', new Blob([jpeg], { type: 'image/jpeg' }), filename)
+    const encoded = new Response(form)
+    const bytes = Buffer.from(await encoded.arrayBuffer())
+    if (!reserve('out', bytes.length)) throw Error('budget')
+    const result = await api(
+      'drive/v1/medias/upload_all',
+      { bytes, type: encoded.headers.get('content-type') },
+      true,
+      true,
+    )
     return id(result.file_token)
   }
-  async function archive(row,records,clean,reserve){
-    const key=row.id
+  async function archive(row, records, clean, reserve) {
+    const key = row.id
     // A crash or a lost response may have happened after creation but before local commit.
-    if(row.destination){
-      const result=await api(records+'/search?page_size=2',{
-        field_names:['归档键'],filter:{conjunction:'and',conditions:[{field_name:'归档键',operator:'is',value:[key]}]},
+    if (row.destination) {
+      const result = await api(records + '/search?page_size=2', {
+        field_names: ['归档键'],
+        filter: { conjunction: 'and', conditions: [{ field_name: '归档键', operator: 'is', value: [key] }] },
       })
-      requireValue(!result.has_more && (result.items?.length||0)<2,'duplicate')
-      if(result.items?.length)return id(result.items[0].record_id)
+      requireValue(!result.has_more && (result.items?.length || 0) < 2, 'duplicate')
+      if (result.items?.length) return id(result.items[0].record_id)
     }
-    const files=[]
-    let dropped=0
-    for(const {slot,jpeg,token:cached} of row.pictures){
-      let file_token=cached
-      if(!cached){
-        const bytes=await clean(jpeg)
-        if(!bytes){dropped++;continue}
-        file_token=await photo(bytes,numberOf(key)+'-'+(slot+1)+'.jpg',reserve)
-        row.uploaded(slot,file_token)
+    const files = []
+    let dropped = 0
+    for (const { slot, jpeg, token: cached } of row.pictures) {
+      let file_token = cached
+      if (!cached) {
+        const bytes = await clean(jpeg)
+        if (!bytes) {
+          dropped++
+          continue
+        }
+        file_token = await photo(bytes, numberOf(key) + '-' + (slot + 1) + '.jpg', reserve)
+        row.uploaded(slot, file_token)
       }
-      files.push({file_token})
+      files.push({ file_token })
     }
-    const p=row.payload
-    const result=await api(records+'?client_token='+key,{fields:{
-      反馈编号:numberOf(key),提交时间:row.created,来源:p.page,游戏:p.game||'平台',版本:p.version||'',
-      分类:labels[p.category],反馈内容:p.text,设备:p.device,玩家代号:row.actor.slice(0,16),对局:p.matchId||'',
-      状态:'待处理',归档键:key,附件说明:dropped?'有 '+dropped+' 张无效图片已过滤':'',
-      ...(files.length?{截图:files}:{}),
-    }})
+    const p = row.payload
+    const result = await api(records + '?client_token=' + key, {
+      fields: {
+        反馈编号: numberOf(key),
+        提交时间: row.created,
+        来源: p.page,
+        游戏: p.game || '平台',
+        版本: p.version || '',
+        分类: labels[p.category],
+        反馈内容: p.text,
+        设备: p.device,
+        玩家代号: row.actor.slice(0, 16),
+        对局: p.matchId || '',
+        状态: '待处理',
+        归档键: key,
+        附件说明: dropped ? '有 ' + dropped + ' 张无效图片已过滤' : '',
+        ...(files.length ? { 截图: files } : {}),
+      },
+    })
     return id(result.record?.record_id)
   }
-  async function deliver(row,clean,reserve){
-    const {tid,records,destination}=await prepare()
-    requireValue(!row.destination||row.destination===destination,'destination')
-    if(!row.destination)row.bind(destination)
-    let record=row.record
-    if(!record){
-      record=await archive(row,records,clean,reserve)
+  async function deliver(row, clean, reserve) {
+    const { tid, records, destination } = await prepare()
+    requireValue(!row.destination || row.destination === destination, 'destination')
+    if (!row.destination) row.bind(destination)
+    let record = row.record
+    if (!record) {
+      record = await archive(row, records, clean, reserve)
       row.archived(record)
     }
-    const p=row.payload
-    const card={
-      header:{template:'green',title:plain(numberOf(row.id)+' · '+labels[p.category])},
-      elements:[
-        {tag:'div',text:plain(p.game?p.game+' v'+p.version:p.page)},
-        {tag:'div',text:plain(p.text)},
-        {tag:'action',actions:[{tag:'button',type:'primary',text:plain('查看反馈与截图'),
-          url:base[1]+'?table='+tid+'&record='+record}]},
+    const p = row.payload
+    const card = {
+      header: { template: 'green', title: plain(numberOf(row.id) + ' · ' + labels[p.category]) },
+      elements: [
+        { tag: 'div', text: plain(p.game ? p.game + ' v' + p.version : p.page) },
+        { tag: 'div', text: plain(p.text) },
+        {
+          tag: 'action',
+          actions: [
+            {
+              tag: 'button',
+              type: 'primary',
+              text: plain('查看反馈与截图'),
+              url: base[1] + '?table=' + tid + '&record=' + record,
+            },
+          ],
+        },
       ],
     }
-    const sent=await api('im/v1/messages?receive_id_type=chat_id',{
-      receive_id:chat,msg_type:'interactive',content:JSON.stringify(card),uuid:row.id,
+    const sent = await api('im/v1/messages?receive_id_type=chat_id', {
+      receive_id: chat,
+      msg_type: 'interactive',
+      content: JSON.stringify(card),
+      uuid: row.id,
     })
-    requireValue(sent.message_id && sent.chat_id===chat)
+    requireValue(sent.message_id && sent.chat_id === chat)
     row.done(Date.now())
   }
-  return {prepare,deliver,findChat}
+  return { prepare, deliver, findChat }
 }
