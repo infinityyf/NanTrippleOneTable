@@ -1,0 +1,13 @@
+node_modules/
+dist/
+*.pem
+*.key
+.env
+*.log
+output/
+tmp/
+.playwright-cli/
+# This game's structured rule data is part of its source.
+!/data/
+/data/*
+!/data/*.json

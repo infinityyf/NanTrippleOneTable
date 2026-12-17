@@ -1,0 +1,25 @@
+{
+  "name": "nan-gloomhaven",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.13.0"
+  },
+  "scripts": {
+    "prestart": "npm run build",
+    "test": "node --test rules.test.js",
+    "build": "node build.js",
+    "start": "node preview.js",
+    "keygen": "node sign.js keygen",
+    "sign": "node sign.js sign"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "@playwright/cli": "0.1.26",
+    "esbuild": "0.28.2"
+  }
+}
