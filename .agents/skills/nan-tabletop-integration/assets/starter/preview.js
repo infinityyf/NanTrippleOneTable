@@ -22,15 +22,21 @@ const collect = (fn) => {
       console.error('NAN_LOG', JSON.stringify(frame))
     },
   })
-  return { result: fn(log), entries }
+  try {
+    return { result: fn(log), error: null, entries }
+  } catch (error) {
+    return { result: null, error, entries }
+  }
 }
 const reset = () => {
-  const { result, entries } = collect((log) => run(driver, { op: 'setup', seats, hostSeat }, { log }))
+  const { result, error, entries } = collect((log) => run(driver, { op: 'setup', seats, hostSeat }, { log }))
+  if (error) return { error, entries }
   step = result
   windowId = 1
-  return entries
+  return { error: null, entries }
 }
-reset()
+const initial = reset()
+if (initial.error) throw initial.error
 const media = resourceView(pkg.manifest.id, pkg.resources)
 const pages = {
   ...pkg.files,
@@ -49,31 +55,40 @@ const server = createServer(async (req, res) => {
         '<meta charset="utf-8"><title>本机联调</title><body style="background:#183931;color:white;font:16px system-ui;margin:8px">单机联调　<select></select> 房主 <select id="host"></select> <button id="reset">重新开局</button> <details id="logbox" style="display:inline-block;margin-left:12px"><summary style="cursor:pointer">日志 (<span id="logcount">0</span>)</summary><div style="position:fixed;left:8px;right:8px;bottom:8px;max-height:34vh;overflow:auto;background:#101c19;border:1px solid #3c6b5e;padding:8px;font:12px/1.5 ui-monospace,monospace;z-index:10"><div style="margin-bottom:6px"><button id="logclear" type="button">清空</button> <button id="logcopy" type="button">复制 JSONL</button></div><pre id="logs" style="margin:0;white-space:pre-wrap"></pre></div></details><iframe style="display:block;width:100%;height:90vh;border:0;margin-top:8px" src="/index.html"></iframe><script type="module" src="/lab.js"></script></body>',
       )
   if (req.url === '/step' && req.method === 'POST' && req.headers.origin === origin) {
+    let logs = []
     try {
       let text = ''
       for await (const chunk of req) {
         text += chunk
-        if (text.length > 32768) throw Error()
+        if (text.length > 32768) throw Error('请求体过大')
       }
       const { seat, action, resetGame, transfer } = JSON.parse(text)
-      let logs = []
       if (transfer !== undefined) {
-        if (action || (transfer !== null && !seats.includes(transfer))) throw Error()
+        if (action || (transfer !== null && !seats.includes(transfer))) throw Error('无效房主席位')
         hostSeat = transfer
       }
-      if (resetGame) logs = logs.concat(reset())
+      if (resetGame) {
+        const out = reset()
+        logs = logs.concat(out.entries)
+        if (out.error) throw out.error
+      }
       if (action) {
-        if (!seats.includes(seat) || step.out.scores) throw Error()
+        if (!seats.includes(seat) || step.out.scores) throw Error('当前不可提交动作')
         const runOut = collect((log) =>
           run(driver, { op: 'act', state: step.state, seats, seat, hostSeat, action }, { log }),
         )
         logs = logs.concat(runOut.entries)
-        if (runOut.result.error) return res.end(JSON.stringify({ ...runOut.result, _logs: logs }))
+        if (runOut.error) throw runOut.error
+        if (runOut.result.error) {
+          res.writeHead(200, { 'Content-Type': 'application/json;charset=utf-8' })
+          return res.end(JSON.stringify({ ...runOut.result, _logs: logs }))
+        }
         step = runOut.result
         if (!step.out.private) windowId++
       }
       const players = seats.map((s) => ({ id: String(s), seat: s, name: s + ' 号位', avatar: s }))
       const scores = step.out.scores
+      res.writeHead(200, { 'Content-Type': 'application/json;charset=utf-8' })
       res.end(
         JSON.stringify({
           matchId: 'local',
@@ -92,8 +107,14 @@ const server = createServer(async (req, res) => {
           _logs: logs,
         }),
       )
-    } catch {
-      res.writeHead(400).end()
+    } catch (e) {
+      res.writeHead(400, { 'Content-Type': 'application/json;charset=utf-8' })
+      res.end(
+        JSON.stringify({
+          error: { code: e?.code || 'RULE_ERROR', message: e?.message || '规则执行失败' },
+          _logs: logs,
+        }),
+      )
     }
     return
   }

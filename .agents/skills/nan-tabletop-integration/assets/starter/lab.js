@@ -27,7 +27,7 @@ async function step(input = {}) {
   const result = await fetch('/step', {
     method: 'POST',
     body: JSON.stringify({ seat: Number(select.value) || 1, ...input }),
-  }).then((r) => r.json())
+  }).then((r) => r.json().catch(() => ({ error: { message: '本地联调请求失败' } })))
   if (Array.isArray(result._logs)) {
     for (const item of result._logs) pushLog(item)
     delete result._logs
