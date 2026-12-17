@@ -108,6 +108,8 @@ PR 检查记录候选 SHA-256 和语音、实时通道、机器人三项能力�
 
 ## 部署平台
 
+可选的[飞书上线助手](../deploy/feishu/README.md)使用独立自建应用。只有所有者在私聊指定的本群成员能发起两种模式，先预检再复核。GitHub 通过所有者限定到本仓库的授权执行。普通通知群成员不会自动获得上线资格。
+
 GitHub 工作流和评审规则从受保护的主线执行。平台合并只构建生产包。**所有者在 GitHub 发起，正式服务器执行**，无需等待定时检查。游戏签名、同步和热更新仍走独立流程。
 
 1. 在 [Platform](https://github.com/infinityyf/NanTrippleOneTable/actions/workflows/verify.yml) 找到 main 成功的构建，确认提交和 `platform-<完整提交号>` 制品。复制网址 `/actions/runs/` 后的数字。若需要重建，选 Run workflow → main，只勾选平台构建，游戏留空。

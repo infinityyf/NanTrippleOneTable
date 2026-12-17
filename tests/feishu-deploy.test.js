@@ -1,0 +1,265 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { bridge } from '../deploy/feishu/bridge.mjs'
+import { State } from '../deploy/feishu/state.mjs'
+import { chat } from '../deploy/feishu/chat.mjs'
+import { github } from '../deploy/feishu/github.mjs'
+
+const app = 'cli_demo',
+  group = 'oc_internal',
+  owner = 'ou_owner0000',
+  member = 'ou_member01',
+  dm = 'oc_private0'
+const config = { app, group, owner, live: true }
+const sha = 'a'.repeat(40)
+const repo = { id: 1495223160 }
+const build = {
+  id: 77,
+  path: '.github/workflows/verify.yml',
+  repository: repo,
+  head_repository: repo,
+  head_branch: 'main',
+  head_sha: sha,
+  event: 'workflow_dispatch',
+  status: 'completed',
+  conclusion: 'success',
+  run_attempt: 1,
+}
+const artifact = {
+  id: 31,
+  name: 'platform-' + sha,
+  digest: 'sha256:' + 'c'.repeat(64),
+  expired: false,
+  workflow_run: { id: 77 },
+  size_in_bytes: 5500,
+}
+const actor = { id: 23354228 }
+
+async function setup(options = {}) {
+  const cfg = { ...config, ...options }
+  const state = new State(':memory:', cfg)
+  const users = new Map([
+    [owner, '群主'],
+    [member, '同名'],
+    ['ou_member02', '同名'],
+  ])
+  const messages = [],
+    requests = [],
+    jobs = []
+  const f = {
+    state,
+    users,
+    messages,
+    requests,
+    jobs,
+    head: sha,
+    build: { ...build },
+    artifact: { ...artifact },
+    job: 'success',
+  }
+  const api = async (path, body) => {
+    if (body) {
+      assert.equal(path, 'actions/workflows/deploy-platform.yml/dispatches')
+      assert.equal(body.ref, 'main')
+      assert.deepEqual(body.inputs, {
+        mode: body.inputs.mode,
+        build: '77',
+        pin: sha + ':77:1:31:' + artifact.digest,
+      })
+      requests.push(body.inputs.mode)
+      if (f.unknown) throw Error('connection lost')
+      return { workflow_run_id: 100 + requests.length }
+    }
+    if (path === 'commits/main') return { sha: f.head }
+    if (path.startsWith('actions/workflows/verify.yml/runs?')) return { workflow_runs: [f.build] }
+    if (path.startsWith('actions/runs/77/artifacts?')) return { total_count: 1, artifacts: [f.artifact] }
+    if (path.endsWith('/attempts/1/jobs'))
+      return {
+        jobs: [
+          {
+            name: 'deploy',
+            status: 'completed',
+            conclusion: f.job,
+            steps: [
+              {
+                name: 'Verify immutable main artifact and request the selected operation',
+                conclusion: 'success',
+              },
+            ],
+          },
+        ],
+      }
+    if (/^actions\/runs\/10[12]$/.test(path)) {
+      const id = Number(path.split('/').pop())
+      const run = {
+        ...build,
+        id,
+        actor,
+        triggering_actor: actor,
+        path: '.github/workflows/deploy-platform.yml',
+        display_title: 'platform 77 ' + requests.at(-1),
+        ...f.override,
+      }
+      jobs.push(run)
+      return run
+    }
+    assert.fail(path)
+  }
+  const service = bridge({
+    config: cfg,
+    api,
+    state,
+    pause: async () => {
+      await f.beforeResult?.()
+    },
+    chat: {
+      members: async (id) => {
+        assert.equal(id, group)
+        return new Map(users)
+      },
+      send: async (to, card) => {
+        assert.ok([group, owner].includes(to))
+        const message = 'om_' + randomUUID(),
+          chat = to === owner ? dm : group
+        messages.push({ to, card, message, chat })
+        return { message, chat }
+      },
+    },
+  })
+  Object.assign(f, service)
+  await service.poll()
+  f.event = (mode, who = owner, index = 0) => {
+    const row = messages[index]
+    const button = row.card.elements.flatMap((x) => x.actions || []).filter((x) => x.value)[mode]
+    return {
+      app_id: app,
+      event_id: randomUUID(),
+      create_time: String(Date.now()),
+      operator: { open_id: who },
+      context: { open_message_id: row.message, open_chat_id: row.chat },
+      action: { tag: 'button', value: button.value },
+    }
+  }
+  return f
+}
+
+for (const [i, mode] of ['idle', 'reconnect'].entries())
+  test('一键 ' + mode + ' 先预检再上线，双击、重复事件和已完成版本不得重放', async () => {
+    const f = await setup()
+    await f.poll()
+    assert.equal(f.messages.length, 1)
+    const event = f.event(i)
+    const a = f.handle(event)
+    assert.equal(f.handle(f.event(1 - i)).toast.type, 'warning')
+    await a.task
+    assert.deepEqual(f.requests, ['preview', mode])
+    for (const e of [event, f.event(i)]) assert.equal(f.handle(e).toast.type, 'error')
+    assert.equal(f.state.flag('active'), undefined)
+  })
+test('拒绝转发、跨应用、过期回调、伪造按钮、同名群员和非管理员管理请求', async () => {
+  const f = await setup()
+  for (const event of [
+    f.event(0, member),
+    f.event(2, member),
+    { ...f.event(0), app_id: 'another' },
+    { ...f.event(0), create_time: '0' },
+    { ...f.event(0), action: { tag: 'button', value: { key: 'reconnect' } } },
+    { ...f.event(0), context: { ...f.event(0).context, open_chat_id: 'oc_external' } },
+    { ...f.event(0), context: { ...f.event(0).context, open_message_id: 'om_fake' } },
+  ]) {
+    assert.equal(f.handle(event).toast.type, 'error')
+  }
+  assert.deepEqual(f.requests, [])
+})
+test('只有固定管理员能在私聊授权和撤销，名单按 Open ID，私聊按钮只能提交一次', async () => {
+  const f = await setup()
+  await f.handle(f.event(2)).task
+  assert.equal(f.messages[1].to, owner)
+  assert.equal(f.handle(f.event(1, member, 1)).toast.type, 'error')
+  await f.handle(f.event(1, owner, 1)).task
+  assert.ok(f.state.allowed(member))
+  assert.equal(f.handle(f.event(0, 'ou_member02')).toast.type, 'error')
+  assert.equal(f.handle(f.event(1, owner, 1)).toast.type, 'error')
+  await f.handle(f.event(2)).task
+  await f.handle(f.event(1, owner, 3)).task
+  assert.equal(f.handle(f.event(0, member)).toast.type, 'error')
+  assert.deepEqual(f.requests, [])
+})
+test('退群、过期构建和 PR 产物都不能触发预检', async () => {
+  for (const change of [
+    (f) => f.users.delete(owner),
+    (f) => (f.head = 'b'.repeat(40)),
+    (f) => (f.artifact.expired = true),
+    (f) => (f.build.event = 'pull_request'),
+  ]) {
+    const f = await setup()
+    change(f)
+    await f.handle(f.event(0)).task
+    assert.deepEqual(f.requests, [])
+  }
+})
+test('预检中撤权、换包、换主线、退群、跳过任务、重跑、异常身份和其他构建结论都不能上线', async () => {
+  for (const change of [
+    (f) => f.state.allow(member, false),
+    (f) => f.users.delete(member),
+    (f) => f.artifact.id++,
+    (f) => (f.head = 'b'.repeat(40)),
+    (f) => (f.job = 'skipped'),
+    (f) => (f.override = { run_attempt: 2 }),
+    (f) => (f.override = { actor: { id: 1 } }),
+    (f) => (f.override = { display_title: 'platform 88 preview' }),
+  ]) {
+    const f = await setup()
+    f.state.allow(member, true)
+    f.beforeResult = () => change(f)
+    await f.handle(f.event(1, member)).task
+    assert.deepEqual(f.requests, ['preview'])
+  }
+})
+test('演练不发任何工作流，真实请求结果未知时持久锁阻止重试', async () => {
+  const dry = await setup({ live: false })
+  await dry.handle(dry.event(1)).task
+  assert.deepEqual(dry.requests, [])
+  const f = await setup()
+  f.unknown = true
+  await f.handle(f.event(1)).task
+  assert.equal(f.handle(f.event(0)).toast.type, 'warning')
+  assert.ok(f.state.flag('active'))
+  assert.deepEqual(f.requests, ['preview'])
+})
+test('群成员翻页检查，禁止重定向，凭据不进入卡片', async () => {
+  const calls = []
+  const send = async (url, opts) => {
+    calls.push(url)
+    assert.equal(opts.redirect, 'error')
+    if (url.includes('/auth/'))
+      return { ok: true, json: async () => ({ code: 0, tenant_access_token: 'tenant', expire: 7200 }) }
+    assert.equal(opts.headers.Authorization, 'Bearer tenant')
+    const next = url.includes('page_token=')
+    return {
+      ok: true,
+      json: async () => ({
+        code: 0,
+        data: {
+          items: [{ member_id: next ? member : owner, name: '张' }],
+          has_more: !next,
+          page_token: 'next',
+        },
+      }),
+    }
+  }
+  const bot = chat(app, 'secret', send)
+  assert.equal((await bot.members(group)).size, 2)
+  assert.equal(calls.length, 3)
+  const api = github('token', async (url, opts) => {
+    assert.ok(url.startsWith('https://api.github.com/repos/infinityyf/NanTrippleOneTable/'))
+    assert.equal(opts.redirect, 'error')
+    return { ok: true, json: async () => ({}) }
+  })
+  await api('commits/main')
+  const yml = readFileSync(new URL('../.github/workflows/deploy-platform.yml', import.meta.url), 'utf8')
+  assert.match(yml, /github.actor_id == '23354228'/)
+  assert.match(yml, /\$sha:\$BUILD:\$attempt:\$id:\$sum/)
+})

@@ -13,6 +13,10 @@ on:
         required: true
         options: [preview, idle, reconnect]
         default: preview
+      pin:
+        description: '飞书自动填写的构建与制品指纹。手工部署留空'
+        type: string
+        required: false
 permissions: {}
 jobs:
   deploy:
@@ -33,6 +37,7 @@ jobs:
         env:
           BUILD: ${{ inputs.build }}
           MODE: ${{ inputs.mode }}
+          PIN: ${{ inputs.pin }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
@@ -51,6 +56,10 @@ jobs:
           id="$(jq -er .id <<<"$artifact")"
           sum="$(jq -er .digest <<<"$artifact")"
           [[ "$id" =~ ^[1-9][0-9]+$ && "$sum" =~ ^sha256:[a-f0-9]{64}$ ]]
+          if [[ -n "$PIN" ]]; then
+            attempt="$(jq -er .run_attempt <<<"$run")"
+            [[ "$sha" == "$GITHUB_SHA" && "$PIN" == "$sha:$BUILD:$attempt:$id:$sum" ]]
+          fi
           gh api "$api/artifacts/$id/zip" > platform.zip
           echo "${sum#sha256:}  platform.zip" | sha256sum -c -
           echo "Platform $sha · $MODE · $sum" >> "$GITHUB_STEP_SUMMARY"
