@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { imageEligible, isImgBot } from '../.github/imgbot.mjs'
 import { memberApproval, repo, resolveApproval } from '../.github/publish-policy.mjs'
@@ -44,6 +45,27 @@ const change = {
 const allowed = (p = {}, r = {}, c = {}, token = proof) =>
   imageEligible({ ...pr, ...p }, { ...run, ...r }, { ...change, ...c }, repo, token)
 
+test('按 ImgBot 的匹配规则排除校验原始字节的图片，保留其他图片优化', () => {
+  const config = JSON.parse(readFileSync(new URL('../.imgbotconfig', import.meta.url), 'utf8'))
+  assert.equal(config.aggressiveCompression, false)
+  // Mirror Imgbot's CompressImagesFunction/ImageQuery.cs NormalizePattern for our patterns.
+  const patterns = config.ignoredFiles.map((pattern) => {
+    const normalized = pattern.replaceAll('\\', '/').replaceAll('**', '.*')
+    return new RegExp(normalized.startsWith('*') ? '.' + normalized : normalized, 'i')
+  })
+  const ignored = (path) => patterns.some((pattern) => pattern.test('/checkout/projects/' + path))
+  for (const name of ['02.png', '15.png', '36.png', 'future.PNG'])
+    assert(ignored('ember-deep/resources/play/' + name))
+  for (const id of [910001, 920001, 930001]) assert(ignored('gem-ateliers/media/paintings/' + id + '.png'))
+  for (const path of [
+    'ember-deep/evidence/02.png',
+    'ember-deep/resources/playback/02.png',
+    'alpha/resources/play/02.png',
+    'gem-ateliers/media/gallery/459052.jpg',
+    'gem-ateliers/media/paintings/910002.png',
+  ])
+    assert(!ignored(path), path)
+})
 test('ImgBot 只认本仓库、数字身份、准确提交和只读任务的完整证明', () => {
   assert(isImgBot(bot))
   assert(!trustedAuthor(bot.id))

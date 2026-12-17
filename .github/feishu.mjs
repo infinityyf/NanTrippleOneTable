@@ -224,7 +224,17 @@ async function approved(p, request) {
   return Boolean(decide(p, reviews, permissions, false, true))
 }
 
-export async function pullNotices(p, request, now) {
+// Legacy receipts included the review phase. Recognize them without replaying open PRs.
+function failureReceipt(p, run, sent) {
+  const attempt = '/failed/' + run.id + '/' + (run.run_attempt ?? 1)
+  const key = (kind) => 'pr/' + p.number + '/' + kind + '/' + p.head.sha + attempt
+  const id = digest(key('ci'))
+  const kinds = ['ci', 'ci/pending', 'ci/done', 'ci/unknown', 'ci/unavailable', 'review-ci', 'mismatch']
+  const previous = kinds.map(key).find((value) => sent.has(digest(value)))
+  return { attempt, id, previous }
+}
+
+export async function pullNotices(p, request, now, sent = new Map()) {
   if (p.base.ref !== 'main' || p.draft || !validId(p.number) || !/^[a-f0-9]{40}$/.test(p.head.sha)) return []
   if (!p.merged_at && p.state !== 'open') return []
   const sha = p.head.sha
@@ -265,6 +275,7 @@ export async function pullNotices(p, request, now) {
   const reason = status?.state === 'failure' ? (status.description ?? '') : ''
   const waiting = run?.conclusion === 'action_required' || run?.status === 'waiting'
   const failed = ['failure', 'timed_out', 'startup_failure'].includes(run?.conclusion)
+  const failure = failed && failureReceipt(p, run, sent)
   const synced = isSyncActor(run?.actor)
   function ciStatus() {
     if (builds.status === 'rejected') return '暂时无法读取'
@@ -282,8 +293,12 @@ export async function pullNotices(p, request, now) {
       ['查看审查', review.anchor ? url + review.anchor : url + '/files'],
     ]
     if (run) item.actions.push(['查看 CI', runLink(run.id)])
-    // Failed runs and rerun attempts are actionable even when the review did not change.
-    if (failed) item.key += '/failed/' + run.id + '/' + (run.run_attempt ?? 1)
+    if (failure) {
+      // A combined review alert also reports the failure, even if the review API later goes offline.
+      item.key += failure.attempt
+      item.failureKey = failure.id
+      if (type === 'ci' && failure.previous) item.key = failure.previous
+    }
     if (review.fingerprint) item.key += '/' + review.fingerprint
     if (review.blocked || review.passed) {
       item.group = digest('pr/' + p.number)
@@ -304,10 +319,15 @@ export async function pullNotices(p, request, now) {
     return card(
       failed ? 'review-ci' : 'review',
       title,
-      failed ? '请一并检查 CI 失败与审查意见。' : '请先核对审查意见，修复后推送到原分支。',
+      failed && !failure.previous ? '请一并检查 CI 失败与审查意见。' : '请先核对审查意见，修复后推送到原分支。',
       'red',
     )
   }
+  if (failed && review.level === 'P3')
+    return failure.previous
+      ? card('ci/done', 'Codex 提出 P3 建议', '请核对本次审查建议。')
+      : card('ci/done', 'CI 失败', '请先修复失败的检查，再核对审查建议。', 'red')
+  if (failed) return card('ci', 'CI 失败', '请查看失败的检查并修复。', 'red')
   const phase = review.unavailable
     ? 'unavailable'
     : review.passed
@@ -315,7 +335,6 @@ export async function pullNotices(p, request, now) {
       : review.unknown
         ? 'unknown'
         : 'pending'
-  if (failed) return card('ci/' + phase, 'CI 失败', '请查看失败的检查并修复。', 'red')
   if (reason.startsWith('Owner approval required'))
     return card('owner/' + phase, '需要人工审核', '请检查所有者批准、反对意见或暂停标签。')
   if (status?.state === 'failure' && !reason.startsWith('Branch behind main'))
@@ -428,6 +447,7 @@ export async function monitor({ state, request, status, deliver, now, save }) {
       await deliver(item)
     }
     sent.set(id, now)
+    if (item.failureKey) sent.set(item.failureKey, now)
     if (item.syncKey) latest.set(item.group, { id, key: item.syncKey })
     if (item.passKey) sent.set(item.passKey, now)
   }
@@ -441,7 +461,7 @@ export async function monitor({ state, request, status, deliver, now, save }) {
         if (p.merged_at && sent.has(digest('pr/' + p.number + '/merged'))) continue
         if (p.state === 'open' && Date.parse(p.updated_at) < now - 48 * hour) continue
         await attempt('PR ' + p.number, async () => {
-          const notices = await pullNotices(p, request, now)
+          const notices = await pullNotices(p, request, now, sent)
           if (notices.length && p.state === 'open') {
             const live = await request('pulls/' + p.number)
             if (

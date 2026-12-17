@@ -7,7 +7,7 @@
     "*.avif",
     "*.apng",
     "*.ico",
-    "projects/ember-deep/resources/play/*.png",
+    "projects/ember-deep/resources/play/[^/]+[.]png$",
     "projects/gem-ateliers/media/paintings/910001.png",
     "projects/gem-ateliers/media/paintings/920001.png",
     "projects/gem-ateliers/media/paintings/930001.png"

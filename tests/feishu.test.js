@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { previous, signedCard, send, pullNotices, runNotice, monitor } from '../.github/feishu.mjs'
@@ -274,6 +275,101 @@ test('主线机器人同步先等待结果，同一阻塞不重发，新问题�
     ['101', '102', '102', '103'],
   )
   assert.doesNotMatch(JSON.stringify(state), /Quota|Redact tokens|demo\.js/)
+})
+function failureMonitor(sent = {}) {
+  let state = { ...config, sent }
+  const messages = []
+  const scan = (summary, { notes, build, deliver, outage } = {}) => {
+    const request = fixture({
+      statuses: [],
+      runs: [{ ...run, conclusion: 'failure', ...build }],
+      summary,
+      notes,
+    })
+    return monitor({
+      now,
+      state,
+      request: async (path) => {
+        if (outage && path.startsWith('issues/')) throw Error('unavailable')
+        return request(path)
+      },
+      save: (next) => (state = next),
+      deliver: deliver ?? (async (item) => messages.push(item)),
+      status: async () => ({ games: [{ id: 'demo', game: { id: 'demo', version: '1.0.0' } }] }),
+    })
+  }
+  return { scan, messages }
+}
+test('同次 CI 失败只发一次，审查无发现、状态波动和接口恢复不重发', async () => {
+  const { scan, messages } = failureMonitor()
+  await scan(receipt(null, sha, 'running'))
+  await scan(receipt(false))
+  await scan([], { outage: true })
+  await scan(receipt(false).concat(receipt(false)))
+  await scan(receipt(false))
+  assert.equal(messages.length, 1)
+  assert.match(messages[0].title, /CI 失败/)
+  assert.match(messages[0].body, /等待本次审查完成/)
+  await scan(receipt(false), { build: { run_attempt: 2 } })
+  await scan(receipt(false), { build: { id: 101, conclusion: 'timed_out' } })
+  assert.equal(messages.length, 3)
+})
+test('CI 失败后新增阻塞意见和 P3 建议分别提醒，同一审查结论不重复', async () => {
+  const { scan, messages } = failureMonitor()
+  await scan([])
+  const advice = { notes: [finding('P3', 'Minor')] }
+  await scan(receipt(true), advice)
+  await scan(receipt(true), advice)
+  await scan(receipt(true))
+  await scan(receipt(true))
+  await scan(receipt(true), { notes: [note, finding('P1', 'Quota', 43)] })
+  await scan(receipt(false))
+  assert.equal(messages.length, 4)
+  assert.match(messages[1].title, /P3/)
+  assert.match(messages[2].title, /P2/)
+  assert.doesNotMatch(messages[2].body, /请一并检查 CI 失败/)
+  assert.match(messages[3].title, /P1/)
+  assert.equal(messages.filter((m) => /CI 失败/.test(m.title)).length, 1)
+})
+test('首次失败已经有 P3 建议时突出 CI，接口波动不重发，重跑失败仍要提醒', async () => {
+  const { scan, messages } = failureMonitor()
+  const notes = [finding('P3', 'Minor')]
+  await scan(receipt(true), { notes })
+  await scan([], { outage: true })
+  await scan(receipt(true), { notes })
+  await scan(receipt(true), { notes, build: { run_attempt: 2 } })
+  assert.equal(messages.length, 2)
+  for (const item of messages) {
+    assert.match(item.title, /CI 失败/)
+    assert.match(item.body, /仅 P3 建议/)
+  }
+})
+test('已有阻塞与 CI 失败合并提醒，发送失败可重试，随后审查接口不可用不补发失败卡', async () => {
+  const { scan, messages } = failureMonitor()
+  await assert.rejects(
+    scan(receipt(true), {
+      deliver: async () => {
+        throw Error('offline')
+      },
+    }),
+  )
+  await scan(receipt(true))
+  await scan([], { outage: true })
+  await scan(receipt(false))
+  assert.equal(messages.length, 1)
+  assert.match(messages[0].title, /P2/)
+  assert.match(messages[0].body, /CI　失败/)
+})
+test('兼容旧版按审查阶段记录的 CI 失败回执', async () => {
+  for (const phase of ['pending', 'done', 'unknown', 'unavailable']) {
+    const key = 'pr/82/ci/' + phase + '/' + sha + '/failed/100/1'
+    const { scan, messages } = failureMonitor({ [createHash('sha256').update(key).digest('hex')]: now })
+    await scan(receipt(false))
+    assert.equal(messages.length, 0)
+    await scan(receipt(true))
+    assert.equal(messages.length, 1)
+    assert.match(messages[0].title, /P2/)
+  }
 })
 test('开放 PR 的 CI 和审查接口独立降级，明细恢复后补发同一提交的完整结果', async () => {
   const outage = (pattern, request) => async (path) => {
