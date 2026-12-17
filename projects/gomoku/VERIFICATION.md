@@ -1,3 +1,11 @@
+# 五子棋 1.2.1 验收记录
+
+2026-12-18，Node.js 24.13.0，Chrome，本机切席试玩。构建的 `release.json` SHA-256 为 `027ceba2056d657ccec23759e6a62fa7025a8e1f3db5bcb2261dc82b6e76ae0c`。
+
+- `npm ci`、`npm test`（12 项）、`npm run build` 和主线接入检查器的 `release --require-compatibility --require-cover` 通过。对照 1.2.0，规则、动作与视图契约和资源清单一致。不读写个人存档，双方仍声明格式 1。可由维护者按单游戏流程回退到 1.2.0。
+- `npm start` 后在本地预览执行 `playwright-cli run-code --filename scripts/chat.pw`。确认棋桌聊天常驻、无菜单开关，输入框不抢初始焦点，回车与按钮均可发送，消息按纯文本换行，保留最近 30 条。覆盖正常落子、复盘、旁观和结算只读、新局清空。
+- 另测了 29 个窗口尺寸，含 320×568、390×844、568×320、1220×974 和 1920×763。棋盘、玩家、聊天和操作栏无重叠。未用正式账号或实体手机复测，未执行生产切换和回退。
+
 # 五子棋 1.2.0 验收记录
 
 2026-12-16，Node.js 24.13.0，Chrome，SDK v1。仅提交本游戏。本地使用单独 SQLite、临时 Ed25519 签名与真实宿主，测试身份与数据均为合成。候选 release.json 的 SHA-256 为 `e8b80ee836d8c05cc4bfa96ced1c61a0e5ead77c231b68c7f60efe6cfb64e4df`。

@@ -1,0 +1,76 @@
+async page => {
+  // Run on the game's local preview, which can switch seats and reset the match.
+  const frame = page.frames().find(f => f !== page.mainFrame())
+  await frame.locator('.ready #talk').waitFor()
+  const check = (ok, name) => { if (!ok) throw Error(name) }
+  const field = frame.getByRole('textbox', {name:'聊天内容'})
+  const lines = frame.locator('#messages div')
+  const seat = async n => {
+    await page.selectOption('select', String(n))
+    await frame.waitForFunction(n => n < 0
+      ? document.querySelector('.send input').disabled
+      : document.querySelector(n === 1 ? '#black span' : '#white span').textContent.includes('我'), n)
+  }
+  const send = async (text, click = false) => {
+    await field.fill(text)
+    if (click) await frame.getByRole('button', {name:'发送'}).click()
+    else await field.press('Enter')
+    await frame.waitForFunction(t => document.querySelector('#messages div:last-child span')?.textContent === t &&
+      !document.querySelector('.send input').value, text)
+  }
+  const reset = async () => {
+    await page.locator('body > button').evaluate(b => b.click())
+    await frame.waitForFunction(() => !document.querySelector('.send input').disabled &&
+      !document.querySelector('#messages').childElementCount && !document.querySelector('#grid i'))
+  }
+  await seat(1)
+  await reset()
+  check(!await frame.locator('nav #chat, dialog#talk, #talk .close').count(), '聊天开关未移除')
+  check(!await field.evaluate(el => el === document.activeElement), '聊天抢占焦点')
+  await send('你好')
+  await send('到我了', true)
+  await frame.locator('[data-point=H8]').click()
+  await frame.locator('[data-point=H8] i').waitFor()
+  await seat(2)
+  await send('<b>好棋</b>')
+  check(!await lines.locator('span b').count(), '消息必须按文本渲染')
+  await page.evaluate(() => {
+    Object.assign(document.querySelector('iframe').style, {
+      position:'fixed', top:'0', left:'0', margin:'0', width:'100vw', height:'100dvh',
+    })
+  })
+  for (const [width, height] of [[1220,974], [1920,763], [900,564], [390,844], [320,568], [568,320], [480,340]]) {
+    await page.setViewportSize({width, height})
+    for (const tools of ['nav', '#replay']) {
+      await frame.locator(tools).waitFor()
+      const clear = await frame.evaluate(tools => {
+        const rect = s => document.querySelector(s).getBoundingClientRect()
+        const r = rect('#talk')
+        return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
+          rect('#messages').height >= 18 && ['.board','#black','#white',tools].every(s => {
+            const p = rect(s)
+            return p.right <= r.left || p.left >= r.right || p.bottom <= r.top || p.top >= r.bottom
+          })
+      }, tools)
+      check(clear, width + '×' + height + ' 聊天与棋桌重叠')
+      await frame.locator(tools === 'nav' ? '#record' : '#live').click()
+    }
+  }
+  await field.fill('未发送')
+  await seat(-1)
+  check(await field.isDisabled() && await frame.locator('.send button').isDisabled() &&
+    !await field.inputValue() && await lines.count() === 3, '旁观只读')
+  await seat(2)
+  for (let i = 0; i < 29; i++) await send('消息' + i + '字'.repeat(35))
+  check(await lines.count() === 30, '消息数量')
+  check(await frame.locator('#messages').evaluate(n => n.scrollWidth === n.clientWidth &&
+    n.scrollHeight - n.scrollTop - n.clientHeight < 2), '长消息换行或滚动失败')
+  await frame.locator('#resign').click()
+  await frame.locator('#panel footer .primary').click()
+  await frame.locator('dialog[data-mode=result][open]').waitFor()
+  await frame.locator('dialog .close').click()
+  check(await field.isDisabled() && await lines.count() === 30, '结算只读')
+  await reset()
+  await page.reload()
+  return '常驻聊天、发送、落子、棋谱、旁观、滚动、结算和新局通过'
+}
