@@ -112,7 +112,7 @@ output(
           repositoryReview: 'trusted-ci', platformDeployment: 'owner-only',
           capabilityGrants: { scope: 'per-author', requires: 'trusted-ci', capabilities: capabilityNames },
         },
-        scheduled: {channel: 'nan-automatic', noticeSeconds: 600, window: 'Asia/Hong_Kong 06', scope: 'approved-game-only', platform: 'owner-only'},
+        scheduled: {channel: 'nan-automatic', noticeSeconds: 0, activeMatches: 'keep-version', nextMatch: 'latest', window: 'Asia/Hong_Kong 06', scope: 'approved-game-only', platform: 'owner-only'},
         enabled: false,
         status: '/api/v1/games/status',
         events: 'catalog',
