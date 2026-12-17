@@ -1,6 +1,6 @@
 {
   "id": "gomoku",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "name": "五子棋",
   "description": "十五路山水棋局。自选黑白，挑战大师 AI 或与好友对弈，局后可逐手复盘。",
   "genre": "策略棋类",

@@ -3,11 +3,12 @@ import host from '/config.js'
 import { board, coord } from './board.js'
 import { $, player, el, button, tool, unlock, chime } from './ui.js'
 
-let view, pending, online = true, replay = null, choice = null, lastRead = 0
+let view, pending, online = true, replay = null, choice = null
 let noticeTimer, resultTimer, expired = false, syncing = false, requiredWindow = 0
 const settings = { confirm: false, numbers: false, sounds: true }
 const panel = $('#panel')
-const talk = $('#talk')
+const messages = $('#messages')
+const field = $('.send input')
 const prompt = $('#prompt')
 const paint = board(choose)
 const sdk = connect({host, onView: update, onStatus})
@@ -16,7 +17,6 @@ const undo = tool('undo', '悔棋', () => propose('undo'))
 const draw = tool('draw', '求和', () => propose('draw'))
 const resign = tool('resign', '认输', () => confirmAction('确认认输？', '本局将立即结束，对方获胜。', {type:'resign'}))
 const record = tool('record', '棋谱', () => review(view.data.moves.length))
-const chat = tool('chat', '聊天', openChat)
 tool('options', '设置', options)
 $('nav').inert = true
 $('#first').onclick = () => review(0)
@@ -24,17 +24,15 @@ $('#prev').onclick = () => review(replay - 1)
 $('#next').onclick = () => review(replay + 1)
 $('#live').onclick = () => review(null)
 $('#replay input').oninput = e => review(+e.target.value)
-for (const d of [panel,talk]) {
-  d.querySelector('.close').onclick = () => d.close()
-  d.addEventListener('click', e => {
-    const r = d.getBoundingClientRect()
-    if (e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) d.close()
-  })
-}
+panel.querySelector('.close').onclick = () => panel.close()
+panel.addEventListener('click', e => {
+  const r = panel.getBoundingClientRect()
+  if (e.target === panel && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) panel.close()
+})
 document.addEventListener('pointerdown', () => { if (settings.sounds) unlock() })
 document.addEventListener('keydown', e => {
   if (settings.sounds) unlock()
-  if (e.key === 'Escape' && !panel.open && !talk.open) {
+  if (e.key === 'Escape' && !panel.open && e.target !== field) {
     choice = null
     review(null)
   }
@@ -71,7 +69,7 @@ async function submit(action) {
   const id = crypto.randomUUID()
   const start = view.window
   pending = action
-  choice = null
+  if (action.type !== 'chat') choice = null
   render()
   let receipt
   try {
@@ -84,8 +82,7 @@ async function submit(action) {
       if (['ROOM_EXPIRED','MATCH_RELEASED','GAME_OFFLINE'].includes(err.code)) expired = true
       const message = err.code === 'STALE_WINDOW' ? '局面已更新，请重新确认' :
         ['NETWORK','TIMEOUT'].includes(err.code) ? '结果待确认，请核对最新棋局' : err.message
-      if (talk.open) $('#chat-note').textContent = message
-      else notify(message)
+      notify(message)
     }
   } finally {
     requiredWindow = Math.max(requiredWindow, receipt?.window ?? start)
@@ -118,14 +115,15 @@ function update(next) {
   const changed = !same || previous?.moves.length !== d.moves.length || !!previous?.offer !== !!d.offer || next.me.seat !== view.me.seat || next.canAct !== view.canAct
   const ended = next.status !== 'active' && (!same || next.status !== view.status)
   if (!same) {
-    lastRead = d.chat.at(-1)?.id ?? 0
     replay = null
     expired = false
     requiredWindow = 0
     clearTimeout(resultTimer)
     panel.close()
-    talk.close()
-    $('#messages').removeAttribute('data-id')
+  }
+  if (!same || next.me.seat !== view.me.seat) {
+    field.value = ''
+    messages.replaceChildren()
   }
   if (changed) {
     choice = null
@@ -139,18 +137,16 @@ function update(next) {
   if (d.offer && !previous?.offer) {
     replay = null
     panel.close()
-    talk.close()
   }
   if (replay !== null) replay = Math.min(replay, d.moves.length)
   view = next
   if (ended) {
     replay = null
     panel.close()
-    talk.close()
     clearTimeout(resultTimer)
     resultTimer = setTimeout(() => {
       if (view.matchId !== next.matchId || view.status === 'active') return
-      if (replay === null && !panel.open && !talk.open) result()
+      if (replay === null && !panel.open) result()
     }, animate ? 1320 : 260)
   }
   if (settings.sounds && animate) chime(false)
@@ -207,8 +203,7 @@ function render(animate = false) {
   resign.disabled = !canAct()
   undo.hidden = draw.hidden = resign.hidden = !active || !me
   record.disabled = !n || !!d.offer
-  chat.classList.toggle('unread', !talk.open && lastRead < (d.chat.at(-1)?.id ?? 0))
-  if (talk.open) renderChat()
+  renderChat()
   banner()
 }
 
@@ -309,44 +304,37 @@ function options() {
     el('p', '拖动瞄准，移出棋盘取消。也可用方向键和回车。点击真人头像查看资料及好友选项。顶部换房可暂离，原局进行中可返回。'),
     button('返回房间', back))
 }
-function openChat() {
-  talk.showModal()
-  $('#chat-note').textContent = ''
-  chat.classList.remove('unread')
-  renderChat()
-  if (canAct()) $('.send input').focus()
-}
 function renderChat() {
-  const messages = $('#messages')
   const list = view.data.chat
-  const id = list.at(-1)?.id ?? 0
-  if (messages.dataset.id !== String(id)) {
-    const bottom = messages.scrollHeight - messages.clientHeight - messages.scrollTop < 20
-    messages.dataset.id = id
-    messages.replaceChildren()
-    list.forEach(m => {
-      const item = el('div', '', m.seat === view.me.seat ? 'sent' : '')
-      item.append(el('small', name(m.seat)), el('span', m.text))
+  const last = Number(messages.lastElementChild?.dataset.id ?? 0)
+  if (list.length && list.at(-1).id !== last) {
+    const bottom = !last || messages.scrollHeight - messages.clientHeight - messages.scrollTop < 20
+    // Keep the existing lines in place while reading earlier messages.
+    while (messages.firstElementChild && Number(messages.firstElementChild.dataset.id) < list[0].id) {
+      messages.firstElementChild.remove()
+    }
+    for (const m of list) {
+      if (m.id <= last) continue
+      const mine = m.seat === view.me.seat
+      const item = el('div', '', mine ? 'sent' : '')
+      item.dataset.id = m.id
+      item.append(el('b', mine ? '我' : name(m.seat)), el('span', m.text))
       messages.append(item)
-    })
-    if (!id) messages.append(el('p','暂无消息'))
+    }
     if (bottom || list.at(-1)?.seat === view.me.seat) messages.scrollTop = messages.scrollHeight
   }
-  lastRead = id
-  $('.send input').disabled = !view.canAct || !online || view.status !== 'active'
+  field.disabled = !view.me.seat || !view.canAct || !online || expired || view.status !== 'active'
   $('.send button').disabled = !canAct()
-  $('.send input').placeholder = !view.me.seat ? '旁观时仅可阅读' : view.status !== 'active' ? '请回房继续聊天'
-    : !view.canAct ? '请先接管座位' : '说点什么…'
+  field.placeholder = !view.me.seat ? '旁观只读' : view.status !== 'active' || expired ? '本局结束'
+    : !online ? '重连中…' : !view.canAct ? '请先接管' : '说点什么…'
 }
 $('.send button').onclick = sendChat
-$('.send input').onkeydown = e => {
+field.onkeydown = e => {
   if (e.key === 'Enter' && !e.isComposing) sendChat()
 }
 async function sendChat() {
-  const field = $('.send input')
   const text = field.value.trim()
   if (!text || !canAct()) return
-  $('#chat-note').textContent = ''
+  field.focus({preventScroll:true})
   if (await submit({type:'chat', text}) && field.value.trim() === text) field.value = ''
-  field.focus()
 }
