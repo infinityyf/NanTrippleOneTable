@@ -6,9 +6,10 @@ import { createLogger } from './logger.js'
 import { querySignedLogs, ingestClientLog, activeInfoGames, parseEd25519PublicKey } from './logs.js'
 import { resourceView, sendResource, route as resourceRoute, immutable } from '../sdk/resource-pack.mjs'
 import { createServer } from 'node:http'
-import { readFileSync, existsSync } from 'node:fs'
-import { stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readFileSync, existsSync, realpathSync, statSync } from 'node:fs'
+import { stat, readFile, realpath } from 'node:fs/promises'
+import { join, dirname } from 'node:path'
+import { promisify } from 'node:util'
 import { WebSocketServer } from 'ws'
 import { ZodError } from 'zod'
 import { root, openStore } from './db.js'
@@ -39,18 +40,58 @@ const json = (res, code, body) => {
 }
 // Keep the shell and personal responses uncached. Only the exact public bytes
 // named by a digest get long-lived caching, including after a game hot update.
-function publicAssets(){
- let html=readFileSync(join(root,'web/index.html'),'utf8')
+function publicAssets(dir){
+ let html=readFileSync(join(dir,'web/index.html'),'utf8')
  const files=new Map()
  for(const name of ['app.js','app.css','icons.svg']){
-   const src=join(root,'dist',name)
+   const src=join(dir,'dist',name)
    if(!existsSync(src))continue
    const bytes=readFileSync(src)
    const path='/static/'+hash(bytes)+'/'+name
    html=html.replace('/'+name,path)
-   files.set(path,{bytes,gzip:gzipSync(bytes),type:mime[name.split('.').pop()]})
+   files.set(path,{bytes,gzip:gzipSync(bytes),type:mime[name.split('.').pop()],src})
  }
- return {files,html}
+ return {files,html,dir}
+}
+
+// The host atomically points its trusted link at a verified release. Health checks
+// pick up only the shell, never scripts from the server, game or SDK directories.
+const compress = promisify(gzip)
+function platformShell(link) {
+  let current = publicAssets(link ? realpathSync(link) : root)
+  let loading
+  const retired = new Map()
+  async function refresh() {
+    const dir = await realpath(link)
+    if (dir === current.dir) return
+    let html = await readFile(join(dir, 'web/index.html'), 'utf8')
+    const files = new Map()
+    for (const name of ['app.js', 'app.css', 'icons.svg']) {
+      const src = join(dir, 'dist', name)
+      const bytes = await readFile(src)
+      const path = '/static/' + hash(bytes) + '/' + name
+      html = html.replace('/' + name, path)
+      files.set(path, { bytes, gzip: await compress(bytes), type: mime[name.split('.').pop()], src })
+    }
+    if (await realpath(link) !== dir) throw Error('Release moved during refresh')
+    // Keep only paths on disk for old tabs, not an extra bundle in memory per deploy.
+    for (const [path, file] of current.files) if (!files.has(path)) retired.set(path, file.src)
+    for (const path of files.keys()) retired.delete(path)
+    current = { dir, html, files }
+  }
+  return {
+    get active() { return current },
+    reload() {
+      if (link) return loading ??= refresh().finally(() => { loading = undefined })
+    },
+    async old(path) {
+      const src = retired.get(path)
+      if (!src) return
+      const bytes = await readFile(src)
+      if (hash(bytes) !== path.split('/')[2]) throw Error('Retired asset digest mismatch')
+      return { bytes, type: mime[path.split('.').pop()] }
+    },
+  }
 }
 // Start only the first row while the client is loading. Never preload game art on /play.
 function lobbyDocument(db, html) {
@@ -162,6 +203,7 @@ function fail(res, e, logger, ctx) {
 }
 export function platform({
   path,
+  releaseLink,
   delivery = process.env.NAN_DELIVERY === '1',
   runtime,
   logger: injectedLogger,
@@ -178,7 +220,8 @@ export function platform({
   origin = 'http://127.0.0.1:' + port,
   gameOrigin = 'http://localhost:' + gamePort,
 } = {}) {
-  const assets=publicAssets()
+  const shell = platformShell(releaseLink)
+  const reservation = releaseLink && join(dirname(releaseLink), '.switching')
   const sendGameText = gameText()
   const prefix = bundlePrefix(gameOrigin)
   const db = openStore(path)
@@ -366,17 +409,23 @@ export function platform({
     }
     if (pathname === '/mic.js') return asset(res, 'web/mic.js')
     if (pathname === '/voice.md') return asset(res, 'docs/voice.md')
+    const assets = shell.active
     if (pathname === '/' || isPlay){
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'})
       return res.end(isPlay ? assets.html : lobbyDocument(db, assets.html))
     }
-    const file=assets.files.get(pathname)
+    const file = assets.files.get(pathname) ?? (pathname.startsWith('/static/') && await shell.old(pathname))
     if(file){
-      const compressed=/(?:^|,)\s*gzip\s*(?:,|$)/i.test(req.headers['accept-encoding']??'')
+      const compressed=file.gzip && /(?:^|,)\s*gzip\s*(?:,|$)/i.test(req.headers['accept-encoding']??'')
       res.writeHead(200,{'Vary':'Accept-Encoding','Cache-Control':'public, max-age=31536000, immutable','Content-Type':file.type+'; charset=utf-8',...(compressed?{'Content-Encoding':'gzip'}:{})})
       return res.end(compressed?file.gzip:file.bytes)
     }
-    if (['/app.js', '/app.css', '/icons.svg'].includes(pathname)) return asset(res, 'dist' + pathname)
+    if (['/app.js', '/app.css', '/icons.svg'].includes(pathname)) {
+      const entry = [...assets.files].find(([path]) => path.endsWith(pathname))
+      if (!entry) return res.writeHead(404).end()
+      res.writeHead(200, { 'Content-Type': entry[1].type + '; charset=utf-8' })
+      return res.end(entry[1].bytes)
+    }
     const custom = /^\/game-covers\/([a-z][a-z0-9-]{1,39})\/([a-f0-9]{64})\.webp$/.exec(pathname)
     if (custom) {
       const [, id, key] = custom
@@ -452,7 +501,13 @@ export function platform({
           view: '/openapi.json#/components/schemas/View_' + id,
         })),
       })
-    if (pathname === '/health') return json(res, 200, { ok: db.one('SELECT 1 n').n === 1, api: 'v1' })
+    if (pathname === '/health') {
+      await shell.reload()
+      const idle = db.one(`SELECT NOT EXISTS(SELECT 1 FROM rooms WHERE closed IS NULL)
+        AND NOT EXISTS(SELECT 1 FROM matches WHERE ended IS NULL)
+        AND NOT EXISTS(SELECT 1 FROM site_maintenance) AS ready`)
+      return json(res, 200, { ok: true, api: 'v1', platformIdle: !!idle.ready, platformHot: !!releaseLink })
+    }
     if (pathname === '/config.json')
       return json(res, 200, {
         gameOrigin,
@@ -536,6 +591,10 @@ export function platform({
     const result = await transact((compute) => {
       ensure(!user || principal(db, key) === user, 'UNAUTHORIZED', '请先登录', 401)
       notify = batch()
+      if (reservation && op === 'rooms/create') {
+        const marker = statSync(reservation, { throwIfNoEntry: false })
+        ensure(!marker || Date.now() - marker.mtimeMs > 300000, 'BUSY', '平台正在升级，请稍后重试', 503)
+      }
       const out = dispatch({ db, op, b, user, key, online, notify, compute, now: Date.now() })
       const checked = spec.output.safeParse(out)
       if (!checked.success)

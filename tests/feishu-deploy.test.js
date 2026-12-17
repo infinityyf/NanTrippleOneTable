@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, mkdirSync, mkdtempDisposableSync } from 'node:fs'
+import { resolve, join } from 'node:path'
 import { bridge } from '../deploy/feishu/bridge.mjs'
 import { State } from '../deploy/feishu/state.mjs'
 import { chat } from '../deploy/feishu/chat.mjs'
@@ -39,7 +40,7 @@ const actor = { id: 23354228 }
 
 async function setup(options = {}) {
   const cfg = { ...config, ...options }
-  const state = new State(':memory:', cfg)
+  const state = new State(options.path ?? ':memory:', cfg)
   const users = new Map([
     [owner, '群主'],
     [member, '同名'],
@@ -58,6 +59,8 @@ async function setup(options = {}) {
     build: { ...build },
     artifact: { ...artifact },
     job: 'success',
+    idle: false,
+    result: 'Platform deployment confirmed',
   }
   const api = async (path, body) => {
     if (body) {
@@ -83,6 +86,7 @@ async function setup(options = {}) {
             status: 'completed',
             conclusion: f.job,
             steps: [
+              { name: f.result, conclusion: 'success' },
               {
                 name: 'Verify immutable main artifact and request the selected operation',
                 conclusion: 'success',
@@ -91,7 +95,7 @@ async function setup(options = {}) {
           },
         ],
       }
-    if (/^actions\/runs\/10[12]$/.test(path)) {
+    if (/^actions\/runs\/10[1-9]$/.test(path)) {
       const id = Number(path.split('/').pop())
       const run = {
         ...build,
@@ -108,6 +112,7 @@ async function setup(options = {}) {
     assert.fail(path)
   }
   const service = bridge({
+    idle: async () => f.idle,
     config: cfg,
     api,
     state,
@@ -145,7 +150,7 @@ async function setup(options = {}) {
   return f
 }
 
-for (const [i, mode] of ['idle', 'reconnect'].entries())
+for (const [i, mode] of ['safe', 'reconnect'].entries())
   test('一键 ' + mode + ' 先预检再上线，双击、重复事件和已完成版本不得重放', async () => {
     const f = await setup()
     await f.poll()
@@ -158,6 +163,91 @@ for (const [i, mode] of ['idle', 'reconnect'].entries())
     for (const e of [event, f.event(i)]) assert.equal(f.handle(e).toast.type, 'error')
     assert.equal(f.state.flag('active'), undefined)
   })
+test('无感上线等待空闲，重复点击和轮询不重复部署，空闲后复核并恢复', async () => {
+  const f = await setup()
+  const card = JSON.stringify(f.messages[0].card)
+  assert.match(card, /无感上线/)
+  assert.match(card, /强制上线/)
+  assert.doesNotMatch(card, /空闲上线|重连上线/)
+  f.result = 'Waiting for platform idle'
+  await f.handle(f.event(0)).task
+  assert.ok(f.state.flag('waiting'))
+  assert.ok(!f.state.flag('done'))
+  assert.match(f.handle(f.event(0)).toast.content, /等待/)
+  await f.poll()
+  await f.poll()
+  assert.deepEqual(f.requests, ['preview', 'safe'])
+  f.idle = true
+  await f.poll() // A room was created between the readiness hint and the host check.
+  assert.ok(f.state.flag('waiting'))
+  f.result = 'Platform deployment confirmed'
+  await Promise.all([f.poll(), f.poll()])
+  assert.deepEqual(f.requests, ['preview', 'safe', 'safe', 'safe'])
+  assert.ok(f.state.flag('done'))
+  assert.ok(!f.state.flag('waiting'))
+})
+test('重启后从助手自己的数据库恢复等待，未知工作流结果不得重复发送', async (t) => {
+  mkdirSync('output', { recursive: true })
+  const temp = mkdtempDisposableSync(resolve('output', 'feishu-sim-'))
+  t.after(() => temp.remove())
+  const path = join(temp.path, 'bridge.db')
+  const first = await setup({ path })
+  first.result = 'Waiting for platform idle'
+  await first.handle(first.event(0)).task
+  first.state.db.close()
+  const next = await setup({ path })
+  assert.equal(next.messages.length, 0)
+  assert.ok(next.state.flag('waiting'))
+  next.idle = true
+  next.unknown = true
+  await next.poll()
+  assert.deepEqual(next.requests, ['safe'])
+  assert.ok(next.state.flag('active'))
+  next.state.db.close()
+  const after = await setup({ path })
+  after.idle = true
+  await after.poll()
+  assert.deepEqual(after.requests, [])
+  assert.ok(after.state.flag('active'))
+  after.state.db.close()
+})
+test('等待期间撤销、退群、卡片过期或更换主线和制品，均取消原批准', async () => {
+  for (const change of [
+    f => f.users.delete(member),
+    f => f.users.delete(owner),
+    f => f.state.allow(member, false),
+    f => f.state.set('access/' + member, 're-granted'),
+    f => f.state.run('UPDATE cards SET expires=0'),
+    f => (f.head = 'd'.repeat(40)),
+    f => f.artifact.id++,
+    f => f.build.run_attempt++,
+  ]) {
+    const f = await setup()
+    f.state.allow(member, true)
+    f.result = 'Waiting for platform idle'
+    await f.handle(f.event(0, member)).task
+    change(f)
+    f.idle = true
+    await f.poll()
+    assert.ok(!f.state.flag('waiting'))
+    assert.ok(!f.state.flag('done'))
+    assert.deepEqual(f.requests, ['preview', 'safe'])
+  }
+})
+test('强制上线必须另行预检，取代等待任务。缺少明确的上线回执不能成功', async () => {
+  const f = await setup()
+  f.result = 'Waiting for platform idle'
+  await f.handle(f.event(0)).task
+  await f.handle(f.event(1)).task
+  assert.deepEqual(f.requests, ['preview', 'safe', 'preview', 'reconnect'])
+  assert.ok(!f.state.flag('waiting'))
+  assert.ok(f.state.flag('done'))
+  const incomplete = await setup()
+  incomplete.result = 'irrelevant'
+  await incomplete.handle(incomplete.event(0)).task
+  assert.ok(!incomplete.state.flag('done'))
+  assert.ok(!incomplete.state.flag('waiting'))
+})
 test('回调同时兼容微秒和毫秒，拒绝过期、未来和错误精度的时间戳', async () => {
   const f = await setup({ live: false })
   const at = (create_time) => f.handle({ ...f.event(0), create_time })

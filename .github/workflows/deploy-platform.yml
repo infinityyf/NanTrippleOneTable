@@ -8,10 +8,10 @@ on:
         type: string
         required: true
       mode:
-        description: 'preview 只验收，idle 空闲才部署，reconnect 保留对局并允许短暂重连'
+        description: 'preview 预检，safe 前端热更新或返回等待，idle 仅空闲部署，reconnect 强制重连'
         type: choice
         required: true
-        options: [preview, idle, reconnect]
+        options: [preview, safe, idle, reconnect]
         default: preview
       pin:
         description: '飞书自动填写的构建与制品指纹。手工部署留空'
@@ -34,6 +34,7 @@ jobs:
     steps:
       # Fresh runner, no checkout or PR code. Only the owner may request production.
       - name: Verify immutable main artifact and request the selected operation
+        id: operation
         env:
           BUILD: ${{ inputs.build }}
           MODE: ${{ inputs.mode }}
@@ -43,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$BUILD" =~ ^[1-9][0-9]{0,18}$ ]]
-          [[ "$MODE" =~ ^(preview|idle|reconnect)$ ]]
+          [[ "$MODE" =~ ^(preview|safe|idle|reconnect)$ ]]
           api="repos/$GITHUB_REPOSITORY/actions"
           run="$(gh api "$api/runs/$BUILD")"
           sha="$(jq -er 'select(.path==".github/workflows/verify.yml" and .head_branch=="main"
@@ -84,10 +85,20 @@ jobs:
                   result = json.load(response)
           except urllib.error.HTTPError as e:
               raise SystemExit(f'Platform rejected HTTP {e.code}. Check the host journal for this run.') from None
-          if result.get('sha') != env['SHA'] or result.get('result') not in (
-              ('verified','current') if env['MODE']=='preview' else ('deployed','current')):
+          allowed = ('verified', 'current') if env['MODE'] == 'preview' else ('deployed', 'current')
+          if env['MODE'] == 'safe':
+              allowed += ('waiting',)
+          if result.get('sha') != env['SHA'] or result.get('result') not in allowed:
               raise SystemExit('No matching confirmation')
+          with open(env['GITHUB_OUTPUT'], 'a') as output:
+              print('result=' + result['result'], file=output)
           with open(env['GITHUB_STEP_SUMMARY'],'a') as summary:
               print('Host confirmed',result['result'],file=summary)
           print('Host confirmed',result['result'])
           PY
+      - name: Waiting for platform idle
+        if: steps.operation.outputs.result == 'waiting'
+        run: echo 'No switch performed. Feishu will recheck this build when idle.'
+      - name: Platform deployment confirmed
+        if: inputs.mode == 'safe' && (steps.operation.outputs.result == 'deployed' || steps.operation.outputs.result == 'current')
+        run: echo 'Host confirmed the selected version.'

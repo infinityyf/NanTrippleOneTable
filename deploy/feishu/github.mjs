@@ -67,7 +67,7 @@ export async function candidate(api) {
 }
 
 export async function dispatch(api, target, mode) {
-  check(['preview', 'idle', 'reconnect'].includes(mode))
+  check(['preview', 'safe', 'reconnect'].includes(mode))
   const { workflow_run_id: id } = await api('actions/workflows/deploy-platform.yml/dispatches', {
     ref: 'main',
     inputs: { build: String(target.build), mode, pin: target.pin },
@@ -92,17 +92,10 @@ export async function finished(api, target, mode, id) {
   if (run.status !== 'completed') return 'pending'
   if (run.conclusion !== 'success') return 'failed'
   const { jobs } = await api(path + '/attempts/1/jobs')
-  return jobs.some(
-    (j) =>
-      j.name === 'deploy' &&
-      j.status === 'completed' &&
-      j.conclusion === 'success' &&
-      j.steps?.some(
-        (s) =>
-          s.name === 'Verify immutable main artifact and request the selected operation' &&
-          s.conclusion === 'success',
-      ),
-  )
-    ? 'success'
-    : 'failed'
+  const deployed = jobs.find(j => j.name === 'deploy' && j.status === 'completed' && j.conclusion === 'success')
+  const passed = name => deployed?.steps?.some(s => s.name === name && s.conclusion === 'success')
+  if (!passed('Verify immutable main artifact and request the selected operation')) return 'failed'
+  if (mode !== 'safe') return 'success'
+  if (passed('Waiting for platform idle')) return 'waiting'
+  return passed('Platform deployment confirmed') ? 'success' : 'failed'
 }

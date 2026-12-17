@@ -30,10 +30,10 @@ export const panel = (target, live, choices) => {
         target.sha.slice(0, 12) +
         ' · 构建 ' +
         target.build +
-        '\n空闲上线遇到未关闭房间即停止。重连上线会短暂断开连接，保留房间和对局。',
+        '\n无感上线仅在大厅页面变化时热更新，服务端变更会等所有房间关闭后自动上线。\n强制上线会短暂断开连接，保留房间和对局。',
     ),
     text(live ? '点击即批准这一版，预检通过后按所选模式上线。' : '演练模式，不会发起任何 GitHub 工作流。'),
-    actions(add('空闲上线 · idle', 'idle', 'primary'), add('重连上线 · reconnect', 'reconnect', 'danger')),
+    actions(add('无感上线', 'safe', 'primary'), add('强制上线', 'reconnect', 'danger')),
     actions(link('查看构建', target.build), add('管理名单', 'manage')),
   ]
   return card(live ? '平台待上线' : '平台部署演练', elements)

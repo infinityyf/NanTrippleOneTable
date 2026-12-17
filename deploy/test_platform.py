@@ -272,6 +272,66 @@ class DeploymentTest(unittest.TestCase):
             health.assert_called_with(OTHER, [])
             run.assert_called_with('systemctl', 'start', *rel.TIMERS)
 
+    def test_safe_mode_bound_to_owner_and_exact_operation(self):
+        c = dict(claims(), aud=f'nan-platform:99:safe:{SHA}:sha256:{SUM}')
+        self.assertEqual(gate.check_claims(c, b'zip'), ('99', 'safe', SHA, SUM))
+        with patch.object(gate, 'github', side_effect=api().__getitem__), self.assertRaises(ValueError):
+            gate.verify_build(c, '99', 'safe', SHA, SUM)
+
+    def test_only_shell_files_are_eligible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path(tmp)
+            files = {k: b'new' for k in rel.SHELL}
+            for path in ('server/app.js', 'sdk/client.js', 'web/mic.js', 'docs/discovery.json'):
+                (old / path).parent.mkdir(exist_ok=True)
+                (old / path).write_bytes(b'old')
+                files[path] = b'old'
+                self.assertTrue(rel.shell_only(files, old))
+                self.assertFalse(rel.shell_only({**files, path: b'changed'}, old))
+
+    def test_hot_update_preserves_service_and_reverts_on_failed_check(self):
+        with patch.object(rel, 'CURRENT') as current, patch.object(rel, 'snapshot', return_value=([], 2, 1)), \
+                patch.object(rel, 'point') as point, patch.object(rel, 'run') as run, \
+                patch.object(rel, 'health', side_effect=[None, RuntimeError('bad shell'), None]) as health:
+            current.resolve.return_value = OTHER
+            recheck = Mock()
+            self.assertEqual(rel.publish_shell(SHA, OTHER, [], recheck), 'deployed')
+            with self.assertRaisesRegex(RuntimeError, 'bad shell'):
+                rel.publish_shell(SHA, OTHER, [], recheck)
+            self.assertEqual([x.args[0] for x in point.call_args_list], [SHA, SHA, OTHER])
+            health.assert_called_with(OTHER, [], shell=True)
+            self.assertEqual(recheck.call_count, 2)
+            run.assert_not_called()
+
+    def test_backend_wait_recheck_and_room_reservation(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(rel, 'BASE', Path(tmp)), \
+                patch.object(rel, 'BACKUPS', Path(tmp)), patch.object(rel, 'LIVE', Path(tmp) / 'test.db'), \
+                patch.object(rel, 'CURRENT') as current, patch.object(rel, 'run'), \
+                patch.object(rel, 'delivery_lock'), patch.object(rel, 'unpack'), \
+                patch.object(rel, 'prepare'), patch.object(rel, 'backup') as backup, \
+                patch.object(rel, 'preflight'), patch.object(rel, 'switch') as switch, \
+                patch.object(rel, 'health', return_value={'platformHot': True}) as health, \
+                patch.object(rel, 'shell_only', return_value=False), patch.object(rel, 'snapshot') as snapshot:
+            rel.LIVE.touch()
+            rel.LIVE.with_name('test.db.assets').mkdir()
+            current.resolve.return_value = rel.RELEASES / OTHER
+            marker = rel.BASE / '.switching'
+            recheck = Mock()
+            busy, idle = ([], 1, 1), ([], 0, 0)
+            snapshot.side_effect = [busy, idle, busy, idle, idle, idle]
+            self.assertEqual(rel.deploy(b'zip', SHA, 'safe', recheck), 'waiting')
+            backup.assert_not_called()
+            self.assertEqual(rel.deploy(b'zip', SHA, 'safe', recheck), 'waiting')
+            self.assertFalse(marker.exists())
+            switch.assert_not_called()
+            switch.side_effect = lambda *args: self.assertTrue(marker.is_file())
+            self.assertEqual(rel.deploy(b'zip', SHA, 'safe', recheck), 'deployed')
+            self.assertFalse(marker.exists())
+            switch.assert_called_once()
+            health.return_value = {'ok': True}
+            with self.assertRaisesRegex(ValueError, 'runtime'):
+                rel.deploy(b'zip', SHA, 'safe', recheck)
+
     def test_new_room_blocks_idle_cutover(self):
         with patch.object(rel.subprocess, 'run', return_value=Mock(returncode=0)), \
                 patch.object(rel, 'run'), patch.object(rel, 'point') as point, \

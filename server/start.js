@@ -1,5 +1,7 @@
 import { platform } from './app.js'
+import { root } from './db.js'
 const app = platform({
+  releaseLink: root.startsWith('/opt/nan-table/releases/') ? '/opt/nan-table/current' : undefined,
   port: Number(process.env.PORT || 4310),
   gamePort: Number(process.env.GAME_PORT || 4311),
   origin: process.env.NAN_ORIGIN,

@@ -127,8 +127,8 @@ GitHub 工作流和评审规则从受保护的主线执行。平台合并只构�
 
 1. 在 [Platform](https://github.com/infinityyf/NanTrippleOneTable/actions/workflows/verify.yml) 找到 main 成功的构建，确认提交和 `platform-<完整提交号>` 制品。复制网址 `/actions/runs/` 后的数字。若需要重建，选 Run workflow → main，只勾选平台构建，游戏留空。
 2. 仓库所有者进入 [部署平台](https://github.com/infinityyf/NanTrippleOneTable/actions/workflows/deploy-platform.yml) → Run workflow，使用 main，输入上一步的构建运行号。先选 `preview` 检查制品和副本启动，正式服务不切换。
-3. 核对摘要里的提交和哈希。再次发起时选 `idle` 或 `reconnect` 即批准该次精确部署。前者发现未关闭房间或对局即退出，后者允许短暂重连，保留房间、对局和存档。两者都不会清退玩家。需要全站通知和释放旧局时单独走 `site-schedule`，按钮与已排期的维护互斥。
-4. 查看运行摘要。只有 `deployed` 表示服务器已切换并验收，`current` 表示该版本已在运行，`verified` 是预检成功。检查公网首页、静态资源哈希、健康和游戏状态。请求超时时先核对当前版本和日志，避免重复切换。失败后使用新一次 Run workflow，不能重放旧任务。
+3. 核对摘要里的提交和哈希。飞书「无感上线」使用 `safe`，仅大厅前端改动直接热切换，服务端变更等全部房间和对局空闲再切换。飞书「强制上线」使用 `reconnect`，允许短暂重连并保留房间、对局和存档。手工工作流仍保留 `idle`，有房间就退出。需要全站通知和释放旧局时单独走 `site-schedule`，按钮与已排期的维护互斥。
+4. 查看运行摘要。只有 `deployed` 表示服务器已切换并验收，`current` 表示该版本已在运行，`verified` 是预检成功。`waiting` 表示未切换，只有飞书发起的无感上线会由助手自动等待并复核同一构建。检查公网首页、静态资源哈希、健康和游戏状态。请求超时时先核对当前版本和日志，避免重复切换。失败后使用新一次 Run workflow，不能重放旧任务。
 
 服务端只认可指定主线工作流、所有者数字身份、首次运行和短时 OIDC 签名。模式、构建号、提交、ZIP 摘要全部绑定。GitHub 运行时不检出代码，不保存生产登录密钥。生产制品来自同仓库 main 的 Platform 工作流，禁止 PR 制品。数据库迁移、文件清单或依赖变化需要单独审核、隔离演练与手工部署。详见[主机安装和回退](../deploy/platform.md)。
 

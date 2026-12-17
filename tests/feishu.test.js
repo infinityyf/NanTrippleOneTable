@@ -408,6 +408,13 @@ test('预检、跳过的部署、重跑和签发成功均不冒充上线，只�
   assert.equal(await runNotice(deploy, jobs('skipped')), undefined)
   assert.equal(await runNotice(publish), undefined)
   assert.match((await runNotice(deploy, jobs('success'))).title, /已确认/)
+  const safe = { ...deploy, display_title: 'platform 42 safe' }
+  const result = (name) => async () => ({
+    jobs: [{ name: 'deploy', status: 'completed', conclusion: 'success', steps: [{ name, conclusion: 'success' }] }],
+  })
+  assert.equal(await runNotice(safe, jobs('success')), undefined)
+  assert.equal(await runNotice(safe, result('Waiting for platform idle')), undefined)
+  assert.match((await runNotice(safe, result('Platform deployment confirmed'))).body, /无感上线/)
   assert.match((await runNotice({ ...deploy, conclusion: 'failure' })).title, /平台部署失败/)
   assert.match((await runNotice({ ...publish, conclusion: 'failure' })).title, /签发流程失败/)
   assert.match((await runNotice({ ...build, conclusion: 'failure' })).title, /主线 CI 失败/)

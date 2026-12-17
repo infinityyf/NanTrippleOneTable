@@ -43,6 +43,7 @@ export async function lab(port, extras = {}) {
     gamePort: port + 1,
     path,
     delivery: true,
+    releaseLink: extras.releaseLink,
     voice: { kbps: 2000, talkers: 2, rooms: 4 },
     runtime: extras.runtime,
   }

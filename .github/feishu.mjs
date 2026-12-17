@@ -380,19 +380,21 @@ export async function runNotice(run, request) {
       url,
     }
   if (run.path === '.github/workflows/deploy-platform.yml' && run.event === 'workflow_dispatch') {
-    const mode = /^platform \d+ (preview|idle|reconnect)$/.exec(run.display_title)?.[1]
+    const mode = /^platform \d+ (preview|safe|idle|reconnect)$/.exec(run.display_title)?.[1]
     if (!mode || mode === 'preview' || run.actor?.id !== 23354228 || run.run_attempt !== 1) return
     if (run.conclusion === 'success') {
       // A workflow with only skipped jobs can be green without contacting the host.
       const { jobs } = await request('actions/runs/' + run.id + '/attempts/1/jobs')
-      if (!jobs.some((j) => j.name === 'deploy' && j.status === 'completed' && j.conclusion === 'success'))
-        return
+      const deploy = jobs.find((j) => j.name === 'deploy' && j.status === 'completed' && j.conclusion === 'success')
+      if (!deploy || (mode === 'safe' && !deploy.steps?.some(
+        (s) => s.name === 'Platform deployment confirmed' && s.conclusion === 'success',
+      ))) return
     }
     if (failed || run.conclusion === 'success')
       return {
         key,
         title: failed ? '平台部署失败' : '平台部署已确认',
-        body: '部署方式 ' + mode,
+        body: '部署方式 ' + ({ safe: '无感上线', reconnect: '强制上线', idle: '空闲上线' })[mode],
         color: failed ? 'red' : 'green',
         url,
       }

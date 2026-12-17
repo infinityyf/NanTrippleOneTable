@@ -151,7 +151,45 @@ def preflight(target, db, games):
         require(snapshot(copy)[0] == games, 'preflight changed releases')
 
 
-def health(target, games):
+
+# Keep this list in sync with the content-addressed shell in server/app.js.
+# Everything else, including the SDK, microphone worker and migrations, stays pinned.
+SHELL = ('web/index.html', 'dist/app.js', 'dist/app.css', 'dist/icons.svg')
+
+
+def shell_only(files, old):
+    return all(path in SHELL or path == 'SHA256SUMS' or data == (old / path).read_bytes()
+               for path, data in files.items())
+
+
+def publish_shell(target, old, games, recheck):
+    recheck()
+    require(CURRENT.resolve() == old and snapshot(LIVE)[0] == games, 'busy or changed')
+    point(target)
+    try:
+        health(target, games, shell=True)
+    except BaseException:
+        point(old)
+        health(old, games, shell=True)
+        raise
+    return 'deployed'
+
+
+@contextmanager
+def reserve_idle():
+    # The app checks this root-owned marker inside rooms/create's write transaction.
+    # Wait out any writer that passed the check before the marker appeared.
+    marker = BASE / '.switching'
+    marker.touch()
+    try:
+        with closing(sqlite3.connect(LIVE.as_uri() + '?mode=rw', uri=True)) as con:
+            con.execute('BEGIN IMMEDIATE')
+            con.rollback()
+        yield
+    finally:
+        marker.unlink(missing_ok=True)
+
+def health(target, games, shell=False):
     for _ in range(24):
         try:
             def get(path):
@@ -159,14 +197,23 @@ def health(target, games):
                                              headers={'Host': 'table.2b81adad.nip.io'})
                 with urllib.request.urlopen(req, timeout=2) as res:
                     return res.read(MAX_TAR)
-            require(json.loads(get('/health'))['ok'], 'health')
-            for asset in ('app.js', 'app.css'):
-                require(get('/' + asset) == (target / 'dist' / asset).read_bytes(), 'frontend')
+            status = json.loads(get('/health'))
+            require(status['ok'], 'health')
+            html = (target / 'web/index.html').read_bytes() if shell else None
+            for asset in (('app.js', 'app.css', 'icons.svg') if shell else ('app.js', 'app.css')):
+                body = (target / 'dist' / asset).read_bytes()
+                require(get('/' + asset) == body, 'frontend')
+                if shell:
+                    path = '/static/' + digest(body) + '/' + asset
+                    require(get(path) == body, 'immutable frontend')
+                    html = html.replace(('/' + asset).encode(), path.encode(), 1)
+            if shell:
+                require(get('/play/' + '0' * 36) == html, 'frontend document')
             items = json.loads(get('/api/v1/games/status'))['games']
             require(sorted((x['id'], x['game']['version']) for x in items)
                     == [(g, v) for g, v, _ in games], 'catalog')
             require(snapshot(LIVE)[0] == games, 'release drift')
-            return
+            return status
         except (OSError, ValueError, KeyError):
             time.sleep(.25)
     raise RuntimeError('health failed')
@@ -206,7 +253,7 @@ def switch(target, old, games, mode, dest):
 
 
 def deploy(raw, sha, mode, recheck):
-    require(mode in ('preview', 'idle', 'reconnect') and re.fullmatch('[0-9a-f]{40}', sha), 'request')
+    require(mode in ('preview', 'safe', 'idle', 'reconnect') and re.fullmatch('[0-9a-f]{40}', sha), 'request')
     os.umask(0o077)
     old = CURRENT.resolve(strict=True)
     require(old.parent == RELEASES and CURRENT.is_symlink(), 'layout')
@@ -217,9 +264,14 @@ def deploy(raw, sha, mode, recheck):
         prepare(files, old, target)
         games, rooms, matches = snapshot(LIVE)
         print('before', len(games), rooms, matches)
-        health(old, games)
+        status = health(old, games)
         if target == old:
             return 'current'
+        hot = mode == 'safe' and shell_only(files, old)
+        if mode == 'safe':
+            require(status.get('platformHot') is True, 'update platform runtime first')
+            if not hot and (rooms or matches):
+                return 'waiting'
         require(mode != 'idle' or not (rooms or matches), 'busy')
         with tempfile.TemporaryDirectory(dir=BACKUPS) as tmp:
             db = Path(tmp) / 'copy.sqlite'
@@ -227,12 +279,23 @@ def deploy(raw, sha, mode, recheck):
             preflight(target, db, games)
         if mode == 'preview':
             return 'verified'
+        if hot:
+            return publish_shell(target, old, games, recheck)
         saved = Path(tempfile.mkdtemp(prefix='platform-' + sha[:12] + '-', dir=BACKUPS))
         media = LIVE.with_name(LIVE.name + '.assets')
         require(not media.is_symlink(), 'assets')
         shutil.copytree(media, saved / 'table.sqlite.assets', symlinks=True)
         (saved / 'previous').write_text(old.name + '\n')
         recheck()
+        if mode == 'safe':
+            with reserve_idle():
+                now = snapshot(LIVE)
+                require(CURRENT.resolve() == old and games == now[0], 'busy or changed')
+                if now[1:] != (0, 0):
+                    return 'waiting'
+                switch(target, old, games, mode, saved)
+            print('backup', saved.name)
+            return 'deployed'
         now = snapshot(LIVE)
         require(CURRENT.resolve() == old and games == now[0] and
                 (mode == 'reconnect' or now[1:] == (0, 0)), 'busy or changed')

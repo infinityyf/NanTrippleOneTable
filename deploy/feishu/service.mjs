@@ -61,6 +61,7 @@ async function start() {
   if (command === 'status') {
     const rows = state.db.prepare('SELECT * FROM audit ORDER BY rowid DESC LIMIT 10').all()
     console.log('In flight', state.flag('active') || 'none')
+    console.log('Waiting for idle', state.flag('waiting') ? JSON.parse(state.flag('waiting')).pin : 'none')
     for (const row of rows)
       console.log(new Date(row.time).toISOString(), row.operator.slice(-8), row.operation, row.subject)
     return
@@ -74,6 +75,10 @@ async function start() {
   }
   if (command === 'resend') {
     check(!state.flag('active'))
+    if (state.flag('waiting')) {
+      state.record('local', 'canceled/safe', JSON.parse(state.flag('waiting')).pin)
+      state.set('waiting', '')
+    }
     state.set('panel', '')
     state.set('last', '')
     return

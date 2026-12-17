@@ -42,7 +42,7 @@ def check_claims(c, raw):
     require(re.fullmatch('[a-f0-9]{40}', c['sha']) and c['sha'] == c['workflow_sha']
             and re.fullmatch('[1-9][0-9]{0,18}', c['run_id']), 'source')
     require(0 < c['exp'] - c['iat'] <= 600 and c['iat'] <= time.time() + 30, 'lifetime')
-    audience = re.fullmatch(r'nan-platform:([1-9][0-9]{0,18}):(preview|idle|reconnect):'
+    audience = re.fullmatch(r'nan-platform:([1-9][0-9]{0,18}):(preview|safe|idle|reconnect):'
                             r'([a-f0-9]{40}):sha256:([a-f0-9]{64})', c['aud'])
     require(audience and audience[4] == digest(raw), 'request binding')
     return audience.groups()

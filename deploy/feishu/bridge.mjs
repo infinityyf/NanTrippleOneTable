@@ -6,11 +6,21 @@ const info = (content, type = 'info') => ({ toast: { type, content } })
 const deny = () => info('未授权、卡片过期或请求已处理。', 'error')
 const minute = 60000
 
-export function bridge({ config, state, chat, api, pause = wait, report = () => {} }) {
+// A public hint only suppresses unnecessary GitHub jobs. The host owns the actual idle check.
+async function platformIdle() {
+  const r = await fetch('https://table.2b81adad.nip.io/health', {
+    redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000),
+  })
+  check(r.ok)
+  const status = await r.json()
+  return status.ok === true && status.platformIdle === true
+}
+
+export function bridge({ config, state, chat, api, idle = platformIdle, pause = wait, report = () => {} }) {
   const { app, owner, group, live } = config
   const send = (title, body, id, color) => chat.send(group, notice(title, body, id, color))
   const sendPrivate = (id, body) => chat.send(id, notice('部署助手', body))
-  const board = (target) => (live ? 'live/' : 'test/') + target.pin
+  const board = (target) => (live ? 'live/v2/' : 'test/v2/') + target.pin
   let polling = false
   async function poll() {
     if (polling) return
@@ -18,6 +28,27 @@ export function bridge({ config, state, chat, api, pause = wait, report = () => 
     try {
       state.clean()
       const target = await candidate(api)
+      const waiting = state.flag('waiting')
+      if (waiting && !state.flag('active')) {
+        const { who, pin, revision, message } = JSON.parse(waiting)
+        const current = live && target?.pin === pin && state.flag('panel') === board(target) &&
+          state.flag('last') === message && state.flag('done') !== pin &&
+          state.allowed(who) && (state.flag('access/' + who) || '') === revision &&
+          state.get('SELECT 1 FROM cards WHERE message=? AND expires>?', message, Date.now())
+        const members = current && await chat.members(group)
+        if (state.flag('active') || state.flag('waiting') !== waiting) return
+        if (!members || !members.has(who) || !members.has(owner)) {
+          state.set('waiting', '')
+          state.record(who, 'canceled/safe', pin)
+          await send('已取消等待', '构建、卡片或权限已变化。如需部署，请重新确认最新卡片。', null, 'orange')
+        } else {
+          if (await idle() && state.flag('waiting') === waiting && state.lock(pin)) {
+            state.set('waiting', '')
+            await launch(who, 'safe', target, revision)
+          }
+          return
+        }
+      }
       if (
         !target ||
         state.flag('done') === target.pin ||
@@ -86,12 +117,14 @@ export function bridge({ config, state, chat, api, pause = wait, report = () => 
         (state.flag('access/' + who) || '') === revision,
       'revoked',
     )
-    check(state.flag('panel') === board(target) && state.flag('done') !== target.pin, 'stale')
+    check(state.flag('panel') === board(target) && state.flag('done') !== target.pin &&
+      state.get('SELECT 1 FROM cards WHERE message=? AND expires>?', state.flag('last'), Date.now()), 'stale')
   }
 
-  async function launch(who, mode, target) {
-    const label = '构建 ' + target.build + ' · ' + mode + ' · 操作人尾号 ' + who.slice(-8)
-    const revision = state.flag('access/' + who) || ''
+  async function launch(who, mode, target, resumeRevision) {
+    const label = '构建 ' + target.build + ' · ' + (mode === 'safe' ? '无感上线' : '强制上线') + ' · 操作人尾号 ' + who.slice(-8)
+    const resume = resumeRevision !== undefined
+    const revision = resumeRevision ?? (state.flag('access/' + who) || '')
     let unknown = false,
       run,
       phase = '检查'
@@ -101,9 +134,10 @@ export function bridge({ config, state, chat, api, pause = wait, report = () => 
         await send('演练通过', label + '。未调用部署工作流。', target.build, 'blue')
         return
       }
-      for (const step of ['preview', mode]) {
+      for (const step of resume ? [mode] : ['preview', mode]) {
         phase = step
         await verify(who, target, revision)
+        if (step === 'reconnect') state.set('waiting', '')
         state.record(who, 'dispatch/' + step, target.pin)
         // Persist the lock before a side effect. Never retry a POST after timeout or restart.
         unknown = true
@@ -118,6 +152,13 @@ export function bridge({ config, state, chat, api, pause = wait, report = () => 
         }
         check(status !== 'pending', 'timeout')
         unknown = false
+        if (status === 'waiting' && step === 'safe') {
+          state.set('waiting', JSON.stringify({ who, revision, pin: target.pin, message: state.flag('last') }))
+          state.record(who, 'waiting/safe', run)
+          if (!resume)
+            await send('等待空闲', label + '。房间关闭后自动上线，无需再次点击。', run, 'blue').catch(report)
+          return
+        }
         if (status !== 'success') {
           await send(
             step === 'preview' ? '预检未通过' : '部署未通过',
@@ -162,12 +203,14 @@ export function bridge({ config, state, chat, api, pause = wait, report = () => 
       !shared ||
       !target ||
       entry.live !== live ||
-      !['idle', 'reconnect'].includes(mode) ||
+      !['safe', 'reconnect'].includes(mode) ||
+      state.flag('panel') !== board(target) ||
       state.flag('last') !== event.context.open_message_id ||
       !state.allowed(who) ||
       state.flag('done') === target.pin
     )
       return deny()
+    if (mode === 'safe' && state.flag('waiting')) return info('已在等待空闲，届时自动上线。')
     if (!state.lock(target.pin)) return info('已有部署正在处理或等待核对。', 'warning')
     return { ...info('正在核实成员身份和构建。'), task: launch(who, mode, target) }
   }
