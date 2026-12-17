@@ -294,7 +294,22 @@ export function platform({
     }
   }
   const counts = new Map()
-  const disabledWarnUntil = new Map()
+  const logThrottle = new Map()
+  function allowEventLog(key, maxPerMin = 1) {
+    const now = Date.now()
+    const item = logThrottle.get(key)
+    if (!item || now >= item.until) {
+      if (logThrottle.size >= 128) {
+        for (const [k, v] of logThrottle) if (now >= v.until) logThrottle.delete(k)
+        if (logThrottle.size >= 128) return false
+      }
+      logThrottle.set(key, { n: 1, until: now + 60000 })
+      return true
+    }
+    if (item.n >= maxPerMin) return false
+    item.n++
+    return true
+  }
   function limit(key, n) {
     const item = counts.get(key)
     const now = Date.now()
@@ -547,11 +562,10 @@ export function platform({
       const ms = performance.now() - started
       const status = ctx.status ?? res.statusCode
       if (ctx.logged || ctx.code === 'RATE_LIMIT') return // already logged with stack in fail() or coalesced in limit()
-      if (ctx.code === 'LOGS_DISABLED' || ctx.code === 'SYNC_DISABLED') {
-        const now = Date.now()
-        if ((disabledWarnUntil.get(ctx.code) ?? 0) > now) return
-        disabledWarnUntil.set(ctx.code, now + 60000)
-      }
+      if ((ctx.code === 'LOGS_DISABLED' || ctx.code === 'SYNC_DISABLED') && !allowEventLog('disabled:' + ctx.code, 1))
+        return
+      if (!ctx.user && status >= 400 && status < 500 && !allowEventLog('http4xx:' + status + ':' + (ctx.code ?? ''), 20))
+        return
       const isApi = Boolean(ctx.op)
       const slow = ms >= logger.slowHttpMs
       const noisyStatic = !isApi && status < 400 && !slow
@@ -586,12 +600,15 @@ export function platform({
       !user ||
       clients.get(user)?.size >= 10
     ) {
-      logger.warn('ws', 'ws_upgrade_rejected', {
-        scope: 'ops',
-        code: !user ? 'UNAUTHORIZED' : clients.get(user)?.size >= 10 ? 'WS_LIMIT' : 'BAD_UPGRADE',
-        userId: user || undefined,
-        meta: { path: req.url?.split('?')[0] },
-      })
+      const code = !user ? 'UNAUTHORIZED' : clients.get(user)?.size >= 10 ? 'WS_LIMIT' : 'BAD_UPGRADE'
+      if (allowEventLog('ws_reject:' + code, 1)) {
+        logger.warn('ws', 'ws_upgrade_rejected', {
+          scope: 'ops',
+          code,
+          userId: user || undefined,
+          meta: { path: req.url?.split('?')[0] },
+        })
+      }
       return socket.destroy()
     }
     sockets.handleUpgrade(req, socket, head, (ws) => {
@@ -779,6 +796,7 @@ export function platform({
       }
     }
     for (const [k, item] of counts) if (Date.now() >= item.until) counts.delete(k)
+    for (const [k, item] of logThrottle) if (Date.now() >= item.until) logThrottle.delete(k)
     maintainRooms()
   }, SWEEP_MS).unref()
   function listen(server, p) {

@@ -4,7 +4,8 @@ import { generateKeyPairSync, randomUUID, sign } from 'node:crypto'
 import { execFile, spawnSync } from 'node:child_process'
 import { promisify } from 'node:util'
 const execFileAsync = promisify(execFile)
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { platform } from '../server/app.js'
@@ -83,6 +84,35 @@ test('滚动 JSONL 存储、自动清理、敏感字段脱敏与多源分页查�
 
   const siteFiles = readdirSync(dir).filter((f) => f.startsWith('site-'))
   assert.ok(siteFiles.length <= 3, '旧分片应按 maxFiles 自动清理')
+
+  // Rotation sequence numbers >= 10000 (5+ digits) must remain queryable and pruned by maxFiles
+  const hiSeqDir = makeTemp(t, 'nan-logs-hiseq-')
+  const hiDayTs = Date.UTC(2026, 11, 17, 1, 0, 0)
+  const seedLine =
+    JSON.stringify({
+      ts: hiDayTs,
+      id: `${hiDayTs}-0001-000001`,
+      level: 'info',
+      cat: 'system',
+      event: 'seed_9999',
+      source: 'site',
+      scope: 'ops',
+      msg: 'x'.repeat(280),
+      meta: { pad: 'p'.repeat(900) },
+    }) + '\n'
+  writeFileSync(join(hiSeqDir, 'site-2026-12-17.9999.jsonl'), seedLine, 'utf8')
+  const hiSeqLog = createLogger({ source: 'site', dir: hiSeqDir, maxBytes: 1024, maxFiles: 2, stdout: false })
+  for (let i = 0; i < 4; i++) {
+    hiSeqLog.info('system', 'rot_10k_' + i, {
+      ts: hiDayTs + (i + 1) * 1000,
+      meta: { pad: 'q'.repeat(900) },
+    })
+  }
+  const hiFiles = readdirSync(hiSeqDir).filter((f) => f.startsWith('site-2026-12-17.'))
+  assert.equal(hiFiles.length, 2, '超过 10000 个轮转分片后仍须遵守 maxFiles 清理上限')
+  assert.ok(hiFiles.some((f) => /\.1000\d\.jsonl$/.test(f)), '应生成并识别 5 位及以上序号分片')
+  const hiQueried = queryLogDir(hiSeqDir, { order: 'asc', limit: 20 })
+  assert.ok(hiQueried.entries.some((e) => e.event === 'rot_10k_3'), '5 位及以上序号分片必须可被正常查询')
 
   const merged = queryLogDir(dir, { order: 'asc', limit: 200 })
   assert.ok(merged.entries.some((e) => e.source === 'site'))
@@ -408,6 +438,33 @@ test('分层 Ed25519 远程拉取、跨游戏隔离、客户端上报、动态 i
     0,
     '429 RATE_LIMIT 不得在 finish 回调重复写入 http_request 告警',
   )
+
+  // Repeated unauthenticated WebSocket upgrades must coalesce ws_upgrade_rejected logs
+  for (let i = 0; i < 6; i++) {
+    await new Promise((resolve) => {
+      const req = httpRequest(closedApp.origin + '/api/v1/live', {
+        headers: {
+          Connection: 'Upgrade',
+          Upgrade: 'websocket',
+          'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==',
+          'Sec-WebSocket-Version': '13',
+          Origin: closedApp.origin,
+        },
+      })
+      req.on('error', () => resolve())
+      req.on('response', (res) => {
+        res.resume()
+        res.on('end', resolve)
+      })
+      req.on('upgrade', (_res, sock) => {
+        sock.destroy()
+        resolve()
+      })
+      req.end()
+    })
+  }
+  const wsRejects = closedApp.logger.query({ categories: ['ws'], event: 'ws_upgrade_rejected', limit: 20 }).entries
+  assert.equal(wsRejects.length, 1, '未鉴权 WebSocket 握手拒绝日志应在同一窗口内折叠为 1 条')
 
   // 2. Enabled platform with ops key + game pull
   const dbPath = join(dir, 'table.sqlite')

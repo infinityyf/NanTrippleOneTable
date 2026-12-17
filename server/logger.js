@@ -17,7 +17,7 @@ export const GAME_CATEGORIES = new Set(['rule', 'bot', 'delivery', 'client'])
 
 const REDACT_KEY =
   /(pass(word)?|cookie|token|secret|auth(orization)?|session|private|state|views|hand|cards|key|sig(nature)?|credential)/i
-const FILE_RE = /^(site|delivery)-(\d{4}-\d{2}-\d{2})\.(\d{4})\.jsonl$/
+const FILE_RE = /^(site|delivery)-(\d{4}-\d{2}-\d{2})\.(\d{4,})\.jsonl$/
 const MAX_SCAN_BYTES = 25 * 1024 * 1024
 const MAX_SCAN_LINES = 50000
 const PID_TAG = process.pid.toString(16).padStart(4, '0')
