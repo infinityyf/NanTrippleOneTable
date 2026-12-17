@@ -23,6 +23,7 @@ process.on('unhandledRejection', (reason) => {
     msg: err.message || 'unhandled rejection',
     meta: { error: err },
   })
+  process.exit(1)
 })
 try {
   await app.start()
