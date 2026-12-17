@@ -203,6 +203,19 @@ export async function pullNotices(p, request, now) {
   } else if ((await readCodex(request, p)) === 'findings') {
     // The Codex result may precede CI approval, or CI may have failed independently.
     items.push(await findings(p, request))
+  } else if (
+    status?.state === 'pending' &&
+    run?.conclusion === 'success' &&
+    Date.parse(status.updated_at) < now - 12 * 60000
+  ) {
+    items.push(
+      prNotice(
+        p,
+        'delayed/' + sha,
+        '审查仍在等待',
+        '请查看 Codex 摘要。若当前提交已审完，可重跑对应的 Game PR review，无需重新构建。',
+      ),
+    )
   }
   return items
 }

@@ -1,35 +1,20 @@
 import { readFileSync, appendFileSync } from 'node:fs'
-import { reviewEvent } from './review-event.mjs'
+import { approvedBuild, fetchScope } from './review-event.mjs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { readCodex, samePull, waitForCodex } from './codex-review.mjs'
+import { readCodex, samePull } from './codex-review.mjs'
 import { isImgBot, imageEligible } from './imgbot.mjs'
 import { classify } from './classify.mjs'
-import {
-  repo,
-  api,
-  git,
-  str,
-  pullScope,
-  reviewable,
-  requestBuild,
-  reviewBlocked,
-  effectiveReviews,
-} from './publish-policy.mjs'
+import { repo, api, reviewable, requestBuild, reviewBlocked, effectiveReviews } from './publish-policy.mjs'
 import { standardRelease, supportingChange, trustedBuild, verifiedAuthor } from './trusted-review.mjs'
 import { actionsBot, trustedAuthor } from '../tools/delivery/trust.js'
 export { classify }
 
 async function run() {
   const env = process.env
-  const event = await reviewEvent()
-  if (
-    env.GITHUB_REPOSITORY !== repo ||
-    event.path !== '.github/workflows/verify.yml' ||
-    event.event !== 'pull_request' ||
-    event.conclusion !== 'success'
-  )
-    return 'unrelated run'
+  const checked = await approvedBuild()
+  if (!checked) return 'PR or build changed'
+  const { pr, run: event } = checked
   const head = event.head_sha
   const base = env.GITHUB_SHA
   if (!/^[a-f0-9]{40}$/.test(head)) return 'invalid SHA'
@@ -37,7 +22,7 @@ async function run() {
     (p) =>
       p.state === 'open' && p.head.sha === head && p.base.ref === 'main' && p.base.repo.full_name === repo,
   )
-  if (prs.length !== 1) return 'no unique live PR'
+  if (prs.length !== 1 || prs[0].number !== pr.number) return 'no unique live PR'
   const number = prs[0].number,
     endpoint = 'pulls/' + number
   const current = (p) =>
@@ -47,18 +32,10 @@ async function run() {
     p.base.sha === base &&
     p.base.ref === 'main' &&
     !p.labels.some((l) => l.name === 'manual-review')
-  const pr = await api(endpoint)
   if (!current(pr)) return 'manual: draft, label or stale base'
-  // Only fetch Git objects. Neither a project checkout nor an artifact download is needed.
-  git(
-    'fetch',
-    '--no-tags',
-    '--depth=1',
-    'https://github.com/' + repo + '.git',
-    'refs/pull/' + number + '/head',
-  )
-  if (str('rev-parse', 'FETCH_HEAD') !== head) return 'head changed'
-  const { change, behind } = await pullScope(base, head)
+  const scope = await fetchScope(pr)
+  if (!scope) return 'head changed'
+  const { change, behind } = scope
   if (behind) return 'waiting for main sync'
   const verified = async (p) => verifiedAuthor(p, await api('actions/runs/' + event.id), repo, api)
   const trusted = await verified(pr)
@@ -75,7 +52,7 @@ async function run() {
   const { body } = result
   if (!current(await api(endpoint))) return 'changed'
   const checks = () => api(endpoint + '/reviews?per_page=100')
-  const ai = await waitForCodex(api, pr)
+  const ai = await readCodex(api, pr)
   if (ai !== 'passed') return 'manual: Codex ' + ai
   const latest = await api(endpoint)
   if (

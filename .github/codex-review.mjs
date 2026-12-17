@@ -5,6 +5,21 @@ const header = '<!-- codex-pull-request-review-summary -->'
 const marker = /^<!-- codex-review-state:v1 (\{.*\}) -->$/
 const official = (u) => u?.id === 199175422 && u.type === 'Bot' && u.login === 'chatgpt-codex-connector[bot]'
 
+// Filter notification noise. Never take a verdict, SHA or build ID from the event.
+export function codexSignal({ action, issue, comment }) {
+  if (
+    !['created', 'edited'].includes(action) ||
+    !issue?.pull_request ||
+    issue.state !== 'open' ||
+    !Number.isSafeInteger(issue.number) ||
+    issue.number < 1 ||
+    !official(comment?.user) ||
+    !comment.body?.startsWith(header)
+  )
+    return
+  return issue.number
+}
+
 function verdict(review, head) {
   if (review?.commit_sha !== head) return 'waiting'
   if (['running', 'queued', 'pending'].includes(review.status)) return 'waiting'
@@ -107,7 +122,7 @@ export function samePull(pr, current) {
   )
 }
 
-// Bound the wait to this event. No scheduled job, no externally supplied URLs or write operations.
+// Only ImgBot needs to keep the same run alive for its isolated image proof.
 export async function waitForCodex(api, pr, sleep = pause) {
   const timeout = Date.now() + 12 * 60_000
   for (let i = 0; i <= 36 && Date.now() < timeout; i++) {
