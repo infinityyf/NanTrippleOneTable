@@ -198,6 +198,7 @@ test('预检、跳过的部署、重跑和签发成功均不冒充上线，只�
 test('同名回执必须属于本仓库主线的通知工作流，跳过 PR 和无关构建', async () => {
   const row = {
     name: 'nan-feishu-v1',
+    created_at: new Date(now).toISOString(),
     workflow_run: { head_branch: 'main', head_repository_id: 1495223160, id: 3 },
   }
   const result = await previous(async (path) => {
@@ -216,6 +217,65 @@ test('同名回执必须属于本仓库主线的通知工作流，跳过 PR 和�
     assert.fail(path)
   })
   assert.equal(result, 3)
+})
+test('按创建时间跨页恢复最新可信回执，忽略列表和制品编号顺序', async () => {
+  const receipt = (id, runId, seconds) => ({
+    id,
+    name: 'nan-feishu-v1',
+    created_at: new Date(now + seconds * 1000).toISOString(),
+    workflow_run: { head_branch: 'main', head_repository_id: 1495223160, id: runId },
+  })
+  const checks = []
+  const result = await previous(async (path) => {
+    if (path === 'actions/artifacts?name=nan-feishu-v1&per_page=100&page=1')
+      return { artifacts: Array.from({ length: 100 }, (_, i) => receipt(1000 - i, 200 + i, i)) }
+    if (path === 'actions/artifacts?name=nan-feishu-v1&per_page=100&page=2')
+      return {
+        artifacts: [
+          receipt(500, 171, 103),
+          { ...receipt(400, 172, 105), expired: true },
+          receipt(300, 173, 104),
+          receipt(200, 170, 102),
+        ],
+      }
+    checks.push(path)
+    return {
+      ...build,
+      path: path === 'actions/runs/173' ? '.github/workflows/verify.yml' : '.github/workflows/feishu.yml',
+      event: 'workflow_run',
+    }
+  })
+  assert.equal(result, 171)
+  assert.deepEqual(checks, ['actions/runs/173', 'actions/runs/171'])
+})
+test('旧回执一直排在第一时，同一版本和同一审查阻塞各只发一次', async () => {
+  const receipts = new Map()
+  const messages = []
+  const request = async (path) => {
+    if (path.startsWith('actions/artifacts?'))
+      return {
+        artifacts: [...receipts.keys()].map((id) => ({
+          name: 'nan-feishu-v1',
+          created_at: new Date(now + id * 1000).toISOString(),
+          workflow_run: { head_branch: 'main', head_repository_id: 1495223160, id },
+        })),
+      }
+    return { ...build, path: '.github/workflows/feishu.yml', event: 'schedule' }
+  }
+  for (const id of [1, 2, 3, 4]) {
+    const version = id === 1 ? '1.7.0' : '1.8.0'
+    await monitor({
+      state: receipts.get(await previous(request)) ?? config,
+      request: fixture({ pulls: id < 3 ? [] : [p] }),
+      now: now + id * 1000,
+      save: (state) => receipts.set(id, state),
+      deliver: async (item) => messages.push(item.title),
+      status: async () => ({
+        games: [{ id: 'demo', mode: 'online', revision: 2, game: { id: 'demo', version } }],
+      }),
+    })
+  }
+  assert.deepEqual(messages, ['游戏在线版本更新', 'PR #82 P2 阻止自动合并'])
 })
 test('重叠扫描去重、过滤过期提交、发送失败重试、实际在线版本变化才报', async () => {
   let state = config
