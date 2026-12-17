@@ -1,4 +1,4 @@
-import { buildResources, resourceView } from './sdk/resource-pack.mjs'
+import { buildResources, resourceView, validatePack } from './sdk/resource-pack.mjs'
 import { resolve, relative, isAbsolute, sep } from 'node:path'
 import { realpathSync } from 'node:fs'
 import { build } from 'esbuild'
@@ -103,6 +103,14 @@ const files = {
 }
 const { theme } = JSON.parse(read('preview.json'))
 const resources = buildResources()
+// Keep the original art library stable. Only portraits and the cover are needed for the draft.
+// Moving a logical path does not change the immutable content key written by the SDK.
+for (const entry of resources.entries) {
+  if (/^boot\/(rooms|tokens|cards_backs)\//.test(entry.path))
+    entry.path = entry.path.replace(/^boot\//, 'play/')
+}
+resources.entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+validatePack(resources)
 const media = resourceView(manifest.id, resources)
 media.html(files['index.html'])
 media.expand(files['game.css'])

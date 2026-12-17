@@ -55,7 +55,8 @@ test('素材、牌堆与 13 × 13 作祟表完整，所有入口均能解析剧�
   const triggered = new Set()
   assert.equal(Object.keys(chart).length, 13)
   for (const t of Object.values(R)) {
-    assert.ok(existsSync('resources/' + tileURL(t.id)))
+    const folder = t.is_starting_room ? 'boot' : 'play'
+    assert.ok(existsSync('resources/' + folder + '/rooms/' + t.id + '.webp'))
     if (t.symbol !== 'omen') continue
     assert.equal(Object.keys(chart[t.id]).length, 13)
     for (const id of s.decks.omen) {
@@ -1202,3 +1203,17 @@ test('47 号蛇头跳过不能进入的神秘电梯，仍可合法探索且不�
   assert.deepEqual(s.decks.room, ['mystic_elevator'])
   assert.equal(s.omens, 0)
 })
+
+test('发布清单只预载封面和角色，对局图片按逻辑路径可用',
+  { skip: !existsSync('dist/release.json') }, () => {
+    const { resources } = JSON.parse(readFileSync('dist/release.json'))
+    const paths = new Set(resources.entries.map((entry) => entry.path))
+    assert.deepEqual(
+      [...paths].filter((k) => k.startsWith('boot/')).sort(),
+      ['boot/cover.webp', ...Object.keys(C).map((id) => 'boot/characters/' + id + '.webp')].sort(),
+    )
+    for (const id of Object.keys(R)) assert.ok(paths.has(tileURL(id)), id)
+    for (const face of [0, 1, 2]) assert.ok(paths.has('play/tokens/die_face_' + face + '.webp'))
+    for (const type of ['event', 'item', 'omen'])
+      assert.ok(paths.has('play/cards_backs/card_back_' + type + '.webp'))
+  })
