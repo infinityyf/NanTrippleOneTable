@@ -26,7 +26,7 @@ NAN_FEEDBACK_MONTH_MIB=1024
 
 6. 仅在归档器的 `feishu.env` 中配置 `NAN_FEEDBACK_APP_ID`、`NAN_FEEDBACK_APP_SECRET`、`NAN_FEEDBACK_BASE_URL`。以归档身份加载配置后，从 `/opt/nan-feedback` 运行 `node deploy/feedback/service.mjs find-chat`。它分页检查机器人所在群，仅在唯一匹配「南桌游社 · 玩家反馈」时输出 `NAN_FEEDBACK_CHAT_ID`。人工核对后将固定的 `oc_` ID 放入归档器环境。生产投递不动态按名字选择群。使用虚拟环境时将 `NAN_FEEDBACK_PYTHON` 设为其解释器绝对路径。
 7. `node deploy/feedback/service.mjs prepare` 会在指定 Base 自动创建「南桌游社反馈」数据表、全部反馈视图及 14 列，或校验同名表的列。不会发消息、覆盖已有列或重置处理状态。默认状态为待处理。重命名、删除表或改变字段类型前先停止归档并处理在途记录。
-8. 核对 `nan-feedback.service` 中的路径与资源限制，安装并启动一个实例。`node deploy/feedback/service.mjs status` 只输出总数、待处理数、失败数及待转图片字节数。没有公网监听器。安排平台走正常的空闲升级和配置流程。启用前先用独立测试表、测试群和合成信息验证完整链路，检查按游戏筛选、附件可读性和群内链接权限。
+8. 核对 `nan-feedback.service` 中的路径与资源限制，安装并启动一个实例。`node deploy/feedback/service.mjs status` 只输出总数、待处理数、失败数及待转图片字节数。没有公网监听器。安排平台走正常的空闲升级和配置流程。主机先更新已审核的 `platform_release.py`，并使用 `/etc/systemd/system/nan-table.service.d/50-feedback.conf` 为网站加载 `budget.env` 和队列的读写权限。页面检查按该文件是否存在精确匹配反馈标记，停用时同步移除该文件。启用前先用独立测试表、测试群和合成信息验证完整链路，检查按游戏筛选、附件可读性和群内链接权限。
 
 ## 流量、容量和恢复
 

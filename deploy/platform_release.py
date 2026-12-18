@@ -319,6 +319,17 @@ def reserve_idle():
     finally:
         marker.unlink(missing_ok=True)
 
+FEEDBACK_CONFIG = Path('/etc/systemd/system/nan-table.service.d/50-feedback.conf')
+
+
+def expected_document(html):
+    # Use the host's opt-in, never the response itself, to decide the exact bytes.
+    if not FEEDBACK_CONFIG.is_file():
+        return html
+    require(html.count(b'</head>') == 1 and b'nan-feedback' not in html, 'feedback document')
+    return html.replace(b'</head>', b'<meta name="nan-feedback" content="1"></head>')
+
+
 def health(target, games, shell=False):
     for _ in range(24):
         try:
@@ -340,7 +351,7 @@ def health(target, games, shell=False):
                     require(get(path) == body, 'immutable frontend')
                     html = html.replace(('/' + asset).encode(), path.encode(), 1)
             if shell:
-                require(get('/play/' + '0' * 36) == html, 'frontend document')
+                require(get('/play/' + '0' * 36) == expected_document(html), 'frontend document')
             items = json.loads(get('/api/v1/games/status'))['games']
             require(sorted((x['id'], x['game']['version']) for x in items)
                     == [(g, v) for g, v, _ in games], 'catalog')

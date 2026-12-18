@@ -329,6 +329,17 @@ class DeploymentTest(unittest.TestCase):
         with patch.object(gate, 'github', side_effect=api().__getitem__), self.assertRaises(ValueError):
             gate.verify_build(c, '99', 'safe', SHA, SUM)
 
+    def test_feedback_document_tracks_host_opt_in(self):
+        original = b'<head>/static/hash/app.js</head><body></body>'
+        enabled = b'<head>/static/hash/app.js<meta name="nan-feedback" content="1"></head><body></body>'
+        with tempfile.TemporaryDirectory() as tmp, patch.object(rel, 'FEEDBACK_CONFIG', Path(tmp) / '50-feedback.conf'):
+            self.assertEqual(rel.expected_document(original), original)
+            rel.FEEDBACK_CONFIG.touch()
+            self.assertEqual(rel.expected_document(original), enabled)
+            for invalid in (enabled, b'<head>', original + b'</head>'):
+                with self.assertRaisesRegex(ValueError, 'feedback document'):
+                    rel.expected_document(invalid)
+
     def test_only_shell_files_are_eligible(self):
         with tempfile.TemporaryDirectory() as tmp:
             old = Path(tmp)
