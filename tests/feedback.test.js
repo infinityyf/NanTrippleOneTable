@@ -436,3 +436,22 @@ test(
     assert(!clean.includes('ICC_PROFILE'))
   },
 )
+
+test('optional repair link on the Feishu row matches the card and never creates a task', async (t) => {
+  const f = fake()
+  const store = openFeedback(':memory:')
+  t.after(() => store.close())
+  const config = { ...env, NAN_REPAIR_ORIGIN: 'https://example.test', NAN_REPAIR_LINK_KEY: 'k'.repeat(64) }
+  await feishu(config, f.request).prepare()
+  f.tables[0].fields.push({ field_name: '手动修复', type: 15 })
+  const client = feishu(config, f.request)
+  store.save(report())
+  assert.equal(await processOne(store, client), 'sent')
+  const link = f.records[0].fields.手动修复
+  assert.equal(link.text, '发起修复')
+  assert.match(link.link, /^https:\/\/example\.test\/feedback-repair\/[a-f0-9-]{36}\.[\w-]{43}$/)
+  const actions = JSON.parse(f.messages[0].content).elements.at(-1).actions
+  assert.equal(actions[1].url, link.link)
+  assert.equal(f.records[0].fields.状态, '待处理')
+  assert.equal((await client.report(f.records[0].fields.归档键)).record, 'rec1')
+})

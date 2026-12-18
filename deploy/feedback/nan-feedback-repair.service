@@ -1,0 +1,31 @@
+[Unit]
+Description=NanTrippleOne owner-confirmed feedback repair queue
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=nan-feedback-repair
+StateDirectoryMode=0700
+WorkingDirectory=/opt/nan-feedback
+EnvironmentFile=/etc/nan-feedback/feishu.env
+EnvironmentFile=/etc/nan-feedback/links.env
+EnvironmentFile=/etc/nan-feedback/repair.env
+Environment=NAN_REPAIR_DB=/var/lib/nan-feedback-repair/tasks.sqlite
+ExecStart=/opt/nan-feedback/node deploy/feedback/repair.mjs
+Restart=on-failure
+RestartSec=20
+UMask=0077
+CPUQuota=20%
+MemoryMax=160M
+TasksMax=32
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+InaccessiblePaths=-/var/lib/nan-feedback -/var/lib/nan-table -/var/backups/nan-table -/opt/nan-table -/etc/nan-feishu-deploy -/etc/nan-feedback
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

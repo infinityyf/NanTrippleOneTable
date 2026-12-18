@@ -1,5 +1,5 @@
 import { setTimeout as wait } from 'node:timers/promises'
-import { createHash } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import { numberOf } from '../../server/feedback-store.js'
 
 const name = '南桌游社反馈'
@@ -31,6 +31,25 @@ function requireValue(value, code = 'response') {
 const plain = (content) => ({ tag: 'plain_text', content })
 const id = (value) => requireValue(typeof value === 'string' && /^[a-zA-Z0-9_-]+$/.test(value) && value)
 
+export const repairPath = '/feedback-repair/'
+export function repairLink(env, key) {
+  const origin = env.NAN_REPAIR_ORIGIN
+  if (!origin) return null
+  requireValue(
+    /^https:\/\/[a-z0-9.-]+$/.test(origin) && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(key),
+    'configuration',
+  )
+  requireValue(env.NAN_REPAIR_LINK_KEY?.length >= 40, 'configuration')
+  const sig = createHmac('sha256', env.NAN_REPAIR_LINK_KEY)
+    .update('repair/' + key)
+    .digest('base64url')
+  return { text: '发起修复', link: origin + repairPath + key + '.' + sig }
+}
+
+function textOf(value) {
+  return Array.isArray(value) ? value.map((v) => v.text).join('') : String(value ?? '')
+}
+
 // Pace actual request bytes, including multipart framing, instead of sleeping after a burst.
 async function* paced(bytes) {
   for (let i = 0; i < bytes.length; i += 8192) {
@@ -49,7 +68,7 @@ export function feishu(env = process.env, request = fetch) {
   let token,
     expires = 0,
     table
-  async function api(path, body, auth = true, upload = false) {
+  async function api(path, body, auth = true, upload = false, method = body ? 'POST' : 'GET') {
     if (auth && Date.now() >= expires) {
       const login = await api(
         'auth/v3/tenant_access_token/internal',
@@ -70,7 +89,7 @@ export function feishu(env = process.env, request = fetch) {
       data = JSON.stringify(body)
     }
     const r = await request('https://open.feishu.cn/open-apis/' + path, {
-      method: body ? 'POST' : 'GET',
+      method,
       headers,
       body: data,
       ...(upload ? { duplex: 'half' } : {}),
@@ -80,6 +99,18 @@ export function feishu(env = process.env, request = fetch) {
     if (!r.ok) {
       expires = 0
       throw Error('http-' + r.status)
+    }
+    if (path.startsWith('drive/v1/medias/') && path.endsWith('/download')) {
+      const chunks = []
+      let size = 0
+      for await (const chunk of r.body) {
+        size += chunk.length
+        requireValue(size <= 262144)
+        chunks.push(chunk)
+      }
+      const bytes = Buffer.concat(chunks)
+      requireValue(bytes[0] === 255 && bytes[1] === 216 && bytes.at(-2) === 255 && bytes.at(-1) === 217)
+      return bytes.toString('base64')
     }
     const response = await r.json()
     if (response.code !== 0) {
@@ -120,8 +151,9 @@ export function feishu(env = process.env, request = fetch) {
       fields.every((f) => actual.some((x) => x.field_name === f.field_name && x.type === f.type)),
       'schema',
     )
+    const links = actual.some((f) => f.field_name === '手动修复' && f.type === 15)
     const destination = createHash('sha256').update([app, base[1], tid, chat].join('|')).digest('hex')
-    return (table = { tid, destination, records: tables + '/' + tid + '/records' })
+    return (table = { tid, links, destination, records: tables + '/' + tid + '/records' })
   }
   async function photo(jpeg, filename, reserve) {
     const form = new FormData()
@@ -141,7 +173,7 @@ export function feishu(env = process.env, request = fetch) {
     )
     return id(result.file_token)
   }
-  async function archive(row, records, clean, reserve) {
+  async function archive(row, records, clean, reserve, action) {
     const key = row.id
     // A crash or a lost response may have happened after creation but before local commit.
     if (row.destination) {
@@ -182,6 +214,7 @@ export function feishu(env = process.env, request = fetch) {
         对局: p.matchId || '',
         状态: '待处理',
         归档键: key,
+        ...(action ? { 手动修复: action } : {}),
         附件说明: dropped ? '有 ' + dropped + ' 张无效图片已过滤' : '',
         ...(files.length ? { 截图: files } : {}),
       },
@@ -189,12 +222,13 @@ export function feishu(env = process.env, request = fetch) {
     return id(result.record?.record_id)
   }
   async function deliver(row, clean, reserve) {
-    const { tid, records, destination } = await prepare()
+    const { tid, records, destination, links } = await prepare()
+    const action = links ? repairLink(env, row.id) : null
     requireValue(!row.destination || row.destination === destination, 'destination')
     if (!row.destination) row.bind(destination)
     let record = row.record
     if (!record) {
-      record = await archive(row, records, clean, reserve)
+      record = await archive(row, records, clean, reserve, action)
       row.archived(record)
     }
     const p = row.payload
@@ -212,6 +246,9 @@ export function feishu(env = process.env, request = fetch) {
               text: plain('查看反馈与截图'),
               url: base[1] + '?table=' + tid + '&record=' + record,
             },
+            ...(action
+              ? [{ tag: 'button', type: 'default', text: plain(action.text), url: action.link }]
+              : []),
           ],
         },
       ],
@@ -225,5 +262,65 @@ export function feishu(env = process.env, request = fetch) {
     requireValue(sent.message_id && sent.chat_id === chat)
     row.done(Date.now())
   }
-  return { prepare, deliver, findChat }
+  async function owner() {
+    const data = await api('im/v1/chats/' + id(chat) + '?user_id_type=open_id')
+    requireValue(
+      /^ou_[a-z0-9_-]+$/i.test(data.owner_id) && data.owner_id === env.NAN_REPAIR_OWNER,
+      'destination',
+    )
+    return data.owner_id
+  }
+  async function sendCode(code) {
+    const recipient = await owner()
+    const result = await api('im/v1/messages?receive_id_type=open_id', {
+      receive_id: recipient,
+      msg_type: 'text',
+      content: JSON.stringify({
+        text:
+          '南桌游社 · 本人设备验证 ' +
+          code +
+          '，5 分钟内有效。仅在你主动打开的修复页内输入，不要转发。验证后仍需单独确认才能修复。',
+      }),
+    })
+    requireValue(result.message_id)
+  }
+  async function report(key) {
+    const { records, tid } = await prepare()
+    const result = await api(records + '/search?page_size=2', {
+      field_names: ['反馈编号', '归档键', '游戏', '版本', '分类', '来源', '设备', '反馈内容', '截图', '状态'],
+      filter: { conjunction: 'and', conditions: [{ field_name: '归档键', operator: 'is', value: [key] }] },
+    })
+    requireValue(!result.has_more && result.items?.length === 1, 'duplicate')
+    const { record_id, fields: f } = result.items[0]
+    requireValue(textOf(f.归档键) === key && textOf(f.反馈编号) === numberOf(key))
+    const game = textOf(f.游戏)
+    requireValue(game === '平台' || /^[a-z][a-z0-9-]{1,39}$/.test(game))
+    const info = {
+      number: numberOf(key),
+      game,
+      version: textOf(f.版本),
+      category: textOf(f.分类),
+      page: textOf(f.来源),
+      device: textOf(f.设备),
+      text: textOf(f.反馈内容),
+    }
+    requireValue(info.text.length <= 500 && JSON.stringify(info).length < 2500)
+    const attachments = (f.截图 || []).slice(0, 2).map((v) => id(v.file_token))
+    return {
+      record: id(record_id),
+      status: textOf(f.状态),
+      info,
+      attachments,
+      url: base[1] + '?table=' + tid + '&record=' + record_id,
+    }
+  }
+  async function update(record, fields) {
+    const { records } = await prepare()
+    const data = await api(records + '/' + id(record), { fields }, true, false, 'PUT')
+    requireValue(data.record?.record_id === record)
+  }
+  async function screenshots(tokens) {
+    return Promise.all(tokens.map((t) => api('drive/v1/medias/' + id(t) + '/download')))
+  }
+  return { prepare, deliver, findChat, owner, sendCode, report, update, screenshots }
 }
