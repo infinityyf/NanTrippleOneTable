@@ -511,6 +511,52 @@ test('a late turnaround on the expected item cannot extend a returning rope a se
   assert(later.len<before.len)
   assert(motion.pose(back,260).len<later.len)
 })
+test('the first cast holds the painted direction through delayed acceptance, including across vertical',()=>{
+  for(const delay of [25,120,240,340]){
+    const s=setup([1,2]),motion=createResponse(),p=s.crew[0]
+    s.objects=[]
+    const sync=t=>motion.sync({...s,crew:structuredClone(s.crew)},1,t)
+    sync(0)
+    const visible=motion.pose(p,130)
+    const press=motion.start(p,1,136)
+    const before=motion.pose(p,140)
+    assert.equal(before.angle,visible.angle)
+    tick(s,136+delay)
+    send(s,'drop',{shot:0,sight:press.sight})
+    tick(s,20)
+    assert.equal(p.shot,1)
+    assert(Math.abs(p.len-(REST+20*.78))<1e-9)
+    assert(Math.abs(p.angle-visible.angle)<1e-9,'receipt turned a shot with '+delay+' ms latency')
+    sync(156+delay)
+    for(const dt of [0,20,50,90,160]){
+      assert(Math.abs(motion.pose(p,156+delay+dt).angle-visible.angle)<1e-9)
+    }
+  }
+})
+test('sight is bounded by the current swing and cannot backdate a collision or reuse another shot',()=>{
+  const s=setup(),p=s.crew[0]
+  s.objects=[]
+  tick(s,700)
+  send(s,'drop',{shot:0,sight:STAGE_MS})
+  assert(Math.abs(p.phase-.35*speed(1))<1e-9)
+  assert.equal(p.len,REST)
+  const previous=p.phase
+  while(p.hook!=='aim')tick(s,10)
+  tick(s,25)
+  send(s,'drop',{shot:0,sight:s.left})
+  assert.equal(p.hook,'aim')
+  send(s,'drop',{shot:1,sight:STAGE_MS})
+  assert(Math.abs(p.phase-previous)<1e-9)
+  assert.equal(p.shot,2)
+  assert(!('aimLeft' in driver.project(s)))
+  assert(!driver.action.safeParse({type:'blast',stage:1,shot:2,sight:s.left}).success)
+  assert(!driver.action.safeParse({type:'drop',stage:1,shot:2,sight:-1}).success)
+  const fresh=setup()
+  tick(fresh,50)
+  const current=fresh.crew[0].phase
+  send(fresh,'drop',{shot:0,sight:0})
+  assert.equal(fresh.crew[0].phase,current)
+})
 test('a delayed drop resumes the swing without a jump or a backwards correction',()=>{
   const motion=createResponse(),s=setup(),p=s.crew[0]
   s.objects=[]
@@ -520,7 +566,7 @@ test('a delayed drop resumes the swing without a jump or a backwards correction'
   motion.start(p,1,0)
   // The host receives the press 120 ms later. Send real 50 ms rule frames.
   let previous,returned=false,confirmed=false
-  for(let t=10;t<=1800;t+=10){
+  for(let t=10;t<=2050;t+=10){
     if(t%50===0){
       if(t===150){
         tick(s,20)
@@ -540,10 +586,10 @@ test('a delayed drop resumes the swing without a jump or a backwards correction'
     previous=pose
   }
   assert(returned && confirmed)
-  // After eight updates the displayed phase is within 1 ms of the learned lead.
-  assert(Math.abs(previous.phase-p.phase-.12*speed(1))<.001*speed(1))
-  motion.start(p,1,1800)
-  assert.equal(motion.pose(p,1801).angle,previous.angle)
+  // The next shot no longer needs to guess an input lead.
+  assert(Math.abs(previous.phase-p.phase)<.001*speed(1))
+  motion.start(p,1,2050)
+  assert.equal(motion.pose(p,2051).angle,previous.angle)
 })
 test('a burst of delayed aim snapshots cannot wind the swing clock backwards',()=>{
   const motion=createResponse(),s=setup(),p=s.crew[0]

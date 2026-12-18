@@ -17,7 +17,8 @@ const action = z.discriminatedUnion('type',[
   z.strictObject({ type:z.literal('select'), stage:pick }),
   z.strictObject({type:z.literal('dress'),stage:int,look}),
   z.strictObject({ type:z.literal('start'), stage:pick }),
-  ...['drop','blast'].map(type=>z.strictObject({type:z.literal(type),stage:int,shot:int})),
+  z.strictObject({type:z.literal('drop'),stage:int,shot:int,sight:z.int().min(0).max(90000).optional()}),
+  z.strictObject({type:z.literal('blast'),stage:int,shot:int}),
   ...['leave','ready','finish'].map(type=>z.strictObject({type:z.literal(type),stage:int})),
   z.strictObject({type:z.literal('buy'),stage:int,key:product})
 ])
@@ -55,6 +56,7 @@ function enter(s,stage) {
   s.effects=[]
   s.stars=0
   s.wave=0
+  s.aimLeft={}
   s.removed=0
   s.highLeft=s.objects.filter(o=>precious(o.t)).length
   s.target=contest(s)?0:nextGoal(s,stage)
@@ -177,6 +179,7 @@ function step(s,ms) {
         if(p.load) collect(s,p)
         p.load=null
         p.hook='aim'
+        s.aimLeft[p.seat]=s.left
       }
     }
   }
@@ -203,7 +206,7 @@ function step(s,ms) {
   }
   restock(s,before)
 }
-function publicBoard({clock,rng,sequence,tieStart,removed,objects,...v}) { return v }
+function publicBoard({clock,rng,sequence,tieStart,removed,objects,aimLeft,...v}) { return v }
 function project(s) { return {...publicBoard(s),ore:oreList(s.objects)} }
 function think(s) {
   const visible=publicBoard(s)
@@ -269,6 +272,14 @@ function apply(s,p,a,hostSeat) {
   }
   if(a.shot!==p.shot) return
   if(a.type==='drop' && p.hook==='aim') {
+    // Reconstruct the indicated point of this swing only. Never backdate
+    // movement, item contact, bomb effects or competition with another seat.
+    if(a.sight!==undefined){
+      const start=s.aimLeft[p.seat]??digDuration(s)
+      const age=Math.max(0,Math.min(350,start-s.left,a.sight-s.left))
+      p.phase-=age*.001*speed(s.stage)
+      p.angle=sweep(p.phase)
+    }
     p.hook='out'
     p.shot++
     event(s,'fire',p.x,PIVOT)

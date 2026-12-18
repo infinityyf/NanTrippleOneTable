@@ -36,21 +36,20 @@ function path(p,s,at,origin=p.len,lag=0){
   return track
 }
 
-function sample(track,now,rate,lead){
+function sample(track,now,rate){
   const {p,at,outMs,edge,origin,back}=track
   const elapsed=Math.max(0,now-at)
   if(elapsed<outMs)return {hook:'out',len:origin+elapsed*OUT_RATE,angle:p.angle}
   const remaining=edge-(elapsed-outMs)*back
   if(p.hook!=='aim' && remaining>REST)return {hook:'in',len:remaining,angle:p.angle}
-  // The confirmed cast already includes the input delay. Start the predicted
-  // swing at the exact return angle, without adding that delay a second time.
+  // Resume at the actual return angle.
   let swing=Math.max(0,elapsed-outMs-(edge-REST)/back)
   if(p.hook==='aim'){
     // Reconcile time, not angle. Even a backlog of views cannot reverse the
     // pendulum's phase or move it faster than 1.35 times its normal speed.
     const offset=track.offset??0
     const duration=Math.max(100,Math.abs(offset)/.35)
-    swing=elapsed+lead+offset*Math.max(0,1-elapsed/duration)
+    swing=elapsed+offset*Math.max(0,1-elapsed/duration)
   }
   const phase=p.phase+swing*rate
   return {hook:'aim',len:REST,angle:sweep(phase),phase}
@@ -58,16 +57,19 @@ function sample(track,now,rate,lead){
 
 export function createResponse(){
   const tracks=new Map()
-  let state,self,stamp,rate,pending,lead
+  let state,self,stamp,rate,pending
   function reset(){
     tracks.clear()
-    pending=state=self=lead=undefined
+    pending=state=self=undefined
   }
   function start(p,stage,now){
     if(pending || p.hook!=='aim' || !state || self!==p.seat || stage!==state.stage)return
     const old=tracks.get(self)
-    const aim=old.drawn?.hook==='aim'?old.drawn:sample(old,now,rate,lead??0)
-    pending={shot:p.shot,at:now,phase:aim.phase-(lead??0)*rate}
+    const aim=old.drawn?.hook==='aim'?old.drawn:sample(old,now,rate)
+    // Express the last painted direction on the host's round clock. A newer
+    // view may have arrived between that paint and the pointer event.
+    const sight=Math.round(state.left-(aim.phase-p.phase)/rate)
+    pending={shot:p.shot,at:now,sight:Math.max(0,Math.min(90000,sight))}
     const cast={...p,shot:p.shot+1,angle:aim.angle,phase:aim.phase,hook:'out',len:REST+4}
     tracks.set(self,path(cast,state,now,cast.len,now-stamp))
     return pending
@@ -90,13 +92,6 @@ export function createResponse(){
       if(local && pending){
         // Snapshots in flight before the command cannot undo the local shot.
         if(p.shot===pending.shot && now-pending.at<1000)continue
-        if(p.hook!=='aim' && p.shot===pending.shot+1 && now-pending.at<=400){
-          const delay=(p.phase-pending.phase)/rate
-          if(delay>=0 && delay<=240){
-            const bounded=Math.min(150,delay)
-            lead=lead===undefined?bounded:lead*.65+bounded*.35
-          }
-        }
         pending=undefined
       }
       const sameShot=old && old.p.shot===p.shot
@@ -117,9 +112,8 @@ export function createResponse(){
       if(sameShot && (old.drawn || !flight)){
         next.drawn=old.drawn
         const prior=pose(p,now)
-        const advance=local?lead??0:0
         if(p.hook==='aim'){
-          next.offset=((prior.phase??old.p.phase)-p.phase)/rate-advance
+          next.offset=((prior.phase??old.p.phase)-p.phase)/rate
         }
         // A late angle confirmation or blast can change the direction of the
         // claw or its reel speed, but cannot let out the same rope again.
@@ -127,7 +121,7 @@ export function createResponse(){
           if(prior.hook==='aim')continue
           next.edge=Math.min(next.edge,prior.len)
         }
-        const target=sample(next,now,rate,advance)
+        const target=sample(next,now,rate)
         if(prior.len!==target.len || Math.abs(prior.angle-target.angle)>1e-9)
           next.correction={at:now,len:prior.len-target.len,angle:prior.angle-target.angle}
       }
@@ -137,7 +131,7 @@ export function createResponse(){
   function pose(p,now){
     const track=tracks.get(p.seat)
     if(!track)return
-    const out=sample(track,now,rate,p.seat===self?lead??0:0)
+    const out=sample(track,now,rate)
     const diff=track.correction
     if(diff){
       const k=Math.max(0,1-Math.max(0,now-diff.at)/85)

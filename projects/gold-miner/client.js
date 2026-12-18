@@ -201,7 +201,7 @@ function play(type){
     },280)
   }
   lastDraw=-Infinity
-  send(type,{shot:mine.shot},press)
+  send(type,{shot:mine.shot,...(type==='drop'?{sight:press.sight}:{})},press)
   render()
   if(type==='drop')chime(650,126,.16,'triangle')
   else chime(290,640,.16,'triangle')
