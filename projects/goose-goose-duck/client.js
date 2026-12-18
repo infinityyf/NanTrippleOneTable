@@ -257,7 +257,7 @@ function routeMap() {
   modalView(
     'route',
     '点击房间自动行走',
-    `<canvas id="route" width="1200" height="900"></canvas><p>青色是你，黄色是任务，红色是事件或破坏。跨层请前往井盖。</p>${button('atlas', '查看中文地图')}`,
+    `<canvas id="route" width="1200" height="900"></canvas><p>青色是你，黄色是任务，金色锁标记封闭的门。红色区域提示危险，移动机关经过后可通行。跨层请前往井盖。</p>${button('atlas', '查看中文地图')}`,
   )
   drawMap($('#route'), v, true)
   $('#route').onclick = (e) => {
@@ -504,7 +504,7 @@ function field() {
         ? '<div class="alarm">' +
           e.name +
           ' · ' +
-          area(v, e.z).nodes[e.i].title +
+          (e.name === '地陷' ? '三处坑口' : (e.z ? '下水道 · ' : '') + area(v, e.z).nodes[e.i].title) +
           (e.remaining ? ' ' + e.remaining + ' 秒' : '') +
           (e.left > 1 ? ' ×' + e.left : '') +
           '</div>'

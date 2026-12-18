@@ -25,7 +25,7 @@ export const anonymous = (s, p, q) =>
     (s.map === 7 && nearest(s, q).i === 13))
 export function visible(s, p, q) {
   if (p === q) return true
-  if (p.stomach) return false
+  if (p.stomach || p.ride || q.ride) return false
   if (q.stomach || (!p.dead && (q.dead || q.hidden || q.invisible > s.t || p.invisible > s.t))) return false
   const d = distance(p, bodyPos(q))
   if (d > vision(s, p) || (p.role === 'birdwatcher' && p.scoped && d < 90)) return false

@@ -1,4 +1,5 @@
-import { stepClear, inHazard } from './navigation.js'
+import { tracks, along, dangerAreas, insideDanger } from './hazards.js'
+import { stepClear, inHazard, slide, safeFooting } from './navigation.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
@@ -6,7 +7,7 @@ import { build } from 'esbuild'
 import driver, { frame } from './rules.js'
 import { run } from './runtime.js'
 import { defaults, roles, eligible, modes, factions, colors, monsters, danger } from './catalog.js'
-import { maps, distance, route, pos, floor, sight, nearest } from './maps.js'
+import { maps, distance, route, pos, floor, sight, nearest, area } from './maps.js'
 import { launch, place, live, spawn } from './setup.js'
 import { project, chat, gain, voice } from './view.js'
 import { check, kill, meeting, tally, resume, guess } from './resolution.js'
@@ -726,6 +727,8 @@ test('断桥与吊灯在警告结束才会伤人、封路，到次轮解除，�
     tickMap(s, 1)
     assert.ok(s.ps[1].dead && !s.ps[2].dead)
     assert.deepEqual(s.blocked, [i])
+    assert.ok(floor(area(s), s.ps[2], 6), name + '幸存者可以离开')
+    assert.ok(!floor(area(s), q), name + '不能手动穿过废墟')
     assert.equal(route(m, 0, i, s.blocked).length, 0)
     meeting(s, s.ps[3], '紧急会议')
     resume(s)
@@ -944,7 +947,13 @@ test('目标编号按观察者隔离，变装和匿名后旧攻击、技能和�
   assert.notEqual(hit, disguise)
   assert.notEqual(pass, targetKey(s, viewer, 'pass', 3))
   assert.notEqual(skill, targetKey(s, detective, 'skill', 3))
-  wait(s, 50, [1, { type: 'use', key: hit }], [1, { type: 'use', key: pass }], [4, { type: 'use', key: skill }])
+  wait(
+    s,
+    50,
+    [1, { type: 'use', key: hit }],
+    [1, { type: 'use', key: pass }],
+    [4, { type: 'use', key: skill }],
+  )
   assert.ok(!impostor.dead && !impostor.bomb && !detective.check)
   trigger(s, '浓雾', 1, impostor)
   const field = project(s, viewer.id).field
@@ -960,7 +969,10 @@ test('目标编号按观察者隔离，变装和匿名后旧攻击、技能和�
 
 test('血港昼夜切换后匿名目标不会沿用白天或上个夜晚的操作编号', () => {
   const s = round(9, ['sheriff', 'duck', 'goose', 'goose'])
-  const keys = () => project(s, 1).field.actions.filter((a) => a.group === 'attack').map((a) => a.key)
+  const keys = () =>
+    project(s, 1)
+      .field.actions.filter((a) => a.group === 'attack')
+      .map((a) => a.key)
   const day = keys()
   s.cycle = 60000
   const firstNight = keys()
@@ -968,4 +980,256 @@ test('血港昼夜切换后匿名目标不会沿用白天或上个夜晚的操�
   assert.ok(firstNight.length === 3 && firstNight.every((k) => !day.includes(k)))
   s.cycle = 140000
   assert.ok(keys().every((k) => !firstNight.includes(k)))
+})
+test('逐个关门，门槛可脱离，随机锁门只隔离选中的建筑，井盖不受地面锁影响', () => {
+  for (const id of [4, 5, 6, 7, 8, 10, 12]) {
+    const base = maps[id]
+    for (const node of id === 10 ? [1, 2, 3, 4, 5, 6, 7, 8] : [base.hazards.锁门]) {
+      const state = { map: id, event: { name: id === 10 ? '随机锁门' : '锁门', node } }
+      const m = area(state)
+      assert.ok(m.doors.length)
+      assert.equal(area(state, 1), maps[13])
+      for (const [[x, y], [a, b]] of m.doors) {
+        const p = { x: (x + a) / 2, y: (y + b) / 2, z: 0 }
+        assert.ok(floor(base, p, 6) && !floor(m, p))
+        const exit = safeFooting(base, m, p)
+        assert.ok(exit && floor(m, exit, 6) && stepClear(base, p, exit))
+      }
+      if (id !== 8) {
+        const reachable = base.nodes.filter((n) => route(m, node, n.i).length)
+        assert.deepEqual(
+          reachable.map((n) => n.i),
+          [node],
+          base.name,
+        )
+      }
+      if (id === 10) assert.ok(route(m, 0, 9).length)
+    }
+  }
+})
+test('庄园关门时取消穿门路径，贴墙滑行，观察设施不能让攻击穿过锁门', () => {
+  const s = round(),
+    [duck, p, q] = s.ps
+  const a = { x: 689, y: 584, z: 0 },
+    b = { x: 689, y: 615, z: 0 }
+  place(duck, a)
+  place(p, b)
+  place(q, { x: 689, y: 598, z: 0 })
+  duck.path = route(maps[4], duck, 10)
+  assert.ok(duck.path.length)
+  trigger(s, '锁门', 10, duck)
+  const level = area(s)
+  assert.deepEqual(duck.path, [])
+  assert.ok(floor(level, q, 6))
+  assert.ok(!sight(level, a, b) && sight(maps[4], a, b))
+  const next = slide(level, a, 6, 21)
+  assert.equal(next.x, 695)
+  assert.ok(next.y > a.y && next.y < 598 && floor(level, next, 6))
+  assert.ok(!stepClear(level, a, { ...a, z: 1 }))
+  duck.scope = s.t + 5000
+  assert.ok(!actions(s, duck).some((o) => o.group === 'attack' && o.label.endsWith('2号')))
+  s.t = s.event.end
+  tickMap(s, 1)
+  assert.equal(area(s), maps[4])
+  assert.ok(actions(s, duck).some((o) => o.group === 'attack' && o.label.endsWith('2号')))
+})
+test('沙地禁忌通道和魔镜的通行权限，内外开锁只移除对应门', () => {
+  const s = round(8, ['duck', 'goose', 'pigeon', 'mimic', 'street_urchin', 'goose'])
+  const [duck, p, pigeon, mimic, urchin] = s.ps
+  for (const q of [duck, p, pigeon, mimic, urchin]) {
+    const m = area(s, 0, q)
+    const cut = m.nodes.filter((n) => !route(m, 0, n.i).length).map((n) => n.i)
+    assert.deepEqual(cut, [p, urchin].includes(q) ? [16, 17] : [])
+  }
+  trigger(s, '锁门', 7, duck)
+  const start = area(s).doors.length
+  const outside = { x: 236, y: 398, z: 0 },
+    inside = { x: 236, y: 370, z: 0 }
+  place(p, inside)
+  assert.ok(!actions(s, p).some((o) => o.key === 'unbolt'))
+  place(p, outside)
+  use(s, p, 'unbolt')
+  finish(s, p)
+  assert.equal(area(s).doors.length, start - 1)
+  assert.ok(sight(area(s), outside, inside))
+  assert.deepEqual(area(project(s, p.id)).doors, area(s).doors)
+  place(urchin, { x: 273, y: 323, z: 0 })
+  assert.ok(floor(area(s), urchin, 6))
+  use(s, urchin, 'lockpick')
+  assert.equal(area(s).doors.length, start - 2)
+})
+test('沿移动机关实际路径逐段扫过，预警期、车后、地下层及冒险家安全', () => {
+  for (const [id, key] of [
+    [6, '滚石'],
+    [10, '校车'],
+    [11, '失控列车'],
+  ]) {
+    const s = round(id, ['duck', 'goose', 'adventurer', 'goose', 'goose', 'goose'])
+    const [duck, victim, hero, late, lower, end] = s.ps
+    const line = tracks[key],
+      m = maps[id]
+    for (let d = 0; d < line.length; d++) assert.ok(floor(m, along(line, d), 6), key)
+    const spot = (u) => ({ ...along(line, line.length * u), z: 0 })
+    for (const q of [victim, hero]) place(q, spot(0.21))
+    if (id === 10) place(lower, { ...spot(0.21), z: 1 })
+    place(late, m.nodes[2])
+    place(end, spot(0.82))
+    trigger(s, key, m.hazards[key], duck)
+    const start = s.t,
+      duration = s.event.end - start
+    s.t = start + duration * 0.25
+    tickMap(s, 1)
+    assert.ok(!victim.dead)
+    s.t = start + duration * 0.66
+    tickMap(s, 1)
+    assert.ok(victim.dead && !hero.dead && !end.dead, key)
+    if (id === 10) assert.ok(!lower.dead)
+    place(late, spot(0.21))
+    s.t = s.event.end
+    tickMap(s, 1)
+    assert.ok(!late.dead && end.dead && !s.event, key)
+  }
+})
+test('气闸、地陷与巨兽的预警和命中使用同一组边界', () => {
+  for (const id of [1, 2, 12]) {
+    const s = round(id),
+      m = maps[id],
+      key = id === 12 ? '地陷' : '气闸'
+    const zones = dangerAreas(m, key, m.hazards[key])
+    const targets = id === 12 ? m.tools.地陷 : [14]
+    assert.equal(zones.length, targets.length)
+    targets.forEach((n, k) => {
+      assert.ok(insideDanger(zones, m.nodes[n]))
+      place(s.ps[k + 1], m.nodes[n])
+    })
+    trigger(s, key, m.hazards[key], s.ps[0])
+    s.t = s.event.end
+    tickMap(s, 1)
+    assert.ok(targets.every((_, k) => s.ps[k + 1].dead))
+    assert.ok(!s.ps[0].dead && !s.bodies.length)
+  }
+  for (const i of [10, 8, 12, 13, 3]) {
+    const zones = dangerAreas(maps[12], '热线', i)
+    assert.ok(zones[0].vertices && insideDanger(zones, maps[12].nodes[i]))
+  }
+})
+test('牺牲铃由鹅捡起，鸭触碰直接传走，中立不能解除', () => {
+  for (const id of [7, 8, 9]) {
+    const s = round(id, ['duck', 'goose', 'dodo', 'goose', 'goose', 'goose'])
+    const [duck, goose, dodo] = s.ps
+    trigger(s, '牺牲铃', 0, duck)
+    const n = maps[id].nodes[s.event.node]
+    for (const p of [duck, goose, dodo]) place(p, n)
+    tickMap(s, 1)
+    assert.ok(distance(n, duck) > 100 && s.event)
+    assert.ok(!actions(s, dodo).some((o) => o.label === '拾取铃铛'))
+    use(s, goose, 'fix')
+    assert.equal(s.event, null)
+  }
+})
+test('泉镇开会不会清除感染，修好地下对应点后才解锁', () => {
+  const s = round(10),
+    [duck, p] = s.ps
+  trigger(s, '随机锁门', 3, duck)
+  const node = s.event.node
+  meeting(s, p, '紧急会议')
+  resume(s)
+  assert.ok(s.event?.lower && area(s).doors.length)
+  place(p, maps[10].nodes[node])
+  assert.ok(!actions(s, p).some((o) => o.key.startsWith('fix')))
+  place(p, maps[13].nodes[node])
+  use(s, p, 'fix')
+  finish(s, p)
+  assert.equal(area(s), maps[10])
+})
+test('忍者只在两条禁忌通道加速冷却，渡船不能点按跳过候船', () => {
+  for (const [id, other, pass] of [
+    [6, 16, 17],
+    [8, 17, 16],
+  ]) {
+    const s = round(id, ['ninja', 'goose', 'goose', 'goose', 'goose', 'goose'])
+    const p = s.ps[0]
+    p.cd = 10000
+    place(p, maps[id].nodes[other])
+    wait(s, 200)
+    assert.equal(p.cd, 10000)
+    place(p, maps[id].nodes[pass])
+    wait(s, 200)
+    assert.equal(p.cd, 9600)
+    if (id === 8) {
+      place(p, maps[id].nodes[3])
+      assert.ok(!actions(s, p).some((o) => o.key === 'trip渡船'))
+      wait(s, 100)
+      assert.ok(!p.ride && p.departure > s.t)
+    }
+  }
+})
+
+test('门锁和坍塌时短预测继续使用实际障碍，预测点不能落在门后', async () => {
+  const { lead } = await import('./motion.js')
+  const s = round(4),
+    p = s.ps[1]
+  place(p, { x: 689, y: 584, z: 0 })
+  trigger(s, '锁门', 10, s.ps[0])
+  const v = project(s, p.id),
+    self = v.self
+  assert.ok(self.steer)
+  const future = lead(area(v, 0, self), self, { x: 0, y: 1, seen: 100, since: 100 }, 200)
+  assert.ok(future.y > self.y && future.y < 598 && floor(area(s), future, 6))
+  s.event = null
+  s.blocked = [10]
+  const v2 = project(s, p.id)
+  assert.ok(v2.self.steer && !floor(area(v2), maps[4].nodes[10], 6))
+  const town = round(8),
+    g = project(town, 2)
+  assert.ok(g.self.steer && !floor(area(g, 0, g.self), maps[8].nodes[16]))
+})
+
+test('殖民地穿梭机离站后不能在站台被刀，限时迷宫救出乘客或超时全舱遇难', () => {
+  for (const repair of [true, false]) {
+    const s = round(3),
+      [duck, p, q, helper] = s.ps,
+      m = maps[3]
+    for (const a of [duck, p, q]) place(a, m.nodes[9])
+    for (const a of [p, q]) {
+      a.path = route(m, a, 0)
+      use(s, a, 'trip穿梭机')
+      assert.ok(a.ride && !a.path.length)
+    }
+    assert.ok(!actions(s, duck).some((o) => o.group === 'attack'))
+    trigger(s, '穿梭机故障', 13, duck)
+    wait(s, 4000)
+    assert.ok(p.ride && q.ride)
+    if (repair) {
+      place(helper, m.nodes[13])
+      use(s, helper, 'fix')
+      assert.equal(helper.puzzle.kind, 6)
+      finish(s, helper)
+      wait(s, 50)
+      assert.ok([p, q].every((a) => !a.ride && !a.dead && !distance(a, m.nodes[13])))
+    } else {
+      s.t = s.event.end
+      tickMap(s, 1)
+      assert.ok(p.dead && q.dead && !duck.dead && !s.bodies.length)
+    }
+  }
+})
+test('喂古神只携带一份，其他玩家修复后不将食物带入下一次破坏', () => {
+  for (const id of [6, 7]) {
+    const s = round(id),
+      [duck, p] = s.ps,
+      m = maps[id]
+    trigger(s, '喂古神', m.hazards.喂古神, duck)
+    place(p, m.nodes[m.tools.食物[0]])
+    use(s, p, 'fix')
+    assert.ok(p.food && !actions(s, p).some((o) => o.label === '拿取食物'))
+    for (const q of s.ps.slice(2, 5)) {
+      place(q, m.nodes[m.tools.食物[0]])
+      use(s, q, 'fix')
+      place(q, m.nodes[s.event.node])
+      use(s, q, 'fix')
+      finish(s, q)
+    }
+    assert.ok(!s.event && !p.food)
+  }
 })
