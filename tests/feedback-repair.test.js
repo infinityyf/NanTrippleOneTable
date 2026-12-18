@@ -7,9 +7,9 @@ import { PassThrough } from 'node:stream'
 import { jobs, repairServer } from '../deploy/feedback/repair.mjs'
 import { fingerprint } from '../deploy/feedback/repair-page.mjs'
 import { repairLink, repairPath } from '../deploy/feedback/feishu.mjs'
-import { task, runTask, executeJob } from '../deploy/feedback/repair-desk.mjs'
+import { task, runTask, executeJob, deliverResult } from '../deploy/feedback/repair-desk.mjs'
 import { DatabaseSync } from 'node:sqlite'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { numberOf } from '../server/feedback-store.js'
@@ -245,6 +245,50 @@ test('legacy table upgrades twice without re-dispatching or rewriting a terminal
     }
   }
   assert.equal(updates.length, 1)
+})
+test('persisted finish preserves reason and changes across retries even if every pulse was lost', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'repair-result-'))
+  const file = join(dir, 'last-result.json')
+  const { key, bot, row, queue } = fixture()
+  t.after(() => {
+    queue.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const sent = []
+  bot.progress = async (key, record, text) => sent.push(text)
+  queue.enqueue(key, row.record, fingerprint(row))
+  await queue.sync()
+  const job = await queue.take()
+  const result = await executeJob(
+    job,
+    {},
+    async () => {
+      throw Error('offline')
+    },
+    async (j, c, s, emit) => {
+      emit({ phase: 2, changed: true })
+      emit({ reason: 'exit' })
+      return false
+    },
+  )
+  writeFileSync(file, JSON.stringify(result))
+  await assert.rejects(
+    deliverResult(file, async () => {
+      throw Error('offline')
+    }),
+    /offline/,
+  )
+  assert(existsSync(file))
+  await deliverResult(file, async (msg) => {
+    assert.deepEqual(msg, result)
+    return { accepted: queue.finish(msg.attempt, msg.ok, msg.reason, msg.changed) }
+  })
+  assert(!existsSync(file))
+  await queue.sync()
+  await queue.sync()
+  assert.match(sent[0], /已观察到文件修改 · Codex 未正常结束/)
+  assert.equal(queue.board('failed', 1).rows[0].reason, 'exit')
+  assert.equal(await queue.take(), null)
 })
 test('worker reports phases without sending stderr or player content', async () => {
   const job = { attempt: randomUUID(), info: { text: 'private' } }

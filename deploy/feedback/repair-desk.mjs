@@ -236,6 +236,12 @@ export async function executeJob(job, config, call, execute = runTask) {
   }
   return { op: 'finish', attempt: job.attempt, ok: ok === true, reason, changed }
 }
+export async function deliverResult(pending, call) {
+  const { attempt, ok, reason, changed } = JSON.parse(readFileSync(pending))
+  const reply = await call({ op: 'finish', attempt, ok, reason, changed })
+  if (typeof reply?.accepted !== 'boolean') throw Error('response')
+  unlinkSync(pending)
+}
 export async function runDesk(config, token, request = fetch, execute = runTask) {
   if (!/^https:\/\/[a-z0-9.-]+$/.test(config.origin) || !/^[a-f0-9]{64}$/.test(token))
     throw Error('configuration')
@@ -267,10 +273,7 @@ export async function runDesk(config, token, request = fetch, execute = runTask)
         })
         renameSync(pending + '.tmp', pending)
       }
-      const result = JSON.parse(readFileSync(pending))
-      const reply = await call({ op: 'finish', attempt: result.attempt, ok: result.ok })
-      if (typeof reply?.accepted !== 'boolean') throw Error('response')
-      unlinkSync(pending)
+      await deliverResult(pending, call)
       delay = 1000
     } catch {
       delay = Math.min(120000, Math.max(15000, delay * 2))
