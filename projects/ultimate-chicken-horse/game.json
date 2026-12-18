@@ -1,0 +1,9 @@
+{
+  "id": "ultimate-chicken-horse",
+  "version": "0.2.0",
+  "name": "超级鸡马",
+  "description": "抢道具、搭平台、设陷阱，然后一起冲向终点。全部通过或全军覆没都拿不到常规分！",
+  "genre": "派对跑酷",
+  "driver": "ultimate-chicken-horse-v1",
+  "sdk": 1
+}

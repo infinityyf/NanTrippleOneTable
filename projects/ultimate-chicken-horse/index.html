@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
+    />
+    <link rel="stylesheet" href="game.css" />
+    <title>超级鸡马</title>
+  </head>
+  <body>
+    <canvas id="meadow" aria-hidden="true"></canvas>
+    <div id="loading">正在连接派对…</div>
+    <main id="lobby" hidden>
+      <div id="brand">
+        <img src="nan-asset:boot/logo.png" alt="Ultimate Chicken Horse" />
+        <h1><b>★</b> 超级鸡马 <b>★</b></h1>
+      </div>
+      <div id="lineup"></div>
+      <section id="setup" class="paper">
+        <div class="heading"><strong>选择角色</strong><span id="animal"></span></div>
+        <div id="animals"></div>
+        <div class="heading"><strong>关卡投票</strong><span id="votes"></span></div>
+        <div id="maprow">
+          <button id="prev" aria-label="上一张地图">❮</button
+          ><button id="map" aria-label="地图列表"><img alt="" /><span></span></button
+          ><button id="next" aria-label="下一张地图">❯</button>
+        </div>
+        <button id="rules"><span>经典派对</span><small>5 分 · 12 回合</small><i></i></button>
+        <button id="go" class="primary">开始派对</button>
+      </section>
+    </main>
+    <main id="game" hidden>
+      <canvas id="backdrop" aria-hidden="true"></canvas>
+      <canvas id="stage" aria-label="赛场"></canvas>
+      <div id="hud">
+        <div id="round"></div>
+        <div id="scores"></div>
+      </div>
+      <div id="clock"></div>
+      <div id="center"></div>
+      <div id="tools"></div>
+      <div id="touch" hidden>
+        <div>
+          <button data-key="1">◀</button><button data-key="2">▶</button><button data-key="16">蹲</button>
+        </div>
+        <div>
+          <button data-key="64">舞</button><button data-key="8">冲</button><button data-key="4">跳</button>
+        </div>
+      </div>
+    </main>
+    <nav>
+      <button id="sound" aria-label="切换声音" title="切换声音"></button>
+      <button id="help" aria-label="玩法说明" title="玩法说明">?</button>
+      <button id="back" aria-label="返回房间" title="返回房间"></button>
+    </nav>
+    <div id="status" role="status"></div>
+    <div id="notice" role="alert" hidden></div>
+    <dialog id="dialog" class="paper"></dialog>
+    <script type="module" src="./client.js"></script>
+  </body>
+</html>

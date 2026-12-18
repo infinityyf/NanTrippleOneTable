@@ -1,0 +1,254 @@
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright-core'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { mkdirSync, writeFileSync } from 'node:fs'
+process.env.PORT = '29242'
+const { server, ws, rooms } = await import('../preview.js')
+const browser = await chromium.launch({
+  channel: 'chrome',
+  args: [
+    '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows',
+  ],
+})
+const delay = Number(process.env.TEST_DELAY || 0)
+const variable = process.env.TEST_JITTER === '1'
+let skips = 0
+const id = crypto.randomUUID(),
+  url = 'http://127.0.0.1:29242/?room=' + id + '&n=2&human=2&seat='
+let outage = false,
+  disconnectMessages = 0
+const errors = [],
+  r = () => rooms.get(id),
+  state = () => r()?.step?.state
+mkdirSync('output/playwright', { recursive: true })
+async function waitFor(f, ms = 6500) {
+  const end = Date.now() + ms
+  while (!f()) {
+    if (Date.now() > end) throw Error('timeout ' + String(f) + ' phase ' + state()?.phase)
+    await sleep(10)
+  }
+}
+async function visit(seat, touch = false) {
+  const page = await browser.newPage({
+    viewport: touch ? { width: 844, height: 390 } : { width: 1280, height: 720 },
+    hasTouch: touch,
+  })
+  page.setDefaultTimeout(5000)
+  await page.addInitScript(() => {
+    const original = CanvasRenderingContext2D.prototype.setTransform
+    window.paints = []
+    CanvasRenderingContext2D.prototype.setTransform = function (...args) {
+      if (this.canvas.id === 'stage') window.paints.push(performance.now())
+      return original.apply(this, args)
+    }
+  })
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return
+    if (
+      seat === 2 &&
+      outage &&
+      m.text().includes('WebSocket connection') &&
+      m.text().includes('ERR_INTERNET_DISCONNECTED')
+    )
+      disconnectMessages++
+    else errors.push(m.text())
+  })
+  if (delay || variable) {
+    await page.routeWebSocket('**/*', (socket) => {
+      const remote = socket.connectToServer()
+      // Keep TCP ordering on both legs. Model a congested host coalescing views,
+      // without ever dropping SDK receipts, control notifications or user commands.
+      function route(send, down) {
+        let deadline = 0,
+          n = 0,
+          frames = 0
+        return (m) => {
+          if (
+            variable &&
+            down &&
+            state()?.phase === 'run' &&
+            JSON.parse(String(m)).type === 'view' &&
+            ++frames % 17 === 0
+          ) {
+            skips++
+            return
+          }
+          const now = performance.now()
+          const skew = variable ? [0, 21, -12, 42, 6, -17, 4, 11][n++ % 8] : 0
+          deadline = Math.max(deadline + 0.5, now + delay + skew)
+          setTimeout(() => send(m), Math.max(0, deadline - now))
+        }
+      }
+      socket.onMessage(route((m) => remote.send(m), false))
+      remote.onMessage(route((m) => socket.send(m), true))
+    })
+  }
+  await page.goto(url + seat)
+  const ui = page.frameLocator('iframe'),
+    f = (sel) => ui.locator(sel)
+  await f('#loading').waitFor({ state: 'hidden' })
+  return { page, f }
+}
+const shot = async (page, name) =>
+  page.screenshot({ path: 'output/playwright/' + name + '.jpg', quality: 92 })
+try {
+  const [a, b, c] = await Promise.all([visit(1), visit(2, true), visit(0)])
+  for (const x of [a, b, c]) await x.f('#lobby').waitFor()
+  assert.equal(await a.f('#go').isEnabled(), true)
+  assert.equal(await b.f('#go').isEnabled(), false)
+  assert.equal(await c.f('#go').isEnabled(), false)
+  await b.f('#more').tap()
+  await b.f('[data-skin="29"]').tap()
+  await waitFor(() => state().players[1].skin === 29)
+  await a.f('#rules').click()
+  await a.f('[name=rounds]').selectOption('1')
+  await a.f('[name=seconds]').selectOption('15')
+  await a.f('#save').click()
+  await a.f('#go').click()
+  await a.f('.card').first().waitFor()
+  assert.equal(await c.f('.card').first().isDisabled(), true)
+  const pickWood = (x) => x.f('.card').filter({ hasText: '长木板' }).first()
+  await pickWood(b).waitFor()
+  await sleep(320)
+  const [left, right] = await Promise.all([pickWood(a).boundingBox(), pickWood(b).boundingBox()])
+  await Promise.all([
+    a.page.mouse.click(left.x + left.width / 2, left.y + left.height / 2),
+    b.page.touchscreen.tap(right.x + right.width / 2, right.y + right.height / 2),
+  ])
+  await waitFor(() => state().players.some((p) => p.pick !== -1))
+  const loser = state().players.findIndex((p) => p.pick < 0)
+  assert.ok(loser >= 0, 'only one player can reserve a given slot')
+  const second = [a, b][loser]
+  await second.f('.card.taken').waitFor()
+  const remainingWood = second.f('.card:not([disabled])').filter({ hasText: '长木板' }).first()
+  if (second === b) await remainingWood.tap()
+  else await remainingWood.click()
+  await a.f('#place').waitFor()
+  await a.f('#place').click()
+  await waitFor(() => state().blocks.length === 1)
+  await shot(b.page, 'touch-build')
+  await b.f('#stage').tap({ position: { x: 381, y: 245 } })
+  await b.f('#place').tap()
+  await waitFor(() => state().pass === 2)
+  console.log(
+    'double box',
+    state().blocks.map((b) => [b.x, b.y]),
+  )
+  await a.f('[data-slot="0"]').click()
+  await b.f('[data-slot="1"]').tap()
+  await a.f('#skip').click()
+  await b.f('#skip').tap()
+  await waitFor(() => state().phase === 'count')
+  await c.page.close()
+  await b.page.reload()
+  await b.f('#digit').waitFor()
+  await waitFor(() => state().phase === 'run')
+
+  await b.f('#stage').tap()
+  await b.page.keyboard.down('ArrowLeft')
+  await waitFor(() => state().players[1].keys === 1)
+  outage = true
+  await b.page.context().setOffline(true)
+  // The local WebSocket may survive Chromium's request emulation. Cut the server side too.
+  r().owners.get(2)?.terminate()
+  await sleep(520)
+  assert.equal(state().players[1].keys, 0)
+  await b.page.context().setOffline(false)
+  await waitFor(() => r().owners.has(2))
+  outage = false
+  await b.page.reload()
+  await b.f('[data-key="2"]').waitFor()
+  console.log('rejoined', state().phase, state().players[1].x)
+  const client = await b.page.context().newCDPSession(b.page)
+  const finger = (type, pts) => client.send('Input.dispatchTouchEvent', { type, touchPoints: pts })
+  const box = await b.f('[data-key="2"]').boundingBox()
+  await finger('touchStart', [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }])
+  await waitFor(() => state().players[1].keys === 2)
+  await waitFor(() => state().players[1].x > 8.55)
+  await finger('touchEnd', [])
+  await waitFor(() => state().players[1].out)
+  await shot(b.page, 'touch-race')
+  await a.page.bringToFront()
+  const main = a.page.frames()[1]
+  await main.evaluate(() => {
+    window.paints = []
+    window.gaps = []
+    let last = performance.now()
+    function frame(t) {
+      if (t > last) window.gaps.push(t - last)
+      last = t
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+  await a.f('#stage').click()
+  const player = () => state().players[0]
+  await a.page.keyboard.down('d')
+  for (const x of [7.35, 13.75, 20.5]) {
+    await waitFor(() => player().x >= x && player().ground, 3000)
+    await a.page.keyboard.down('Space')
+    await waitFor(() => player().vy < 0)
+    await sleep(490)
+    await a.page.keyboard.up('Space')
+    console.log('jump', x, player().x.toFixed(2), player().y.toFixed(2))
+  }
+  await waitFor(() => state().phase === 'score')
+  await a.page.keyboard.up('d')
+  assert.ok(player().finish > 0)
+  const gaps = await main.evaluate(() => window.gaps.sort((a, b) => a - b))
+  const paint = await main.evaluate(() =>
+    window.paints
+      .slice(1)
+      .map((t, i) => t - window.paints[i])
+      .sort((a, b) => a - b),
+  )
+  assert.ok(paint.length > 90)
+  await sleep(500)
+  await shot(a.page, 'score')
+  await a.f('#ready').click()
+  await b.f('#ready').tap()
+  await waitFor(() => state().phase === 'end')
+  await a.f('#return').waitFor()
+  await shot(a.page, 'champion')
+  const report = {
+    delay,
+    variable,
+    skips,
+    disconnectMessages,
+    winner: state().winners,
+    scores: r().step.out.scores,
+    draws: paint.length,
+    drawP95: paint[Math.floor(paint.length * 0.95)],
+    drawMax: paint.at(-1),
+    drawOver50: paint.filter((d) => d > 50).length,
+    frames: gaps.length,
+    frameP95: gaps[Math.floor(gaps.length * 0.95)],
+    worst: gaps.at(-1),
+    over50: gaps.filter((n) => n > 50).length,
+    errors,
+  }
+  console.log(JSON.stringify(report))
+  if (variable) assert.ok(skips > 0)
+  assert.deepEqual(report.winner, [1])
+  assert.deepEqual(report.scores, [120, 0])
+  assert.deepEqual(errors, [])
+  writeFileSync(
+    'output/playwright/multiplayer-' + delay + (variable ? '-jitter' : '') + '.json',
+    JSON.stringify(report, null, 2),
+  )
+} catch (e) {
+  console.error(
+    errors,
+    state()?.phase,
+    state()?.players.map((p) => [p.x, p.y, p.seq, p.keys, p.out, p.pick]),
+    state()?.blocks,
+  )
+  throw e
+} finally {
+  await browser.close()
+  ws.close()
+  server.close()
+}

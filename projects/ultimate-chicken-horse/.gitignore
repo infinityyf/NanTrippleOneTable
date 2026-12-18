@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.pem
+*.key
+.env
+*.log
+output/
+.playwright-cli/

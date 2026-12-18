@@ -1,0 +1,50 @@
+import { mkdirSync } from 'node:fs'
+import { chromium } from 'playwright-core'
+mkdirSync('output/playwright', { recursive: true })
+process.env.PORT = '29241'
+const { server, ws } = await import('../preview.js')
+const browser = await chromium.launch({ channel: 'chrome', headless: true })
+const page = await browser.newPage({ viewport: { width: 1366, height: 768 } })
+page.on('pageerror', (e) => console.log('error', e))
+page.on('console', (m) => {
+  if (m.type() !== 'debug') console.log(m.text().slice(0, 400))
+})
+const url = 'http://127.0.0.1:' + (process.env.PORT || 29237)
+await page.goto(url + '/?room=' + crypto.randomUUID())
+const f = page.frameLocator('iframe')
+page.setDefaultTimeout(4200)
+async function snap(name) {
+  await page.waitForTimeout(380)
+  await page.screenshot({ path: 'output/playwright/' + name + '.jpg', quality: 91 })
+}
+try {
+  await f.locator('#go').waitFor()
+  await snap('lobby')
+  console.log(await f.locator('body').innerText())
+  await page.setViewportSize({ width: 390, height: 844 })
+  await snap('mobile')
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await f.locator('#go').click()
+  await snap('draft')
+  await f.locator('.card').filter({ hasText: '长木板' }).first().click()
+  await f.locator('#place').waitFor({ timeout: 6000 })
+  await snap('build')
+  await f.locator('#place').click()
+  await f.locator('#digit').waitFor({ timeout: 6000 })
+  await snap('count')
+  await f.locator('#digit').waitFor({ state: 'detached' })
+  await page.keyboard.down('d')
+  await page.keyboard.down('Shift')
+  await page.waitForTimeout(225)
+  await page.keyboard.down('Space')
+  await snap('run')
+  await page.waitForTimeout(700)
+  await snap('run2')
+  await page.keyboard.up('Space')
+  await page.keyboard.up('d')
+  await page.keyboard.up('Shift')
+} finally {
+  await browser.close()
+  ws.close()
+  server.close()
+}

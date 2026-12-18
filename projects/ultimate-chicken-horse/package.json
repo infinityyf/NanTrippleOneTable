@@ -1,0 +1,29 @@
+{
+  "name": "nan-ultimate-chicken-horse",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.13.0"
+  },
+  "scripts": {
+    "prestart": "npm run build",
+    "test": "node --test rules.test.js",
+    "build": "node build.js",
+    "start": "node preview.js",
+    "test:browser": "npm run build && node scripts/visit.mjs && node scripts/multiplayer.mjs",
+    "test:load": "npm run build && node scripts/load.mjs",
+    "check": "node scripts/check.mjs . ultimate-chicken-horse release --require-compatibility --require-cover",
+    "keygen": "node sign.js keygen",
+    "sign": "node sign.js sign"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1",
+    "prettier": "3.10.3",
+    "ws": "8.23.3"
+  }
+}
