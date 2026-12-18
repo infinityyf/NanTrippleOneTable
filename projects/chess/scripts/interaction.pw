@@ -1,0 +1,94 @@
+async (page) => {
+  // Run on the game's own /lab server. Hold a move before it reaches the rules.
+  const assert = (ok, message) => { if (!ok) throw Error(message) }
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.setDefaultTimeout(5000)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.addInitScript(() => {
+    if (window !== top) return
+    const fetchStep = window.fetch
+    const post = MessagePort.prototype.postMessage
+    const gate = (window.gate = { count: 0 })
+    MessagePort.prototype.postMessage = function (msg, ...rest) {
+      if (msg.type === 'view') {
+        gate.send = (data) => post.call(this, data)
+        if (gate.skipPush && msg.view.data.history.length) {
+          gate.skipPush = false
+          return
+        }
+      }
+      return post.call(this, msg, ...rest)
+    }
+    window.fetch = async (url, init) => {
+      if (url === '/step' && JSON.parse(init.body).action?.type === 'move') {
+        gate.count++
+        const accepted = await new Promise((resolve) => { gate.finish = resolve })
+        gate.finish = null
+        if (!accepted) return Response.json({ error: { code: 'STALE_WINDOW', message: 'stale' } })
+      }
+      return fetchStep(url, init)
+    }
+  })
+  await page.goto('http://127.0.0.1:22147/lab')
+  const frame = page.frameLocator('iframe')
+  const board = frame.locator('#board')
+  const step = (n) => frame.locator('#step').getByText(n + ' / ' + n, { exact: true }).waitFor({ state: 'attached' })
+  await step(0)
+  await page.waitForTimeout(200)
+  const box = await board.boundingBox()
+  const point = (x, y) => [box.x + x * box.width / 888, box.y + y * box.height / 888]
+  const from = point(494, 694)
+  const to = point(494, 494)
+  const image = () => board.evaluate((b) => b.toDataURL())
+  const reset = async () => {
+    await page.locator('#reset').click()
+    await step(0)
+    await page.waitForTimeout(100)
+  }
+  const finish = (ok) => page.evaluate((flag) => window.gate.finish(flag), ok)
+  const initial = await image()
+  async function submit(drag) {
+    await page.mouse.move(...from)
+    await page.mouse.down()
+    assert(await image() !== initial, 'selection must be visible on press')
+    if (drag) await page.mouse.move(...to, { steps: 12 })
+    await page.mouse.up()
+    if (!drag) await page.mouse.click(...to)
+    await page.waitForFunction(() => !!window.gate.finish)
+    if (!drag) await page.waitForTimeout(180)
+    await step(0)
+    const pending = await image()
+    assert(pending !== initial, 'move waited for the network')
+    await page.mouse.click(...from)
+    await page.mouse.click(...to)
+    assert(await image() === pending, 'pending board changed on repeat input')
+    return pending
+  }
+  const drop = await submit(true)
+  await finish(true)
+  await step(1)
+  assert(await image() === drop, 'confirmed drag moved a second time')
+  await reset()
+  const click = await submit(false)
+  assert(click === drop, 'tap and drag have different destinations')
+  await finish(false)
+  await frame.locator('output').getByText('局面已更新，请重新操作').waitFor()
+  assert(await image() === initial, 'rejection did not restore the board')
+  await reset()
+  await submit(true)
+  await page.evaluate(() => window.gate.send({ type: 'status', online: false }))
+  await frame.locator('#mode').getByText('连接中断').waitFor()
+  assert(await image() === initial, 'disconnect retained a provisional board')
+  await finish(false)
+  await page.evaluate(() => window.gate.send({ type: 'status', online: true }))
+  await reset()
+  await page.evaluate(() => { window.gate.skipPush = true })
+  await submit(true)
+  await finish(true)
+  await step(1)
+  assert(await image() === drop, 'receipt before push must refresh without a replay')
+  assert(await page.evaluate(() => window.gate.count) === 4, 'move was sent twice')
+  assert(!errors.length, errors.join(','))
+  return 'selection, pending drop, tap, rejection, disconnect, receipt before view and no duplicates passed'
+}
