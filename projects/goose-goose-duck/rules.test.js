@@ -854,3 +854,30 @@ test('剑士和目标同点时仍斩中目标及近处玩家，范围边界与�
   assert.ok(!attacker.dead && !edge.dead && !below.dead)
   assert.equal(attacker.cd, s.t + s.kill * 2000)
 })
+
+test('规则书第 2 页 §1.3，鸭均势先于恋人，恋人先于猎鹰倒计时', () => {
+  function endgame() {
+    const s = round(4, ['lover_goose', 'duck', 'duck', 'falcon'])
+    s.ps.forEach((p, i) => (p.love = [2, 1, 0, 0][i]))
+    check(s)
+    assert.equal(s.phase, 'roam')
+    return s
+  }
+  const parity = endgame()
+  kill(parity, parity.ps[3])
+  check(parity)
+  assert.deepEqual(parity.winners, [2, 3])
+  assert.match(parity.reason, /均势/)
+
+  const couple = endgame()
+  kill(couple, couple.ps[2])
+  check(couple)
+  assert.deepEqual(couple.winners, [1, 2])
+  assert.match(couple.reason, /恋人/)
+
+  const tasks = endgame()
+  kill(tasks, tasks.ps[3])
+  tasks.progress = tasks.total
+  check(tasks)
+  assert.deepEqual(tasks.winners, [1])
+})

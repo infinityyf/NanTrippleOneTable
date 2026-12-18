@@ -86,6 +86,8 @@ export function check(s) {
       s.ps.filter((p) => p.team === '鸭' || (p.rabbit && !p.dead)).map((p) => p.id),
     )
   }
+  // Rulebook p. 2, §1.3. P3 duck parity precedes P4 lovers. If the last
+  // falcon dies leaving a couple and another duck, the two ducks win.
   if (ducks && ducks * 2 >= all && !role('falcon')) return win(s, '鸭阵营达到人数均势', '鸭')
   if (all <= 3) {
     const couple = alive.find((p) => p.love && !by(s, p.love).dead)
