@@ -11,7 +11,7 @@ import { failureReason } from '../deploy/feishu/reasons.mjs'
 
 const repo = 'infinityyf/NanTrippleOneTable'
 const link = 'https://github.com/' + repo
-const lobby = 'https://table.2b81adad.nip.io'
+const lobby = 'https://nantable.top'
 const env = process.env
 const hour = 3600000
 const digest = (value) => createHash('sha256').update(value).digest('hex')

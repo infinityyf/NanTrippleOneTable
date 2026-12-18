@@ -109,7 +109,7 @@ jobs:
           with client.open(oidc, timeout=15) as response:
               token = json.load(response)['value']
           print('::add-mask::' + token, flush=True)
-          req = net.Request('https://table.2b81adad.nip.io/_ops/platform', open('platform.zip','rb').read(),
+          req = net.Request('https://nantable.top/_ops/platform', open('platform.zip','rb').read(),
                             headers={'Authorization':'Bearer '+token, 'Content-Type':'application/zip'})
           reason.write_text('network')
           try:

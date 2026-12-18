@@ -1,7 +1,7 @@
 import { verify } from 'node:crypto'
 const repo = 'infinityyf/NanTrippleOneTable'
 const api = 'https://api.github.com/repos/' + repo + '/'
-const origin = 'https://table.2b81adad.nip.io'
+const origin = 'https://nantable.top'
 const channel = 'https://raw.githubusercontent.com/' + repo + '/nan-automatic/index.json'
 const sha = (v) => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
 const positive = (v) => Number.isSafeInteger(v) && v > 0

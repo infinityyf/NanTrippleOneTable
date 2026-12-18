@@ -15,7 +15,7 @@ import { hash } from '../../server/security.js'
 import { automaticBranch, automaticChannel, bundle, newer, readChannel } from './channel.js'
 import { verifyGameManifest } from './manifest.js'
 import { channelTree } from './channel-tree.js'
-const origin = 'https://table.2b81adad.nip.io'
+const origin = 'https://nantable.top'
 const { GH_TOKEN, RUN_ID, INSPECT, NAN_CHANNEL_SEED, NAN_GAME_SEED } = process.env
 delete process.env.NAN_CHANNEL_SEED
 delete process.env.NAN_GAME_SEED

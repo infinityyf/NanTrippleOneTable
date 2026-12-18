@@ -116,7 +116,7 @@ export async function assessGames(pr, games, runId, request = api, fetchContract
       if (!/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(s.before.version))
         return { reason: 'manual: invalid base version' }
       const r = await fetchContract(
-        'https://table.2b81adad.nip.io/contracts/' + id + '/' + s.before.version + '.json',
+        'https://nantable.top/contracts/' + id + '/' + s.before.version + '.json',
         { redirect: 'error', signal: AbortSignal.timeout(15000) },
       )
       if (!r.ok) return { reason: 'manual: previous game contract unavailable for ' + id }

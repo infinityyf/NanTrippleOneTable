@@ -15,7 +15,7 @@ const repo = { full_name: 'infinityyf/NanTrippleOneTable' }
 function envelope(override = {}) {
   const payload = JSON.stringify({
     format: 'nan-automatic-v1',
-    origin: 'https://table.2b81adad.nip.io',
+    origin: 'https://nantable.top',
     games: [{ id: 'sample', version: '1.0.1', policy: 'scheduled', head, pr: 14, bundleId, ...override }],
   })
   return { payload, signature: sign(null, Buffer.from(payload), privateKey).toString('base64') }

@@ -335,7 +335,7 @@ def health(target, games, shell=False):
         try:
             def get(path):
                 req = urllib.request.Request('http://127.0.0.1:4310' + path,
-                                             headers={'Host': 'table.2b81adad.nip.io'})
+                                             headers={'Host': 'nantable.top'})
                 with urllib.request.urlopen(req, timeout=2) as res:
                     return res.read(MAX_TAR)
             status = json.loads(get('/health'))

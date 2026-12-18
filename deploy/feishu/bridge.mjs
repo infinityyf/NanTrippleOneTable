@@ -9,7 +9,7 @@ const minute = 60000
 
 // A public hint only suppresses unnecessary GitHub jobs. The host owns the actual idle check.
 async function platformIdle(reason) {
-  const r = await fetch('https://table.2b81adad.nip.io/health', {
+  const r = await fetch('https://nantable.top/health', {
     redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000),
   })
   check(r.ok)
