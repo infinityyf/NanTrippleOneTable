@@ -302,8 +302,14 @@ export function mount(api) {
   function update(next) {
     const fresh = view?.matchId !== next.matchId
     if (!fresh && next.window < view.window) return
+    // A replayed line can reach the same squares with different legal moves.
     const moved =
-      fresh || s.history.length !== next.data.history.length || s.board.join('') !== next.data.board.join('')
+      fresh ||
+      s.history.length !== next.data.history.length ||
+      s.turn !== next.data.turn ||
+      s.ep !== next.data.ep ||
+      s.castle !== next.data.castle ||
+      s.board.join('') !== next.data.board.join('')
     const end = next.data.result && !s?.result
     const offerChanged = !fresh && (s.offer?.seat !== next.data.offer?.seat || s.offer?.count !== next.data.offer?.count)
     const rewound = !fresh && next.data.history.length < s.history.length

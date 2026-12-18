@@ -122,6 +122,47 @@ async (page) => {
   await page.waitForFunction((id) => window.gate.last.matchId !== id, match)
   await frame.locator('output:empty').waitFor({ state: 'attached' })
   assert(await image() === restored, 'undo did not restore the initial board')
+
+  // Miss two accepted takebacks and a transposition while disconnected. Same pieces,
+  // same ply, but only the replacement line allows e5xd6 en passant.
+  await page.locator('select').first().selectOption('1')
+  await frame.locator('#player0 small').getByText('· 我', { exact: false }).waitFor()
+  const origin = new URL(page.url()).origin
+  async function act(seat, action) {
+    const res = await page.request.post(origin + '/step', { headers: { Origin: origin }, data: { seat, action } })
+    const view = await res.json()
+    assert(!view.error, view.error?.message)
+    return view
+  }
+  const pair = async (from, to, reply, target) => {
+    await act(1, { type: 'move', from, to })
+    await act(2, { type: 'move', from: reply, to: target })
+  }
+  const sync = async () => {
+    const view = await act(1)
+    await page.evaluate((view) => window.gate.send({ type: 'view', view }), view)
+    return view.data
+  }
+  await pair(52, 36, 8, 16) // e4 a6
+  await pair(62, 45, 11, 27) // Nf3 d5
+  await pair(36, 28, 6, 21) // e5 Nf6
+  const before = await sync()
+  await step(6)
+  for (let i = 0; i < 2; i++) {
+    await act(1, { type: 'offer', kind: 'undo' })
+    await act(2, { type: 'answer', accept: true })
+  }
+  await pair(36, 28, 6, 21) // e5 Nf6
+  await pair(62, 45, 11, 27) // Nf3 d5
+  const after = await sync()
+  assert(before.board.join('') === after.board.join('') && before.ep === -1 && after.ep === 19, 'transposition')
+  await frame.locator('#moves .focus').getByText('d5', { exact: true }).waitFor()
+  await page.mouse.click(...point(494, 394))
+  await page.mouse.click(...point(394, 294))
+  await page.waitForFunction(() => !!window.gate.finish)
+  await finish(true)
+  await step(7)
+  await frame.locator('#moves .focus').getByText('exd6', { exact: true }).waitFor()
   assert(!errors.length, errors.join(','))
-  return 'selection, drag, tap, rejection, disconnect, no duplicates, undo control and receipt before view passed'
+  return 'input, disconnect, undo consent, receipts and en passant after replacement history passed'
 }
