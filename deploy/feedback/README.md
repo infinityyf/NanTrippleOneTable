@@ -42,3 +42,15 @@ NAN_FEEDBACK_MONTH_MIB=1024
 根目录运行 `npm run build`、`npm run contracts`、`npm test` 和 `node tests/feedback-browser.js`。在测试环境设置 `NAN_FEEDBACK_PYTHON` 以覆盖真实 JPEG 重编码。自动测试只使用合成游戏和模拟飞书接口，无需生产凭据。真实租户权限与公网性能需在启用前另验。
 
 飞书官方接口见[建表](https://open.feishu.cn/document/server-docs/docs/bitable-v1/app-table/create)、[上传素材](https://open.feishu.cn/document/server-docs/docs/drive-v1/media/upload_all)、[新增记录](https://open.feishu.cn/document/server-docs/docs/bitable-v1/app-table-record/create)、[查找记录](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/bitable-v1/app-table-record/search)和[发消息](https://open.feishu.cn/document/server-docs/im-v1/message/create)。
+
+## 群主手动发起 Codex 修复（可选）
+
+新卡片和多维表格的「手动修复」链接打开同一个 HTTPS 页面。打开链接不改变记录。群主首次使用设备时在页面请求飞书私聊验证码，输入后核对编号、工程、内容和截图，点「确认修复这一条」。验证码五分钟有效，设备验证最长三十天，服务重启需重新验证。仅允许预先绑定且仍是指定群群主的 Open ID。群主变更时先停用接收程序和服务，人工复核后再重新绑定。
+
+只有确认提交能创建任务。归档新反馈、编辑状态、预览链接或刷新页面都不会创建任务。服务按归档键查找唯一记录，核对反馈编号和记录 ID。确认绑定版本、工程、设备、类别、文字及附件，内容变化需重新核对。认领前再验一次。反馈内容是待分析的数据，不赋予发布权限。
+
+- 手动确认后，表格状态改为「修复中」。仅向已配置的电脑提供被选中的条目，不传玩家代号、对局和归档键。电脑每 15 秒检查已确认的队列，按顺序领取，离线排队最长 24 小时。发出后不重复派发。运行超时或失联三小时后标记「修复失败」。
+- 接收程序使用指定对话 ID 和 `codex exec resume`，保留工作区沙箱。只做本地修复和验证，不能推送、签发或部署。只有同一对话的运行正常结束，报告成功并给出验证说明才回写「修复完成」。其余回写「修复失败」。写回遇到网络故障只重试写回。确认失败后可再手动发起，完成后不重复派发。
+- 服务端单独使用 `nan-feedback-repair.service` 和独立 SQLite。仅将 `repair-location.conf` 引入大厅 HTTPS 虚拟主机，禁止记录请求、授权信息和页面链接。安装 `repair.mjs`、`repair-page.mjs` 和新版 `feishu.mjs`。原应用还需读取群主、发私聊、更新记录及下载本表截图的权限。在原表创建类型 15 的「手动修复」列。既有记录按归档键核对后仅补链接，无需重发通知。
+- 在受保护的 `/etc/nan-feedback/links.env` 配置 NAN_REPAIR_ORIGIN（HTTPS 来源，不带路径）和随机 NAN_REPAIR_LINK_KEY，供两个服务使用。修复服务额外从独立的 `repair.env` 读取 NAN_REPAIR_OWNER 和 NAN_REPAIR_WORKER_TOKEN。两项密钥独立生成，各 32 随机字节转为十六进制。仅归档服务读取原来的 budget.env。关闭修复服务并撤掉归档服务的 links.env 引用可停用入口，保留原反馈。
+- 在接收电脑上将 `repair-desk.ps1`、`repair-desk.mjs` 和 `repair-output.json` 安装到当前用户的受保护目录。旁边的 `desk.json` 仅保存 origin、root（网站 Git 根目录）、thread（固定对话 UUID）。使用 Windows 当前用户的 DPAPI 加密工作令牌，存放到同目录的 worker.key。用当前用户的普通交互登录权限运行 PowerShell 脚本，禁止多实例。桌面端没有飞书密钥，云端无 Codex 登录信息和命令执行接口。停用时先停止本机接收程序，再撤销工作令牌。
