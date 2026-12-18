@@ -468,4 +468,17 @@ test('optional repair link on the Feishu row matches the card and never creates 
   assert.deepEqual(f.records[0].fields.执行进度, { text: '等待电脑接收', link: link.link + '/board' })
   assert.equal(f.records[0].fields.状态, '待处理')
   assert.equal(f.messages.length, 1)
+  await client.prepareDelivery()
+  await client.prepareDelivery()
+  await client.progress(f.records[0].fields.归档键, 'rec1', '已发布', {
+    delivery: 1,
+    pr: 12,
+    target: '2.0.0',
+    game: 'sample',
+  })
+  assert.equal(f.records[0].fields.修复版本, '2.0.0')
+  assert.equal(
+    f.records[0].fields['修复 PR'].link,
+    'https://github.com/infinityyf/NanTrippleOneTable/pull/12',
+  )
 })

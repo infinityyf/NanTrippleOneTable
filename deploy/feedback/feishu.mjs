@@ -153,8 +153,11 @@ export function feishu(env = process.env, request = fetch) {
     )
     const links = actual.some((f) => f.field_name === '手动修复' && f.type === 15)
     const progress = actual.some((f) => f.field_name === '执行进度' && f.type === 15)
+    const delivery =
+      actual.some((f) => f.field_name === '修复版本' && f.type === 1) &&
+      actual.some((f) => f.field_name === '修复 PR' && f.type === 15)
     const destination = createHash('sha256').update([app, base[1], tid, chat].join('|')).digest('hex')
-    return (table = { tid, links, progress, destination, records: tables + '/' + tid + '/records' })
+    return (table = { tid, links, progress, delivery, destination, records: tables + '/' + tid + '/records' })
   }
   async function photo(jpeg, filename, reserve) {
     const form = new FormData()
@@ -184,6 +187,23 @@ export function feishu(env = process.env, request = fetch) {
     await api(path, { field_name: '执行进度', type: 15 })
     table = undefined
     requireValue((await prepare()).progress, 'schema')
+  }
+  async function prepareDelivery() {
+    const { tid, links, progress, delivery } = await prepare()
+    requireValue(links && progress, 'schema')
+    if (delivery) return
+    const path = tables + '/' + tid + '/fields'
+    const actual = await list(path)
+    const desired = [
+      { field_name: '修复版本', type: 1 },
+      { field_name: '修复 PR', type: 15 },
+    ]
+    for (const spec of desired)
+      requireValue(!actual.some((f) => f.field_name === spec.field_name && f.type !== spec.type), 'schema')
+    for (const spec of desired)
+      if (!actual.some((f) => f.field_name === spec.field_name)) await api(path, spec)
+    table = undefined
+    requireValue((await prepare()).delivery, 'schema')
   }
   async function archive(row, records, clean, reserve, action) {
     const key = row.id
@@ -334,14 +354,24 @@ export function feishu(env = process.env, request = fetch) {
   async function screenshots(tokens) {
     return Promise.all(tokens.map((t) => api('drive/v1/medias/' + id(t) + '/download')))
   }
-  async function progress(key, record, text) {
-    if (!(await prepare()).progress) return
+  async function progress(key, record, text, job = {}) {
+    const config = await prepare()
+    if (!config.progress) return
     const link = repairLink(env, key).link + '/board'
-    await update(record, { 执行进度: { text, link } })
+    const fields = { 执行进度: { text, link } }
+    if (config.delivery && job.delivery) {
+      fields['修复 PR'] = job.pr
+        ? { text: 'PR #' + job.pr, link: 'https://github.com/infinityyf/NanTrippleOneTable/pull/' + job.pr }
+        : null
+      fields.修复版本 =
+        job.deployed || (job.merged && job.game === '平台' && job.merged) || job.target || null
+    }
+    await update(record, fields)
   }
   return {
     prepare,
     prepareProgress,
+    prepareDelivery,
     deliver,
     findChat,
     owner,

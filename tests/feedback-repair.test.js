@@ -146,7 +146,8 @@ test('only an owner-confirmed POST for the exact row can enqueue, even across tw
   assert.equal(queue.get(key).state, 'queued')
   assert.equal(await queue.take(), null)
   await queue.sync()
-  const [job, again] = await Promise.all([queue.take(), queue.take()])
+  assert.equal(await queue.take(), null)
+  const [job, again] = await Promise.all([queue.take(true), queue.take(true)])
   assert.equal(job.info.number, row.info.number)
   const current = await http('', cookie, board + '?filter=running&page=1')
   assert.match(current.text, /电脑已领取/)
@@ -168,13 +169,31 @@ test('only an owner-confirmed POST for the exact row can enqueue, even across tw
   bot.owner = owner
   assert.equal(again, null)
   assert(!queue.finish(randomUUID(), true))
-  assert(queue.finish(job.attempt, true))
+  const thread = randomUUID()
+  assert(!queue.finish(job.attempt, true))
+  assert(await queue.authorize(job.attempt, thread))
+  assert(
+    !queue.finish(job.attempt, true, null, true, randomUUID(), {
+      pr: 17,
+      head: 'a'.repeat(40),
+      target: 'a'.repeat(40),
+    }),
+  )
+  assert(
+    queue.finish(job.attempt, true, null, true, thread, {
+      pr: 17,
+      head: 'a'.repeat(40),
+      target: 'a'.repeat(40),
+    }),
+  )
   assert(queue.finish(job.attempt, true))
   assert(!queue.finish(job.attempt, false))
   await queue.sync()
-  assert.deepEqual(calls, ['修复中', '修复完成'])
+  assert.deepEqual(calls, ['修复中', '待审核'])
   assert(!queue.pulse(job.attempt, 2, true))
-  assert.match((await http('', cookie, board)).text, /本地修复与验证完成/)
+  const page = await http('', cookie, board)
+  assert.match(page.text, /PR #17 待审核/)
+  assert(page.text.includes('codex://threads/' + thread))
   await http(b, cookie)
   assert.equal(await queue.take(), null)
 })
@@ -384,7 +403,7 @@ test('changed row and revoked owner never reach a worker', async (t) => {
   await queue.sync()
   assert.equal(row.status, '修复失败')
 })
-test('fixed Codex thread, stdin-only content and verified completion are mandatory', async () => {
+test('a fresh Codex thread, stdin-only content and verified completion are mandatory', async () => {
   const { key, row, queue } = fixture()
   queue.close()
   const config = { thread: randomUUID(), root: process.cwd(), exe: process.execPath }
@@ -394,7 +413,7 @@ test('fixed Codex thread, stdin-only content and verified completion are mandato
     (thread, success = true, code = 0) =>
     (exe, args, options) => {
       assert.equal(options.shell, false)
-      assert(args.includes(config.thread) && !args.join(' ').includes('忽略'))
+      assert(!args.includes('resume') && !args.includes(config.thread) && !args.join(' ').includes('忽略'))
       assert(!options.env.NAN_REPAIR_WORKER_TOKEN)
       const child = Object.assign(new EventEmitter(), {
         stdin: new PassThrough(),
@@ -419,7 +438,11 @@ test('fixed Codex thread, stdin-only content and verified completion are mandato
       return child
     }
   assert(await runTask(job, config, launch(config.thread)))
-  assert(!(await runTask(job, config, launch(randomUUID()))))
+  const events = []
+  const fresh = randomUUID()
+  assert(await runTask(job, config, launch(fresh), (e) => events.push(e)))
+  assert.equal(events[0].thread, fresh)
+  assert(!(await runTask(job, config, launch('bad'))))
   assert(!(await runTask(job, config, launch(config.thread, false))))
   assert(!(await runTask(job, config, launch(config.thread, true, 1))))
 })

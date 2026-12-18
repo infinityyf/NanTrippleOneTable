@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { numberOf } from '../../server/feedback-store.js'
-import { renderBoard, describe } from './repair-board.mjs'
+import { renderBoard, describe, deliveryLinks } from './repair-board.mjs'
 
 const escape = (value) =>
   String(value).replace(
@@ -141,7 +141,17 @@ export function pages({ bot, queue, now = Date.now }) {
       '" rel="noreferrer">查看反馈与截图</a>　<a href="' +
       escape(path) +
       '/board">修复看板</a>' +
-      (item ? '<p>本次执行 · ' + escape(describe(item)) + '</p>' : '')
+      (item
+        ? '<p>本次执行 · ' +
+          escape(describe(item)) +
+          '</p>' +
+          deliveryLinks(item) +
+          queue
+            .history(key)
+            .filter((t) => t.thread !== item.thread)
+            .map((t, i) => '<p>历史对话 ' + (i + 1) + ' · ' + deliveryLinks(t) + '</p>')
+            .join('')
+        : '')
     const active = item && ['queued', 'running'].includes(item.state)
     if (active || item?.state === 'done' || !['待处理', '修复失败'].includes(row.status) || item?.dirty)
       return show(
@@ -150,7 +160,13 @@ export function pages({ bot, queue, now = Date.now }) {
           : item?.state === 'running'
             ? '修复中'
             : item?.state === 'done'
-              ? '修复完成'
+              ? item.release === 'published'
+                ? '已发布'
+                : item.release === 'merged'
+                  ? '已合并'
+                  : item.release === 'review'
+                    ? 'PR 待审核'
+                    : '修复完成'
               : item?.dirty
                 ? '同步状态中'
                 : row.status,
@@ -166,7 +182,7 @@ export function pages({ bot, queue, now = Date.now }) {
         permit.status !== row.status
       )
         return show('确认已失效', '<p>记录已变化或确认已过期。请从飞书重新打开并核对。</p>')
-      if (!queue.enqueue(key, row.record, snapshot, item?.attempt, row.info))
+      if (!queue.enqueue(key, row.record, snapshot, item?.attempt, row.info, true))
         return show('已有任务', '<p>请从表格查看最新状态。</p>')
       res.writeHead(303, { Location: path + '/board' })
       res.end()
@@ -185,8 +201,8 @@ export function pages({ bot, queue, now = Date.now }) {
     show(
       row.status === '修复失败' ? '重新发起修复' : '核对修复任务',
       detail +
-        '<p>将本条反馈和可用截图交给指定电脑上的 Codex 对话，仅在本地修复并测试，不自动发布。</p>' +
-        form('start', '确认修复这一条', '<input type="hidden" name="permit" value="' + id + '">'),
+        '<p>将这一条反馈和截图交给独立 Codex 对话。验证通过后会自动推送修复并创建公开 GitHub PR。审核通过后，仓库现有流程可能自动合并和发布。</p>' +
+        form('start', '确认修复并提交 PR', '<input type="hidden" name="permit" value="' + id + '">'),
     )
   }
 }
