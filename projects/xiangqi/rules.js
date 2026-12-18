@@ -10,6 +10,9 @@ export default {
   max: 2,
   action: z.union([
     z.strictObject({ type: z.literal('move'), ...step }),
+    z.strictObject({ type: z.literal('offer'), kind: z.literal('undo') }),
+    z.strictObject({ type: z.literal('answer'), accept: z.boolean() }),
+    z.strictObject({ type: z.literal('cancel') }),
     z.strictObject({ type: z.literal('resign') }),
     z.strictObject({ type: z.literal('say'), text: z.string().min(1).max(120) }),
   ]),
@@ -17,6 +20,10 @@ export default {
     seats: z.array(z.int()).length(2),
     board: z.array(piece).length(90),
     turn: z.int().min(0).max(1),
+    offer: z
+      .strictObject({ kind: z.literal('undo'), seat: z.int().positive(), count: z.int().min(1).max(2) })
+      .nullable()
+      .default(null),
     quiet: z.int(),
 
     messages: z.array(z.strictObject({ seat: z.int(), text: z.string().max(120) })).max(40),
@@ -27,5 +34,9 @@ export default {
   setup: ({ seats }) => create(seats),
   project: ({ keys, ...view }) => view,
   reduce: (state, { seat, action }) => apply(state, seat, action),
-  bot: (v, seat) => (v.seats[v.turn] === seat ? choose(v, 3) : null),
+  bot(v, seat) {
+    if (v.result || !v.seats.includes(seat)) return null
+    if (v.offer) return v.offer.seat === seat ? null : { type: 'answer', accept: true }
+    return v.seats[v.turn] === seat ? choose(v, 3) : null
+  },
 }

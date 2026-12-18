@@ -2,8 +2,11 @@ import { start, legal, advance, notation, checked, key, ending } from './positio
 
 export const create = (seats = [1, 2]) => {
   const pos = start()
-  return { ...pos, seats, check: false, messages: [], history: [], keys: [key(pos)], result: null }
+  return { ...pos, seats, check: false, messages: [], history: [], keys: [key(pos)], offer: null, result: null }
 }
+// Take back the requester's last move, including the reply if already played.
+export const undoCount = (s, seat) => (s.seats[s.turn] === seat ? 2 : 1)
+
 export function apply(s, seat, action) {
   const fail = (code, message) => {
     throw Object.assign(Error(message), { code, rejected: true })
@@ -17,9 +20,32 @@ export function apply(s, seat, action) {
     if (s.messages.length > 40) s.messages.shift()
     return {}
   }
+  if (action.type === 'offer') {
+    if (s.offer) fail('BUSY', '已有悔棋申请待处理')
+    const count = undoCount(s, seat)
+    if (s.history.length < count) fail('NO_MOVE', '你还没有走棋')
+    s.offer = { kind: 'undo', seat, count }
+    return {}
+  }
+  if (action.type === 'answer' || action.type === 'cancel') {
+    const offer = s.offer
+    if (!offer) fail('NO_OFFER', '悔棋申请已失效')
+    const cancel = action.type === 'cancel'
+    if (cancel !== (seat === offer.seat)) fail('FORBIDDEN', '请由相应玩家处理申请')
+    if (!cancel && action.accept) {
+      const n = s.history.length - offer.count
+      // Rebuild all position rights and counters. Preserve chat and the original position key.
+      Object.assign(s, replay(s.history, n))
+      s.keys.length = n + 1
+    }
+    s.offer = null
+    return {}
+  }
   if (action.type === 'resign') {
+    s.offer = null
     s.result = { winner: 1 - who, why: '认输' }
   } else {
+    if (s.offer) fail('NEGOTIATING', '请先处理悔棋申请')
     if (who !== s.turn) fail('OUT_OF_TURN', '还未轮到你')
     const moves = legal(s)
     const m = moves.find((q) => q.from === action.from && q.to === action.to && q.promote === action.promote)

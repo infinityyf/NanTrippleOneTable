@@ -7,25 +7,18 @@ let state,
   revision = 0,
   timer
 let opts = { mode: 0, side: 0, depth: 2 }
-const botTurn = () => !opts.mode && state.turn !== opts.side && !state.result
+const botTurn = () => !opts.mode && state.turn !== opts.side && !state.result && !state.offer
 const room = mount({
   options: () => ({ ...opts }),
   start,
-  undo() {
-    clearTimeout(timer)
-    // Return to the previous human decision, preserving messages.
-    const n = state.history.length - (opts.mode || state.turn !== opts.side ? 1 : 2)
-    if (n < 0) return
-    const old = state
-    state = create()
-    for (const move of old.history.slice(0, n))
-      apply(state, state.seats[state.turn], { type: 'move', ...move })
-    state.messages = old.messages
-    publish()
-  },
   act(action) {
-    const seat = state.seats[opts.mode ? state.turn : opts.side]
-    apply(state, seat, action)
+    // On a shared board the last mover asks, then hands the screen to the other side.
+    const side = opts.mode ? (action.type === 'offer' ? 1 - state.turn : state.turn) : opts.side
+    apply(state, state.seats[side], action)
+    if (!opts.mode && state.offer) {
+      clearTimeout(timer)
+      apply(state, state.seats[1 - opts.side], { type: 'answer', accept: true })
+    }
     publish()
     if (action.type === 'move') schedule()
   },

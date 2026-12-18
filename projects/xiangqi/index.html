@@ -72,11 +72,17 @@
         </section>
         <section class="actions">
           <div class="tools">
-            <button id="undo" data-icon="undo">悔棋</button>
+            <button id="undo" data-icon="undo" disabled>悔棋</button>
             <button id="hint" data-icon="hint">提示</button>
             <button id="flip" data-icon="flip">翻转</button>
             <button id="history" data-icon="scroll">棋谱</button>
             <button id="resign" data-icon="flag">认输</button>
+          </div>
+          <div id="undoOffer" hidden>
+            <div role="status"><b></b><small></small></div>
+            <button id="cancelUndo">撤销</button>
+            <button id="declineUndo">拒绝</button>
+            <button id="acceptUndo">同意</button>
           </div>
           <button class="primary" id="new" data-icon="swords">新对局</button>
         </section>
