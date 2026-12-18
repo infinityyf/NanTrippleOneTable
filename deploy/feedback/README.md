@@ -51,6 +51,6 @@ NAN_FEEDBACK_MONTH_MIB=1024
 
 - 手动确认后，表格状态改为「修复中」。仅向已配置的电脑提供被选中的条目，不传玩家代号、对局和归档键。电脑每 15 秒检查已确认的队列，按顺序领取，离线排队最长 24 小时。发出后不重复派发。运行超时或失联三小时后标记「修复失败」。
 - 接收程序使用指定对话 ID 和 `codex exec resume`，保留工作区沙箱。只做本地修复和验证，不能推送、签发或部署。只有同一对话的运行正常结束，报告成功并给出验证说明才回写「修复完成」。其余回写「修复失败」。写回遇到网络故障只重试写回。确认失败后可再手动发起，完成后不重复派发。
-- 服务端单独使用 `nan-feedback-repair.service` 和独立 SQLite。仅将 `repair-location.conf` 引入大厅 HTTPS 虚拟主机，禁止记录请求、授权信息和页面链接。安装 `repair.mjs`、`repair-page.mjs` 和新版 `feishu.mjs`。原应用还需读取群主、发私聊、更新记录及下载本表截图的权限。在原表创建类型 15 的「手动修复」列。既有记录按归档键核对后仅补链接，无需重发通知。
+- 服务端单独使用 `nan-feedback-repair.service` 和独立 SQLite。先在 Nginx 的 `http` 块引入 `repair-limit.conf`，为修复入口单独定义 `nan_feedback_repair` 限流区。再将 `repair-location.conf` 仅引入大厅 HTTPS 虚拟主机。执行 `nginx -t` 通过后平滑加载，禁止记录请求、授权信息和页面链接。安装 `repair.mjs`、`repair-page.mjs` 和新版 `feishu.mjs`。原应用还需读取群主、发私聊、更新记录及下载本表截图的权限。在原表创建类型 15 的「手动修复」列。既有记录按归档键核对后仅补链接，无需重发通知。
 - 在受保护的 `/etc/nan-feedback/links.env` 配置 NAN_REPAIR_ORIGIN（HTTPS 来源，不带路径）和随机 NAN_REPAIR_LINK_KEY，供两个服务使用。修复服务额外从独立的 `repair.env` 读取 NAN_REPAIR_OWNER 和 NAN_REPAIR_WORKER_TOKEN。两项密钥独立生成，各 32 随机字节转为十六进制。仅归档服务读取原来的 budget.env。关闭修复服务并撤掉归档服务的 links.env 引用可停用入口，保留原反馈。
 - 在接收电脑上将 `repair-desk.ps1`、`repair-desk.mjs` 和 `repair-output.json` 安装到当前用户的受保护目录。旁边的 `desk.json` 仅保存 origin、root（网站 Git 根目录）、thread（固定对话 UUID）。使用 Windows 当前用户的 DPAPI 加密工作令牌，存放到同目录的 worker.key。用当前用户的普通交互登录权限运行 PowerShell 脚本，禁止多实例。桌面端没有飞书密钥，云端无 Codex 登录信息和命令执行接口。停用时先停止本机接收程序，再撤销工作令牌。
