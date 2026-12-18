@@ -51,6 +51,7 @@ const files = [
   ...Object.values(JSON.parse(read('web/legacy-covers.json'))).map((digest) => 'dist/covers/' + digest + '.webp'),
 ]
 for (const file of new Set(files)) put(file, read(file))
+put('server/feedback-heic.js', read('dist/feedback-heic.js'))
 // Only runtime dependencies. A clean npm ci in CI exercises this reduced lock file.
 const {
   name,

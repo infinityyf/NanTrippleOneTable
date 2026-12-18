@@ -125,6 +125,46 @@ test('feedback opt-in, HTTP limits, server context, parallel live and voice traf
   for (const ws of [live, a, b]) ws.close()
 })
 
+test('motion requires an enabled archiver, matching durations, even cells and stable retries', async (t) => {
+  for (const motion of [false, true]) {
+    const path = file(t, () => {})
+    const app = platform({ path: ':memory:', feedback: { path, motion }, port: 15973, gamePort: 15974 })
+    seed(app.db)
+    await app.start()
+    try {
+      const { users: [user] } = await createRoom(app, 2, 'motion')
+      assert.equal((await (await fetch(app.origin + '/config.json')).json()).feedbackMotion, motion)
+      const fields = message()
+      const submit = (motionMs, images = [jpeg, jpeg]) => fetch(app.origin + '/api/v1/feedback/images', {
+        method: 'POST', headers: { origin: app.origin, cookie: user.cookie },
+        body: form({ ...fields, motionMs }, images),
+      })
+      if (!motion) {
+        assert.equal((await (await submit('0,3000')).json()).error.code, 'MOTION_DISABLED')
+        continue
+      }
+      for (const invalid of ['0,0', '250', '0,5001', '249,0'])
+        assert.equal((await submit(invalid)).status, 400)
+      const odd = Buffer.from(jpeg)
+      odd.writeUInt16BE(7, odd.indexOf(Buffer.from([255, 192])) + 5)
+      assert.equal((await submit('3000,0', [odd, jpeg])).status, 400)
+      const receipt = await (await submit('0,3000')).json()
+      assert.match(receipt.number, /^FB-/)
+      assert.deepEqual(await (await submit('0,3000')).json(), receipt)
+      assert.equal((await submit('0,3001')).status, 409)
+      const store = openFeedback(path)
+      try {
+        assert.deepEqual(store.next().payload.motionMs, [0, 3000])
+        assert.equal(store.stats().pending, 1)
+      } finally {
+        store.close()
+      }
+    } finally {
+      await app.close()
+    }
+  }
+})
+
 test('two stalled uploads leave text, game and audio available while excess images are shed', async (t) => {
   const path = file(t, () => app.close())
   const app = platform({
@@ -295,6 +335,7 @@ function fake() {
   const state = {
     tables: [],
     uploads: [],
+    media: [],
     records: [],
     messages: [],
     chats: [{ name: '南桌游社 · 玩家反馈', chat_id: 'oc_test' }],
@@ -325,11 +366,16 @@ function fake() {
       const parts = await Array.fromAsync(options.body)
       const form = await new Response(Buffer.concat(parts), { headers: options.headers }).formData()
       assert.equal(form.get('parent_node'), 'appDemo')
-      assert.equal(form.get('parent_type'), 'bitable_image')
+      const movie = form.get('file_name').endsWith('.mp4')
+      assert.equal(form.get('parent_type'), movie ? 'bitable_file' : 'bitable_image')
+      assert.equal(form.get('file').type, movie ? 'video/mp4' : 'image/jpeg')
       assert.equal(form.get('file').size, Number(form.get('size')))
+      state.media.push(form.get('file'))
       state.uploads.push(form.get('file_name'))
       return ok({ file_token: 'file' + state.uploads.length })
     }
+    if (pathname.endsWith('/download'))
+      return new Response(state.media[Number(pathname.match(/file(\d+)/)[1]) - 1])
     if (pathname.endsWith('/records/search')) {
       const [key] = body.filter.conditions[0].value
       return ok({ items: state.records.filter((r) => r.fields.归档键 === key) })
@@ -392,6 +438,37 @@ test('Feishu table and attachments survive restart, lost create response, and no
   assert.match(f.messages[0].content, /tblDemo&record=rec1/)
   f.tables[0].fields.pop()
   await assert.rejects(client().prepare(), /schema/)
+})
+
+test('motion reaches Feishu as a file and repair only receives JPEGs', async (t) => {
+  const store = openFeedback(':memory:')
+  t.after(() => store.close())
+  const f = fake()
+  const client = feishu(env, f.request)
+  const entry = report([jpeg, jpeg])
+  entry.payload.motionMs = [3000, 0]
+  store.save(entry)
+  const movie = Buffer.from('000000186674797069736f6d', 'hex')
+  const convert = (bytes, ms) => ms === 3000 ? movie : bytes
+  assert.equal(await processOne(store, client, convert), 'sent')
+  assert.match(f.uploads[0], /-1\.mp4$/)
+  assert.match(f.uploads[1], /-2\.jpg$/)
+  assert.match(f.records[0].fields.附件说明, /无声短片（3 秒）/)
+  const row = await client.report(f.records[0].fields.归档键)
+  assert.deepEqual(row.attachments, ['file1', 'file2'])
+  assert.deepEqual(await client.screenshots(row.attachments), [jpeg.toString('base64')])
+})
+
+test('isolated MP4 encoder is bounded and rejects malformed sheets', {
+  skip: !process.env.NAN_FEEDBACK_FFMPEG,
+}, () => {
+  assert.equal(cleanImage(jpeg, 5001), null)
+  assert.equal(cleanImage(Buffer.from('bad'), 3000), null)
+  const bytes = cleanImage(jpeg, 3000)
+  assert(bytes.length <= 262144)
+  assert.equal(bytes.toString('ascii', 4, 8), 'ftyp')
+  assert(bytes.includes('avc1'))
+  assert(!bytes.includes('soun'))
 })
 
 test('Feishu invalid attachment filtering, upload quota and destination pinning', async (t) => {

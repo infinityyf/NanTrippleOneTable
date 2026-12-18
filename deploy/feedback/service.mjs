@@ -6,24 +6,27 @@ import { openFeedback } from '../../server/feedback-store.js'
 import { feishu } from './feishu.mjs'
 
 // This process is installed separately, has no HTTP listener and never opens the game DB.
-export function cleanImage(input) {
+export function cleanImage(input, duration = 0) {
+  if (duration !== 0 && (!Number.isInteger(duration) || duration < 250 || duration > 5000)) return null
   const script = fileURLToPath(new URL('./image.py', import.meta.url))
   const run = spawnSync(
     process.env.NAN_FEEDBACK_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
-    ['-I', '-B', script],
+    ['-I', '-B', script, String(duration)],
     {
       input,
       windowsHide: true,
-      timeout: 5000,
+      timeout: duration ? 22000 : 5000,
       maxBuffer: 262144,
       env: {
         PATH: process.env.PATH,
+        NAN_FEEDBACK_FFMPEG: process.env.NAN_FEEDBACK_FFMPEG,
         ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}),
       },
     },
   )
   if (run.status === 2 && !run.error && !run.stderr.length) return null
   if (run.error || run.status !== 0 || !run.stdout.length) throw Error('image-worker')
+  if (duration && run.stdout.toString('ascii', 4, 8) !== 'ftyp') throw Error('image-worker')
   return run.stdout
 }
 function reason(e) {

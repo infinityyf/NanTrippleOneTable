@@ -23,6 +23,16 @@ const covers = readdirSync('web/covers', { withFileTypes: true }).map((file) => 
 })
 if (covers.length !== Object.keys(legacy).length) throw Error('Missing legacy artwork')
 writeFileSync('dist/icons.svg', '<svg xmlns="http://www.w3.org/2000/svg">' + symbols.join('') + '</svg>')
+// Keep the decoder out of the lobby bundle. Serve the original standalone
+// libheif distribution and license in a dedicated, short-lived worker.
+const heif = 'node_modules/libheif-js/libheif-wasm/'
+writeFileSync('dist/feedback-heic.js', [
+  '/*! libheif-js · https://github.com/catdad-experiments/libheif-js',
+  readFileSync(heif + 'LICENSE', 'utf8'),
+  '*/',
+  readFileSync(heif + 'libheif-bundle.js', 'utf8'),
+  readFileSync('web/feedback-heic.js', 'utf8'),
+].join('\n'))
 await build({
   entryPoints: ['web/app.jsx'],
   define: { __COVER_URLS__: JSON.stringify(covers), __ICONS__: JSON.stringify('/static/'+createHash('sha256').update(readFileSync('dist/icons.svg')).digest('hex')+'/icons.svg') },

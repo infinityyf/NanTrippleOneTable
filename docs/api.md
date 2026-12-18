@@ -5,7 +5,7 @@
 | 方法 | 路径 | 权限 | 说明 | 输入字段 | 成功返回 |
 |---|---|---|---|---|---|
 | POST | feedback | member | 提交文字反馈，重复提交沿用原编号 | commandId, category, text, matchId?, roomId? | number |
-| POST | feedback/images | member | 提交反馈与一至两张 JPEG，每张不超过 256 KiB | commandId, category, text, matchId?, roomId?, pictures | number |
+| POST | feedback/images | member | 提交反馈与一至两个 JPEG 附件，每个不超过 256 KiB，短片使用 4×4 帧图 | commandId, category, text, matchId?, roomId?, pictures, motionMs? | number |
 | POST | logs/query | signed | 按运维或游戏只读 Ed25519 签名分页查询脱敏服务日志 | role, gameId?, query?, issuedAt, nonce, signature | entries, nextCursor, hasMore, truncated, serverTime |
 | POST | logs/client | member | 已登录宿主或游戏 iframe 上报客户端诊断日志 | source, matchId?, route?, entries | ok, accepted, dropped |
 | POST | games/sync | publisher | 项目签名请求 check/status，独立审批签名 notify 仅唤醒单游戏队列 | gameId, action, issuedAt, signature | gameId, pending, state, target, updated, detail |

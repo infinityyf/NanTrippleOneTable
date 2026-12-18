@@ -21,7 +21,7 @@ function canvasJPEG(p) {
       const h = p.readUInt16BE(pos + 3),
         w = p.readUInt16BE(pos + 5)
       if (!w || !h || w > 1280 || h > 1280) return false
-      frame = true
+      frame = { w, h }
     } else if (marker === 0xda) {
       if (!frame || size < 8 || pos + size + 2 >= p.length) return false
       for (let i = pos + size; i < p.length - 2; i++) {
@@ -29,7 +29,7 @@ function canvasJPEG(p) {
         const next = p[++i]
         if (next !== 0 && (next < 0xd0 || next > 0xd7)) return false
       }
-      return p.readUInt16BE(p.length - 2) === 0xffd9
+      return p.readUInt16BE(p.length - 2) === 0xffd9 && frame
     } else if (marker === 0xe2) {
       if (profile || size < 16 || size > 4096 || p.toString('latin1', pos + 2, pos + 14) !== 'ICC_PROFILE\0')
         return false
@@ -44,6 +44,7 @@ function canvasJPEG(p) {
 async function parse({ bytes, type, op }) {
   let fields
   const pictures = []
+  const sizes = []
   try {
     if (op === 'feedback') fields = JSON.parse(Buffer.from(bytes).toString())
     else {
@@ -59,7 +60,9 @@ async function parse({ bytes, type, op }) {
           )
             return { error: 'BAD_IMAGE' }
           const photo = Buffer.from(await value.arrayBuffer())
-          if (!canvasJPEG(photo)) return { error: 'BAD_IMAGE' }
+          const size = canvasJPEG(photo)
+          if (!size) return { error: 'BAD_IMAGE' }
+          sizes.push(size)
           pictures.push(photo)
         } else {
           if (typeof value !== 'string' || Object.hasOwn(fields, key)) return { error: 'INVALID' }
@@ -74,6 +77,15 @@ async function parse({ bytes, type, op }) {
   const result = api[op].input.safeParse(fields)
   if (!result.success || (result.data.roomId && result.data.matchId)) return { error: 'INVALID' }
   const { commandId, pictures: hashes, ...data } = result.data
+  if (data.motionMs !== undefined) {
+    if (!workerData.options.motion) return { error: 'MOTION_DISABLED' }
+    const durations = data.motionMs.split(',').map(Number)
+    if (
+      durations.length !== pictures.length || !durations.some(Boolean) ||
+      durations.some((ms, i) => ms && (ms < 250 || ms > 5000 || sizes[i].w % 8 || sizes[i].h % 8))
+    ) return { error: 'BAD_IMAGE' }
+    data.motionMs = durations
+  }
   return { command: commandId, data, pictures, fingerprint: hash(JSON.stringify([data, hashes])) }
 }
 parentPort.on('message', async ({ id, op, value }) => {

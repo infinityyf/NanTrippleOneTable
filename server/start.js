@@ -5,7 +5,9 @@ const app = platform({
   port: Number(process.env.PORT || 4310),
   gamePort: Number(process.env.GAME_PORT || 4311),
   origin: process.env.NAN_ORIGIN,
-  feedback: process.env.NAN_FEEDBACK_DB ? { path: process.env.NAN_FEEDBACK_DB } : undefined,
+  feedback: process.env.NAN_FEEDBACK_DB
+    ? { path: process.env.NAN_FEEDBACK_DB, motion: process.env.NAN_FEEDBACK_MOTION === '1' }
+    : undefined,
   gameOrigin: process.env.NAN_GAME_ORIGIN,
   logs: { logger: { stdout: process.env.NAN_LOG_STDOUT !== '0' } },
 })

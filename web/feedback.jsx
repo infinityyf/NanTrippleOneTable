@@ -1,11 +1,11 @@
-import { useState, useRef } from 'preact/hooks'
+import { useEffect, useState, useRef } from 'preact/hooks'
 import { Icon, Modal } from './people.jsx'
 import { call, fetchData, readJSON } from './api.js'
 import { tabStore } from './tab-store.js'
+import { compress, mediaTypes, motionEnabled, photoTypes } from './feedback-media.js'
 import './feedback.css'
 
 const kinds = { bug: '游戏问题', performance: '卡顿掉线', idea: '建议', other: '其他' }
-const maxPicture = 256 * 1024
 const placement = 'nan-feedback-position'
 function position() {
   try {
@@ -16,40 +16,31 @@ function position() {
   return null
 }
 
-async function compress(file) {
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 8 * 1024 ** 2)
-    throw Error('请选择 8 MiB 以内的 JPG、PNG 或 WebP 图片')
-  let image
-  try {
-    image = await createImageBitmap(file)
-    if (image.width * image.height > 25000000) throw Error()
-    const canvas = document.createElement('canvas')
-    const ctx = canvas.getContext('2d')
-    let scale = Math.min(1, 1280 / Math.max(image.width, image.height))
-    for (const quality of [0.86, 0.76, 0.7, 0.64, 0.58]) {
-      canvas.width = Math.max(1, Math.round(image.width * scale))
-      canvas.height = Math.max(1, Math.round(image.height * scale))
-      ctx.fillStyle = 'white'
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
-      ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality))
-      if (blob?.size && blob.size <= maxPicture) {
-        // Only the compressed preview is exposed to the DOM. CSP disallows blob: URLs.
-        const preview = await new Promise((resolve, reject) => {
-          const reader = new FileReader()
-          reader.onload = () => resolve(reader.result)
-          reader.onerror = reject
-          reader.readAsDataURL(blob)
-        })
-        return { blob, preview }
-      }
-      scale *= 0.83
-    }
-  } catch {
-  } finally {
-    image?.close()
-  }
-  throw Error('图片无法压缩，请换一张较小的截图')
+function Preview({ photo }) {
+  const { preview, duration, trimmed } = photo
+  const image = useRef(null)
+  useEffect(() => {
+    if (!duration) return
+    let frame = 0
+    const timer = setInterval(() => {
+      frame = (frame + 1) % 16
+      if (image.current)
+        image.current.style.transform =
+          'translate(' + (frame % 4) * -25 + '%, ' + Math.floor(frame / 4) * -25 + '%)'
+    }, duration / 16)
+    return () => clearInterval(timer)
+  }, [duration, preview])
+  return (
+    <>
+      <span class={duration ? 'feedback-frames' : ''} style={photo.frameSize}>
+        <img key={preview} ref={image} src={preview} alt={duration ? '实况预览' : '截图预览'} />
+      </span>
+      <small>
+        {duration ? (trimmed ? '前 5 秒' : '短片 ' + (duration / 1000).toFixed(1) + ' 秒') : '静态图'}
+      </small>
+      <Icon i="x" size={18} />
+    </>
+  )
 }
 
 function FeedbackForm({ context, close }) {
@@ -62,26 +53,35 @@ function FeedbackForm({ context, close }) {
   const intent = useRef(null),
     file = useRef(null)
   const { game, matchId, roomId, version } = context
+  const [motion, setMotion] = useState()
+  useEffect(() => {
+    motionEnabled()
+      .then(setMotion)
+      .catch(() => {})
+  }, [])
   function edit() {
     intent.current = null
     warn('')
   }
-  async function choose(event) {
-    const files = Array.from(event.target.files || [])
-    event.target.value = ''
+  async function choose(files) {
     if (!files.length || busy) return
-    if (files.length + photos.length > 2) return warn('每条反馈最多附两张图片')
-    setBusy('正在压缩图片…')
-    try {
-      const next = photos.slice()
-      for (const f of files) next.push(await compress(f))
+    if (files.length + photos.length > 2) return warn('每条反馈最多附两个附件')
+    setBusy('正在压缩附件…')
+    const next = photos.slice()
+    const errors = []
+    for (const item of files) {
+      try {
+        next.push(await compress(item, motion))
+      } catch (e) {
+        errors.push(e.message || '无法读取，请更换附件')
+      }
+    }
+    if (next.length > photos.length) {
       edit()
       attach(next)
-    } catch (e) {
-      warn(e.message)
-    } finally {
-      setBusy('')
     }
+    warn(errors.join('。'))
+    setBusy('')
   }
   async function submit(event) {
     event.preventDefault()
@@ -96,6 +96,7 @@ function FeedbackForm({ context, close }) {
       let result
       if (photos.length) {
         const body = new FormData()
+        if (photos.some((p) => p.duration)) fields.motionMs = photos.map((p) => p.duration).join(',')
         for (const [key, value] of Object.entries(fields)) body.append(key, value)
         photos.forEach(({ blob }, i) => body.append('pictures', blob, 'screen-' + i + '.jpg'))
         result = await fetchData('/api/v1/feedback/images', readJSON, {
@@ -123,7 +124,17 @@ function FeedbackForm({ context, close }) {
           </button>
         </section>
       ) : (
-        <form class="feedback-form" onSubmit={submit}>
+        <form
+          class="feedback-form"
+          onSubmit={submit}
+          onPaste={(event) => {
+            const files = Array.from(event.clipboardData?.files || [])
+            if (files.length) {
+              event.preventDefault()
+              choose(files)
+            }
+          }}
+        >
           <div class="feedback-context">
             <Icon i={game ? 'dice-five' : 'squares-four'} size={18} />
             <strong>{game?.name || (matchId ? '当前对局' : roomId ? '当前房间' : '游戏大厅')}</strong>
@@ -166,7 +177,7 @@ function FeedbackForm({ context, close }) {
             />
           </label>
           <div class="feedback-photos">
-            {photos.map(({ preview }, i) => (
+            {photos.map((photo, i) => (
               <button
                 type="button"
                 key={i}
@@ -177,14 +188,13 @@ function FeedbackForm({ context, close }) {
                   attach(photos.filter((_, j) => j !== i))
                 }}
               >
-                <img src={preview} alt="截图预览" />
-                <Icon i="x" size={18} />
+                <Preview photo={photo} />
               </button>
             ))}
             {photos.length < 2 && (
               <button type="button" disabled={!!busy} onClick={() => file.current.click()}>
                 <Icon i="image-square" size={22} />
-                添加截图
+                {motion === false ? '添加截图' : '截图 / 实况'}
               </button>
             )}
             <input
@@ -192,15 +202,28 @@ function FeedbackForm({ context, close }) {
               multiple
               ref={file}
               type="file"
-              accept="image/jpeg,image/png,image/webp"
-              onChange={choose}
+              accept={motion === false ? photoTypes : mediaTypes}
+              onChange={(e) => {
+                const files = Array.from(e.target.files || [])
+                e.target.value = ''
+                choose(files)
+              }}
             />
             <small>
-              {photos.length} / 2 张<br />
+              {photos.length} / 2<br />
               自动压缩
             </small>
           </div>
-          <small>反馈、截图和设备类型将交给飞书处理组。请遮挡隐私信息，避免上传手牌或聊天记录。</small>
+          <small aria-live="polite">
+            {motion === false
+              ? '可粘贴截图或选择照片。本站暂未启用短片，实况照片仅发送静态封面。'
+              : photos.some((p) => p.fallback)
+                ? '动态部分无法解码，仅保留封面。可另选兼容的 MP4。'
+                : photos.length && !photos.some((p) => p.duration)
+                  ? '仅静态图，未收到动态画面。如需实况，请从相册导出视频后添加。'
+                  : '可粘贴截图或选择照片、MOV、MP4。短片仅保留前 5 秒画面，无声。'}
+            反馈、附件和设备类型将交给飞书处理组，请遮挡隐私信息。
+          </small>
           {error && (
             <div role="alert" class="alert">
               {error}

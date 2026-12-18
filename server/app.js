@@ -285,6 +285,7 @@ export function platform({
   })
   const audio = voiceRelay(db, voice, limit, logger)
   const inbox = feedback?.path ? feedbackInbox(db, feedback) : null
+  let heicWorker
   const clients = new Map()
   const online = (u) => !!clients.get(u)?.size
   let roomsChanged = false, lastCounts
@@ -393,7 +394,7 @@ export function platform({
     const isPlay = /^\/play\/[a-f0-9-]{36}$/.test(pathname)
     res.setHeader(
       'Content-Security-Policy',
-      `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self' ${origin.replace(/^http/, 'ws')}; frame-src ${isPlay ? gameOrigin + ' ' + front.protocol + '//*.' + front.host + ' https:' : "'none'"}`,
+      `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self' ${origin.replace(/^http/, 'ws')}; frame-src ${isPlay ? gameOrigin + ' ' + front.protocol + '//*.' + front.host + ' https:' : "'none'"}`,
     )
     if (isPlay && audio.enabled) {
       const key = sessionKey(req.headers.cookie)
@@ -417,6 +418,15 @@ export function platform({
       return res.end(image.png)
     }
     if (pathname === '/mic.js') return asset(res, 'web/mic.js')
+    if (inbox && pathname === '/feedback-heic.js') {
+      ensure(req.method === 'GET' && principal(db, sessionKey(req.headers.cookie)), 'UNAUTHORIZED', '请先登录', 401)
+      const path = existsSync(join(root, 'server/feedback-heic.js')) ? 'server' : 'dist'
+      heicWorker ??= readFile(join(root, path, 'feedback-heic.js'))
+      const bytes = await heicWorker
+      res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'wasm-unsafe-eval'")
+      res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'private, max-age=86400' })
+      return res.end(bytes)
+    }
     if (pathname === '/voice.md') return asset(res, 'docs/voice.md')
     const assets = shell.active
     if (pathname === '/' || isPlay){
@@ -526,6 +536,7 @@ export function platform({
         gameOrigin,
         bundlePrefix: prefix,
         voice: audio.enabled,
+        feedbackMotion: !!inbox && feedback.motion === true,
         logLevel: clientLogLevel,
         infoGames: activeInfoGames(db),
       })

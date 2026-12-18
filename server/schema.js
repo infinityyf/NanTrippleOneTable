@@ -197,8 +197,10 @@ const feedbackAck = obj({ number: str })
 export const api = {
   feedback: spec('提交文字反馈，重复提交沿用原编号', feedback, feedbackAck),
   'feedback/images': {
-    ...spec('提交反馈与一至两张 JPEG，每张不超过 256 KiB', feedback.extend({
+    ...spec('提交反馈与一至两个 JPEG 附件，每个不超过 256 KiB，短片使用 4×4 帧图', feedback.extend({
       pictures: z.array(str.meta({ format: 'binary', contentMediaType: 'image/jpeg' })).min(1).max(2),
+      motionMs: str.regex(/^(?:0|[1-9][0-9]{2,3})(?:,(?:0|[1-9][0-9]{2,3}))?$/)
+        .describe('依次列出每个附件的毫秒数，静态图为 0，短片为 250 至 5000，全部静态时省略').optional(),
     }), feedbackAck),
     media: 'multipart/form-data',
   },

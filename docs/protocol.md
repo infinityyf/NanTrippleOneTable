@@ -31,7 +31,9 @@ fields 只在参数校验失败时出现。客户端依据 code 分支，中文 
 
 仅在宿主启用时显示入口。`POST feedback` 提交 JSON，8 KiB 上限。`POST feedback/images` 提交 multipart/form-data，含边界最多 520 KiB。均需要有效会话、同源 Origin 和 Content-Length。使用同一份字段 `commandId`（UUID v4）、`category`（bug、performance、idea、other）、`text`（去首尾空白后 1 至 500 个代码单元）。对局附 `matchId`，房间附 `roomId`，大厅两者都省略。图片接口额外重复提交 1 至 2 个 `pictures` 文件，每个至多 256 KiB，基线 JPEG，长边至多 1280 像素。浏览器自行生成 multipart 边界。
 
-成功返回 `{number}` 表示已在本地持久化。相同用户重复提交同一编号和相同内容返回原编号，改变内容返回 ID_REUSED。超时保留原请求重试。图片限额不足时返回 IMAGES_BUSY，可移除附件再发送。未启用时返回 FEEDBACK_DISABLED。反馈不要求座位控制权，不经游戏 SDK 或 WebSocket，不续期房间。详见[反馈部署与归档](../deploy/feedback/README.md)。
+当 `/config.json` 的 `feedbackMotion` 为 true 时，图片接口可附一个文本字段 `motionMs`。按 `pictures` 的先后顺序用英文逗号分隔各附件时长，静态图填 0，短片填 250 至 5000 的整数毫秒。例如 `0,3000` 表示第一张是静态图，第二张是 3 秒短片的帧图。全静态时省略该字段，旧请求保持兼容。短片由浏览器在每个等长时间段的中点取样，按从左到右、从上到下排列成 4×4 的单张基线 JPEG，宽高均为 8 的倍数。单个附件与整次请求上限不变。禁止上传原视频。短片未启用时返回 MOTION_DISABLED。
+
+成功返回 `{number}` 表示已在本地持久化。相同用户重复提交同一编号和相同内容返回原编号，改变内容或时长返回 ID_REUSED。超时保留原请求重试。图片限额不足时返回 IMAGES_BUSY，可移除附件再发送。未启用时返回 FEEDBACK_DISABLED。反馈不要求座位控制权，不经游戏 SDK 或 WebSocket，不续期房间。详见[反馈部署与归档](../deploy/feedback/README.md)。
 
 ## 2　典型请求顺序
 

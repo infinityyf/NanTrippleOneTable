@@ -107,14 +107,34 @@ button.feedback-tab:hover:not(:disabled) {
   padding: 0;
   position: relative;
   border-style: solid;
+  width: 68px;
+  overflow: hidden;
+  flex: none;
 }
 .feedback-photos img {
+  display: block;
   height: 58px;
   width: 68px;
   object-fit: cover;
-  border-radius: 10px;
 }
-.feedback-photos img + svg {
+.feedback-frames {
+  overflow: hidden;
+}
+.feedback-frames img {
+  width: 400%;
+  height: 400%;
+  max-width: none;
+  object-fit: fill;
+}
+.feedback-photos button small {
+  position: absolute;
+  inset: auto 0 0;
+  text-align: center;
+  color: white;
+  background: #000a;
+  font-size: 11px;
+}
+.feedback-photos button small + svg {
   position: absolute;
   top: 2px;
   right: 2px;

@@ -109,6 +109,9 @@ export function feishu(env = process.env, request = fetch) {
         chunks.push(chunk)
       }
       const bytes = Buffer.concat(chunks)
+      // Keep all tokens in the repair fingerprint, but never send a movie
+      // to the JPEG-only local repair client.
+      if (bytes.toString('ascii', 4, 8) === 'ftyp') return null
       requireValue(bytes[0] === 255 && bytes[1] === 216 && bytes.at(-2) === 255 && bytes.at(-1) === 217)
       return bytes.toString('base64')
     }
@@ -159,13 +162,13 @@ export function feishu(env = process.env, request = fetch) {
     const destination = createHash('sha256').update([app, base[1], tid, chat].join('|')).digest('hex')
     return (table = { tid, links, progress, delivery, destination, records: tables + '/' + tid + '/records' })
   }
-  async function photo(jpeg, filename, reserve) {
+  async function attachment(content, filename, duration, reserve) {
     const form = new FormData()
     form.set('file_name', filename)
-    form.set('parent_type', 'bitable_image')
+    form.set('parent_type', duration ? 'bitable_file' : 'bitable_image')
     form.set('parent_node', base[2])
-    form.set('size', String(jpeg.length))
-    form.set('file', new Blob([jpeg], { type: 'image/jpeg' }), filename)
+    form.set('size', String(content.length))
+    form.set('file', new Blob([content], { type: duration ? 'video/mp4' : 'image/jpeg' }), filename)
     const encoded = new Response(form)
     const bytes = Buffer.from(await encoded.arrayBuffer())
     if (!reserve('out', bytes.length)) throw Error('budget')
@@ -217,20 +220,25 @@ export function feishu(env = process.env, request = fetch) {
       if (result.items?.length) return id(result.items[0].record_id)
     }
     const files = []
+    const notes = []
     let dropped = 0
     for (const { slot, jpeg, token: cached } of row.pictures) {
+      const duration = row.payload.motionMs?.[slot] || 0
       let file_token = cached
       if (!cached) {
-        const bytes = await clean(jpeg)
+        const bytes = await clean(jpeg, duration)
         if (!bytes) {
           dropped++
           continue
         }
-        file_token = await photo(bytes, numberOf(key) + '-' + (slot + 1) + '.jpg', reserve)
+        const filename = numberOf(key) + '-' + (slot + 1) + (duration ? '.mp4' : '.jpg')
+        file_token = await attachment(bytes, filename, duration, reserve)
         row.uploaded(slot, file_token)
       }
       files.push({ file_token })
+      if (duration) notes.push('附件 ' + files.length + ' 为无声短片（' + duration / 1000 + ' 秒）')
     }
+    if (dropped) notes.push('已过滤 ' + dropped + ' 个无效附件')
     const p = row.payload
     const result = await api(records + '?client_token=' + key, {
       fields: {
@@ -247,7 +255,7 @@ export function feishu(env = process.env, request = fetch) {
         状态: '待处理',
         归档键: key,
         ...(action ? { 手动修复: action } : {}),
-        附件说明: dropped ? '有 ' + dropped + ' 张无效图片已过滤' : '',
+        附件说明: notes.join('。'),
         ...(files.length ? { 截图: files } : {}),
       },
     })
@@ -275,7 +283,7 @@ export function feishu(env = process.env, request = fetch) {
             {
               tag: 'button',
               type: 'primary',
-              text: plain('查看反馈与截图'),
+              text: plain('查看反馈与附件'),
               url: base[1] + '?table=' + tid + '&record=' + record,
             },
             ...(action
@@ -352,7 +360,8 @@ export function feishu(env = process.env, request = fetch) {
     requireValue(data.record?.record_id === record)
   }
   async function screenshots(tokens) {
-    return Promise.all(tokens.map((t) => api('drive/v1/medias/' + id(t) + '/download')))
+    const images = await Promise.all(tokens.map((t) => api('drive/v1/medias/' + id(t) + '/download')))
+    return images.filter(Boolean)
   }
   async function progress(key, record, text, job = {}) {
     const config = await prepare()

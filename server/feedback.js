@@ -5,6 +5,7 @@ const errors = {
   UNAVAILABLE: [503, '反馈暂时不可用，请稍后再试'],
   INVALID: [400, '请检查反馈内容'],
   BAD_IMAGE: [400, '图片格式或尺寸有误，请重新选择'],
+  MOTION_DISABLED: [503, '短片归档暂不可用，请移除短片后重试'],
   ID_REUSED: [409, '反馈内容已变更，请重新提交'],
   IMAGES_BUSY: [429, '图片额度不足，请移除图片后发送文字'],
   QUEUE_FULL: [503, '反馈暂时已满，请稍后再试'],
@@ -121,6 +122,7 @@ export function feedbackInbox(db, { path: file, ...options }) {
         ...context(db, user, data),
         category: data.category,
         text: data.text,
+        ...(data.motionMs && { motionMs: data.motionMs }),
         device: device(req.headers['user-agent']),
       }
       return await request('save', { actor, command, fingerprint, payload, pictures })
