@@ -5,10 +5,11 @@ import { unpack } from './wire.js'
 import { items, animals, maps, block, invalid, clamp } from './world.js'
 import { compile } from './mechanisms.js'
 import { suggestion } from './match.js'
-import { render, resize, skinURL, itemURL, mapURL, load } from './render.js'
+import { render, resize, detail, skinURL, itemURL, mapURL, load } from './render.js'
 import { meadow } from './meadow.js'
 import { Timing } from './timing.js'
 import { Playback } from './playback.js'
+import { attachPad, bindNudges, bindTools, buildBar } from './touch.js'
 import { activate, play, toggle } from './audio.js'
 import {
   $,
@@ -83,6 +84,12 @@ const pressed = new Map(),
 const coarse =
   matchMedia('(pointer:coarse)').matches ||
   (navigator.maxTouchPoints > 0 && !matchMedia('(hover:hover)').matches)
+document.body.classList.toggle('mobile', coarse)
+const touch = $('touch')
+const resetPad = coarse ? attachPad(touch, keyChange) : null
+let dragging = null,
+  refreshDetail = false,
+  detailVisible = false
 const keys = {
   ArrowLeft: 1,
   KeyA: 1,
@@ -104,7 +111,8 @@ function resetInput() {
   inputPaint = null
   pressed.clear()
   mask = 0
-  for (const b of $('touch').children) for (const k of b.children) k.classList.remove('held')
+  dragging = null
+  resetPad?.()
 }
 function message(e) {
   if (e.code === 'CONTROL_LOST' || e.code === 'STALE_WINDOW') sdk.refresh().catch(() => {})
@@ -151,25 +159,40 @@ function showRules() {
 function redrawControls() {
   if (!s) return
   const placeable = s.phase === 'build' && can && !p.placed
-  $('touch').hidden = !coarse || !can || s.phase !== 'run' || p.out || p.finish
   const key = [s.phase, placeable, p?.pick, p?.out, !!p?.dead, p?.finish, can, s.sudden].join('/')
   if (toolsKey === key) return
   toolsKey = key
+  if (coarse) {
+    const playable = can && (s.phase === 'count' || s.phase === 'run') && !p.out && !p.dead
+    const racing = playable && !p.finish
+    if (!touch.hidden && !racing) {
+      resetInput()
+      sendMask()
+    }
+    touch.hidden = !playable
+    touch.classList.toggle('celebrate', !!p?.finish)
+    $('game').classList.toggle('building', placeable)
+    $('game').classList.toggle('racing', racing)
+    $('game').dataset.phase = s.phase
+    dragging = null
+    size()
+  }
   let tools = ''
   if (placeable) {
     const k = s.box[p.pick]
-    tools =
-      photo(itemURL(k)) +
-      items[k].name +
-      mini('rotate', '右转 E') +
-      mini('flip', '左转 Q') +
-      (s.mode === 3 ? mini('swap', '重选') : '') +
-      mini('skip', '跳过') +
-      '<button class="mini place" id="place">确认放置</button>'
+    tools = coarse
+      ? buildBar(itemURL(k), items[k].name, s.mode === 3)
+      : photo(itemURL(k)) +
+        items[k].name +
+        mini('rotate', '右转 E') +
+        mini('flip', '左转 Q') +
+        (s.mode === 3 ? mini('swap', '重选') : '') +
+        mini('skip', '跳过') +
+        '<button class="mini place" id="place">确认放置</button>'
   } else if (s.phase === 'build') tools = can ? '已确认，等待其他玩家…' : '建造中'
   else if (s.phase === 'run' || s.phase === 'count') {
     if (!can) tools = '旁观中'
-    else if (p.finish) tools = '成功触旗！用 R 跳舞庆祝'
+    else if (p.finish) tools = coarse ? '成功触旗！按住音符跳舞' : '成功触旗！用 R 跳舞庆祝'
     else if (p.out || p.dead) tools = '本轮出局 · 观战中'
     else if (!coarse)
       tools =
@@ -177,11 +200,14 @@ function redrawControls() {
   }
   $('tools').innerHTML = tools ? '<div>' + tools + '</div>' : ''
   if (placeable) {
+    if (coarse) bindNudges(move)
     $('rotate').onclick = () => rotate(1)
     $('flip').onclick = () => rotate(3)
     $('place').onclick = commit
     $('skip').onclick = () => send({ type: 'skip' })
     if ($('swap')) $('swap').onclick = () => popup('重选道具', draftCards(s, p, can, true))
+    if (coarse) bindTools($('tools'))
+    updatePlacement()
   }
 }
 function refreshUI() {
@@ -297,6 +323,7 @@ function onView(view) {
   }
   if (ghost && s.phase === 'build' && old?.blocks !== s.blocks)
     error = invalid(s.map, s.blocks, ghost, s.damage)
+  if (coarse && s.phase === 'build' && old?.blocks !== s.blocks) updatePlacement()
   if (p?.reason && me?.reason !== p.reason) toast(p.reason)
   if (!changed && p && me) {
     if (p.placed && !me.placed) play('place')
@@ -337,9 +364,20 @@ function onView(view) {
   }
 }
 function commit() {
-  if (!ghost || p?.placed || !can) return
+  if (!ghost || p?.placed || !can || s.phase !== 'build') return
   if (error) return toast(error)
   send({ type: 'place', x: ghost.x, y: ghost.y, r: ghost.r })
+}
+function updatePlacement() {
+  if (!coarse || !$('place')) return
+  refreshDetail = true
+  $('place').disabled = !!error
+  $('place').title = error || '放置'
+  const label = $('tools').querySelector('.pieceName')
+  if (label && ghost) {
+    label.lastChild.textContent = error || items[ghost.k].name
+    label.classList.toggle('bad', !!error)
+  }
 }
 function rotate(delta) {
   if (!ghost || p?.placed) return
@@ -358,24 +396,43 @@ function move(dx, dy) {
   ghost.x = clamp(ghost.x + dx, 0, 36 - ghost.w)
   ghost.y = clamp(ghost.y + dy, 1, 20 - ghost.h)
   error = invalid(s.map, s.blocks, ghost, s.damage)
+  updatePlacement()
 }
-function pointer(e) {
-  if (!ghost || !can || p.placed || s.phase !== 'build') return
-  const r = $('stage').getBoundingClientRect()
-  ghost.x = Math.round(((e.clientX - r.left) / r.width) * 36 - ghost.w / 2)
-  ghost.y = Math.round(((e.clientY - r.top) / r.height) * 20 - ghost.h / 2)
+function pointer(e, r) {
+  const x = Math.round(((e.clientX - r.left) / r.width) * 36 - ghost.w / 2)
+  const y = Math.round(((e.clientY - r.top) / r.height) * 20 - ghost.h / 2)
+  if (x === ghost.x && y === ghost.y) return
+  ghost.x = x
+  ghost.y = y
   move(0, 0)
 }
-$('stage').onpointermove = pointer
-$('stage').onpointerdown = (e) => {
-  if (e.button === 0) {
-    pointer(e)
-    if (e.pointerType === 'mouse') commit()
-  }
+const stage = $('stage')
+const building = () => can && s.phase === 'build' && !p.placed && ghost
+stage.onpointermove = (e) => {
+  if (!building()) return
+  if (dragging?.id === e.pointerId) pointer(e, dragging.rect)
+  else if (!dragging && e.pointerType === 'mouse') pointer(e, stage.getBoundingClientRect())
 }
-$('stage').oncontextmenu = (e) => {
+stage.onpointerdown = (e) => {
+  if (!building() || e.button !== 0 || dragging) return
+  const rect = stage.getBoundingClientRect()
+  if (e.pointerType !== 'mouse') {
+    e.preventDefault()
+    stage.setPointerCapture(e.pointerId)
+    dragging = { id: e.pointerId, rect }
+  }
+  pointer(e, rect)
+  if (e.pointerType === 'mouse') commit()
+}
+stage.onpointerup =
+  stage.onpointercancel =
+  stage.onlostpointercapture =
+    (e) => {
+      if (dragging?.id === e.pointerId) dragging = null
+    }
+stage.oncontextmenu = (e) => {
   e.preventDefault()
-  rotate(1)
+  if (building() && (e.pointerType === 'mouse' || (!coarse && !e.pointerType))) rotate(1)
 }
 function sendMask(eventTime) {
   if (!can || s.phase !== 'run' || p.out || !online) return
@@ -456,18 +513,6 @@ window.addEventListener('blur', () => {
   resetInput()
   sendMask()
 })
-for (const b of document.querySelectorAll('[data-key]')) {
-  b.onpointerdown = (e) => {
-    e.preventDefault()
-    b.setPointerCapture(e.pointerId)
-    keyChange(e.pointerId, +b.dataset.key, e.timeStamp)
-    b.classList.add('held')
-  }
-  b.onlostpointercapture = (e) => {
-    keyChange(e.pointerId, 0, e.timeStamp)
-    b.classList.remove('held')
-  }
-}
 document.addEventListener('pointerdown', activate, { passive: true })
 document.addEventListener('click', (e) => {
   const b = e.target.closest('button')
@@ -506,7 +551,7 @@ $('sound').onclick = () => ($('sound').innerHTML = icon(toggle() ? 'sound' : 'si
 $('help').onclick = () => {
   resetInput()
   sendMask()
-  help()
+  help(coarse)
 }
 $('back').innerHTML = icon('exit')
 $('back').onclick = () => {
@@ -548,20 +593,62 @@ function paint(now, frame = false) {
     inputPaint = null
   }
   const poses = playback.sample(s, level, mask, lastPaint)
+  if (travel > 0) track(poses[s.players.indexOf(p)]?.x)
   render(playback.renderState, level, poses, p?.seat, p?.placed ? null : ghost, error, now / 1000)
+  if (detailVisible && refreshDetail && ghost) {
+    detail($('detail'), ghost)
+    refreshDetail = false
+  }
   if (live && can && online) timing.rendered(poses[s.players.indexOf(p)], performance.now(), !frame)
+}
+// Portrait mode keeps a little more of the course ahead of the runner.
+// Translate both canvases together. Read dimensions only on layout changes.
+const arena = $('arena'),
+  camera = $('camera')
+let wide = false,
+  travel = 0,
+  arenaWidth = 0,
+  lastOffset = 0
+function track(x) {
+  const offset = clamp(arenaWidth * (0.42 - (x ?? 5) / 36), -travel, travel)
+  if (offset !== lastOffset) {
+    arena.style.transform = 'translateX(' + offset + 'px)'
+    lastOffset = offset
+  }
+}
+camera.onclick = () => {
+  wide = !wide
+  size()
 }
 function size() {
   if (!s || s.phase === 'lobby') meadow($('meadow'))
   else {
+    if (coarse) {
+      const portrait = innerWidth <= innerHeight && $('game').classList.contains('racing')
+      camera.hidden = !portrait
+      if (portrait) camera.innerHTML = wide ? icon('follow') + '跟随' : icon('wide') + '全景'
+      arena.classList.toggle('zoom', portrait && !wide)
+      arenaWidth = arena.clientWidth
+      detailVisible = !!$('detail').clientWidth
+      refreshDetail = true
+      travel = Math.max(0, (arenaWidth - innerWidth) / 2)
+      track(p?.x)
+    }
     resize()
     drawn = 0
   }
 }
 size()
-window.addEventListener('resize', size)
+window.addEventListener('resize', () => {
+  if (coarse && (pressed.has('touch') || dragging)) {
+    resetInput()
+    sendMask()
+  }
+  size()
+})
 window.addEventListener('art-ready', () => {
   drawn = 0
+  refreshDetail = true
 })
 const sdk = connect({
   host: origin,

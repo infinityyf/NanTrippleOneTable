@@ -11,6 +11,17 @@ function slew(t, goal, dt) {
   return next + clamp(((goal - next) * dt) / 320, -dt * 0.08, dt * 0.08)
 }
 const travel = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2
+// Use part of the spare time on slow connections to absorb a late snapshot.
+// Advance only the remaining portion of this frame inside the soft limit.
+// Slew from the resulting clock on receipt to avoid an instant catch-up.
+function localClock(previous, goal, dt, limit, reserve) {
+  const next = slew(previous, goal, dt)
+  const start = limit - reserve
+  if (!reserve || previous == null || dt > 250 || next <= start || limit - previous < 0.1)
+    return Math.min(limit, next)
+  const from = Math.max(start, previous)
+  return limit - (limit - from) * Math.exp(-(next - from) / reserve)
+}
 function advanceShots(shots, ticks) {
   if (!shots.length) return shots
   const seconds = ticks / 60
@@ -119,8 +130,7 @@ export class Playback {
     // Replay it on the next draw. Before the first ack, retain the unconfirmed
     // action's elapsed time even when a newer snapshot contains the old pose.
     const oldest = this.pending[0]
-    if (oldest && (!this.delays.length || this.latency > 175))
-      ahead = Math.max(ahead, clamp(at - oldest.at, 0, 300))
+    if (oldest && !this.delays.length) ahead = Math.max(ahead, clamp(at - oldest.at, 0, 300))
     const frames = ahead / ms
     while (this.steps < Math.ceil(frames)) {
       this.steps++
@@ -186,7 +196,8 @@ export class Playback {
     // Include both the input transit time and a missed snapshot. Never
     // advance more than the host's 18-tick held-key timeout.
     const horizon = clamp(this.latency + 170, 220, 300)
-    this.clock = Math.min(newest.time + horizon, slew(this.clock, server + this.latency, dt))
+    const reserve = clamp(this.latency - 140, 0, 36)
+    this.clock = localClock(this.clock, server + this.latency, dt, newest.time + horizon, reserve)
     const ahead = Math.max(0, this.clock - newest.time)
     const ticks = ahead / ms
     const extra = ticks - Math.min(ticks, s.slow) * 0.5 + (s.slow % 2) * 0.5

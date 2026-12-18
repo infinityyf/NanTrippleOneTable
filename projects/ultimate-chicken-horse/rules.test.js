@@ -421,6 +421,25 @@ test('重新进入竞速或失去控制时清掉旧输入与预测，长时间�
   replay.receive({ ...a, phase: 'score' }, null, 1520)
   assert.equal(replay.history.length, 0)
 })
+test('高延迟连续跑动时，快照晚到 140 ms 仍在前进，丢失时最多预测 18 帧', () => {
+  const replay = new Playback(),
+    level = compile(0, [])
+  const view = unpack(pack(race()))
+  Object.assign(view.players[0], { keys: RIGHT, vx: 7.7 })
+  replay.observe(270)
+  replay.receive(view, 1, 400)
+  replay.mark(1, RIGHT, 170)
+  let prev = replay.sample(view, level, RIGHT, 400)[0].x
+  for (let at = 407; at <= 540; at += 7) {
+    const x = replay.sample(view, level, RIGHT, at)[0].x
+    assert.ok(x - prev > 0.001)
+    assert.ok(replay.renderState.time <= 18)
+    prev = x
+  }
+  const stopped = replay.sample(view, level, RIGHT, 1000)[0].x
+  assert.equal(replay.renderState.time, 18)
+  assert.equal(replay.sample(view, level, RIGHT, 1600)[0].x, stopped)
+})
 test('跨局布局缓存按地图、破损和完整方块区分', () => {
   const blocked = race([block('wood', 6, 10, 1, 1, 1)])
   const clear = race([block('wood', 16, 10, 1, 1, 1)])

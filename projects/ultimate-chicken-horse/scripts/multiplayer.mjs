@@ -14,6 +14,7 @@ const browser = await chromium.launch({
 })
 const delay = Number(process.env.TEST_DELAY || 0)
 const variable = process.env.TEST_JITTER === '1'
+const touchRun = process.env.TOUCH_RUN === '1'
 let skips = 0
 const id = crypto.randomUUID(),
   url = 'http://127.0.0.1:29242/?room=' + id + '&n=2&human=2&seat='
@@ -32,7 +33,12 @@ async function waitFor(f, ms = 6500) {
 }
 async function visit(seat, touch = false) {
   const page = await browser.newPage({
-    viewport: touch ? { width: 844, height: 390 } : { width: 1280, height: 720 },
+    viewport: touch
+      ? seat === 1
+        ? { width: 390, height: 755 }
+        : { width: 844, height: 390 }
+      : { width: 1280, height: 720 },
+    isMobile: touch,
     hasTouch: touch,
   })
   page.setDefaultTimeout(5000)
@@ -47,6 +53,15 @@ async function visit(seat, touch = false) {
     window.samples = []
     window.remote = []
     window.inputs = []
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        const key = e.target.closest('[data-key]')?.dataset.key
+        if (key === '2' || key === '4')
+          window.inputs.push([performance.now(), key === '4' ? 'Space' : 'KeyD'])
+      },
+      true,
+    )
     window.addEventListener(
       'keydown',
       (e) => {
@@ -124,7 +139,8 @@ async function visit(seat, touch = false) {
 const shot = async (page, name) =>
   page.screenshot({ path: 'output/playwright/' + name + '.jpg', quality: 92 })
 try {
-  const [a, b, c] = await Promise.all([visit(1), visit(2, true), visit(0)])
+  const [a, b, c] = await Promise.all([visit(1, touchRun), visit(2, true), visit(0)])
+  const primary = async (selector) => (touchRun ? a.f(selector).tap() : a.f(selector).click())
   for (const x of [a, b, c]) await x.f('#lobby').waitFor()
   assert.equal(await a.f('#go').isEnabled(), true)
   assert.equal(await b.f('#go').isEnabled(), false)
@@ -132,11 +148,11 @@ try {
   await b.f('#more').tap()
   await b.f('[data-skin="29"]').tap()
   await waitFor(() => state().players[1].skin === 29)
-  await a.f('#rules').click()
+  await primary('#rules')
   await a.f('[name=rounds]').selectOption('1')
   await a.f('[name=seconds]').selectOption('15')
-  await a.f('#save').click()
-  await a.f('#go').click()
+  await primary('#save')
+  await primary('#go')
   await a.f('.card').first().waitFor()
   assert.equal(await c.f('.card').first().isDisabled(), true)
   const pickWood = (x) => x.f('.card').filter({ hasText: '长木板' }).first()
@@ -144,7 +160,9 @@ try {
   await sleep(320)
   const [left, right] = await Promise.all([pickWood(a).boundingBox(), pickWood(b).boundingBox()])
   await Promise.all([
-    a.page.mouse.click(left.x + left.width / 2, left.y + left.height / 2),
+    touchRun
+      ? a.page.touchscreen.tap(left.x + left.width / 2, left.y + left.height / 2)
+      : a.page.mouse.click(left.x + left.width / 2, left.y + left.height / 2),
     b.page.touchscreen.tap(right.x + right.width / 2, right.y + right.height / 2),
   ])
   await waitFor(() => state().players.some((p) => p.pick !== -1))
@@ -153,28 +171,32 @@ try {
   const second = [a, b][loser]
   await second.f('.card.taken').waitFor()
   const remainingWood = second.f('.card:not([disabled])').filter({ hasText: '长木板' }).first()
-  if (second === b) await remainingWood.tap()
+  if (second === b || touchRun) await remainingWood.tap()
   else await remainingWood.click()
   await a.f('#place').waitFor()
-  await a.f('#place').click()
+  await primary('#place')
   await waitFor(() => state().blocks.length === 1)
   await shot(b.page, 'touch-build')
-  await b.f('#stage').tap({ position: { x: 381, y: 245 } })
+  // Aim at the same grid cell even when the phone reserves a toolbar row.
+  const board = await b.f('#stage').boundingBox()
+  await b.f('#stage').tap({ position: { x: (19.5 * board.width) / 36, y: (12.5 * board.height) / 20 } })
   await b.f('#place').tap()
   await waitFor(() => state().pass === 2)
   console.log(
     'double box',
     state().blocks.map((b) => [b.x, b.y]),
   )
-  await a.f('[data-slot="0"]').click()
+  await primary('[data-slot="0"]')
   await b.f('[data-slot="1"]').tap()
-  await a.f('#skip').click()
+  await primary('#skip')
   await b.f('#skip').tap()
   await waitFor(() => state().phase === 'count')
   await c.page.close()
   await b.page.reload()
   await b.f('#digit').waitFor()
   await waitFor(() => state().phase === 'run')
+  assert.equal(await a.f('#touch').isVisible(), touchRun)
+  assert.equal(await b.f('#touch').isVisible(), true)
 
   await b.f('#stage').tap()
   await b.page.keyboard.down('ArrowLeft')
@@ -203,10 +225,28 @@ try {
   await a.page.bringToFront()
   const main = a.page.frames()[1],
     watcher = b.page.frames()[1]
-  await a.f('#stage').click()
-  await a.page.keyboard.down('s')
+  const pad = await a.page.context().newCDPSession(a.page)
+  const parked = []
+  let leap
+  async function contact(...keys) {
+    const touchPoints = await Promise.all(
+      keys.map(async (key, i) => {
+        const b = await a.f('[data-key="' + key + '"]').boundingBox()
+        return { id: i === 0 ? 1 : parked.length + 2, x: b.x + b.width / 2, y: b.y + b.height / 2 }
+      }),
+    )
+    if (keys.length === 2) leap = touchPoints
+    await pad.send('Input.dispatchTouchEvent', {
+      type: keys.length ? 'touchStart' : 'touchEnd',
+      touchPoints: keys.length ? [...touchPoints, ...parked] : [],
+    })
+  }
+  await primary('#stage')
+  if (touchRun) await contact(16)
+  else await a.page.keyboard.down('s')
   await waitFor(() => state().players[0].keys === 16)
-  await a.page.keyboard.up('s')
+  if (touchRun) await contact()
+  else await a.page.keyboard.up('s')
   await waitFor(() => state().players[0].keys === 0)
   await sleep(410)
   const idleSeq = state().players[0].seq
@@ -228,9 +268,10 @@ try {
     }
     requestAnimationFrame(frame)
   })
-  await a.f('#stage').click()
+  await primary('#stage')
   const player = () => state().players[0]
-  await a.page.keyboard.down('d')
+  if (touchRun) await contact(2)
+  else await a.page.keyboard.down('d')
   for (const x of [7.35, 13.75, 20.5]) {
     // Press where the player sees the runner, not where the server was
     // one uplink ago. Wait for the previous landing to avoid a double jump.
@@ -242,14 +283,21 @@ try {
       x,
       { timeout: 3000 },
     )
-    await a.page.keyboard.down('Space')
+    if (touchRun) await contact(2, 4)
+    else await a.page.keyboard.down('Space')
     await waitFor(() => player().vy < 0)
     await sleep(490)
-    await a.page.keyboard.up('Space')
+    if (touchRun) {
+      // CDP ends all contacts together. Slide off jump, keeping the left
+      // thumb on the direction pad for the entire continuous run.
+      parked.push({ ...leap[1], y: leap[1].y - 120 })
+      await pad.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [leap[0], ...parked] })
+    } else await a.page.keyboard.up('Space')
     console.log('jump', x, player().x.toFixed(2), player().y.toFixed(2))
   }
   await waitFor(() => state().phase === 'score')
-  await a.page.keyboard.up('d')
+  if (touchRun) await contact()
+  else await a.page.keyboard.up('d')
   assert.ok(player().finish > 0)
   const motion = await main.evaluate(() => {
     const samples = window.samples
@@ -286,20 +334,22 @@ try {
   )
   assert.ok(paint.length > 90)
   await sleep(500)
-  await a.f('#signal').click()
+  await primary('#signal')
   const timing = await a.f('#timing').innerText()
   assert.match(timing, /按键确认视图\s+[\d.]+/)
   assert.match(timing, /起步与起跳绘制\s+[\d.]+/)
   await shot(a.page, 'timing')
-  await a.page.keyboard.press('i')
+  if (touchRun) await primary('#signal')
+  else await a.page.keyboard.press('i')
   await a.f('#timing').waitFor({ state: 'hidden' })
   await shot(a.page, 'score')
-  await a.f('#ready').click()
+  await primary('#ready')
   await b.f('#ready').tap()
   await waitFor(() => state().phase === 'end')
   await a.f('#return').waitFor()
   await shot(a.page, 'champion')
   const report = {
+    touchRun,
     delay,
     variable,
     motion,
@@ -328,7 +378,11 @@ try {
   assert.deepEqual(report.scores, [120, 0])
   assert.deepEqual(errors, [])
   writeFileSync(
-    'output/playwright/multiplayer-' + delay + (variable ? '-jitter' : '') + '.json',
+    'output/playwright/multiplayer-' +
+      delay +
+      (variable ? '-jitter' : '') +
+      (touchRun ? '-touch' : '') +
+      '.json',
     JSON.stringify(report, null, 2),
   )
 } catch (e) {

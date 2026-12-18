@@ -309,6 +309,18 @@ function animal(p, mine, i, t) {
     )
   }
 }
+// Keep a copy of the cells beneath the fingertip outside the active board.
+// Copy only on a changed preview, with no pixel readback or new resources.
+export function detail(target, b) {
+  const ctx = target.getContext('2d')
+  const cell = canvas.width / 36
+  const w = Math.max(12, (b.h + 1) * 2.4)
+  const h = w / 2.4
+  const x = clamp(b.x + b.w / 2 - w / 2, 0, 36 - w)
+  const y = clamp(b.y + b.h / 2 - h / 2 - 0.5, 0, 20 - h)
+  for (const layer of [backdrop, canvas])
+    ctx.drawImage(layer, x * cell, y * cell, w * cell, h * cell, 0, 0, target.width, target.height)
+}
 export function render(s, level, people, seat, ghost, error, t) {
   if (!canvas.width) return
   g.setTransform(canvas.width / 36, 0, 0, canvas.width / 36, 0, 0)

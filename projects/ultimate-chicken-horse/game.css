@@ -75,6 +75,7 @@ svg {
 #meadow,
 #lobby,
 #game {
+  overflow: hidden;
   position: absolute;
   inset: 0;
   width: 100%;
@@ -508,17 +509,31 @@ select,
   justify-content: center;
   font-size: clamp(11px, calc(1.45 * var(--v)), 32px);
 }
-#backdrop {
-  position: absolute;
+#detail {
+  display: none;
   pointer-events: none;
+  position: absolute;
+  border: 3px solid #fff1c8;
+  border-radius: 14px;
+  box-shadow:
+    0 3px 0 #1c1426,
+    0 4px 10px #1c14265c;
 }
-#stage {
+#arena {
   position: relative;
+  flex: none;
+  width: min(100vw, 180vh);
+  aspect-ratio: 9 / 5;
+}
+#backdrop {
+  pointer-events: none;
 }
 #backdrop,
 #stage {
-  width: min(100vw, 180vh);
-  height: min(100vh, 55.55556vw);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   display: block;
   touch-action: none;
 }
@@ -763,34 +778,6 @@ progress::-webkit-progress-value {
 .sheet .primary {
   font-size: 1.04em;
 }
-#touch {
-  position: absolute;
-  bottom: 3%;
-  padding: 0 2%;
-  width: 100%;
-  display: flex;
-  justify-content: space-between;
-  pointer-events: none;
-}
-#touch div {
-  display: flex;
-  gap: 0.4em;
-}
-#touch button {
-  pointer-events: auto;
-  color: white;
-  width: clamp(42px, 8vw, 95px);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: #282735a6;
-  border: 0.14em solid #fffc;
-  font-size: 1.35em;
-  touch-action: none;
-}
-#touch .held {
-  background: #ffbf37;
-  color: var(--ink);
-}
 @media (max-aspect-ratio: 1/1) {
   :root {
     --u: min(1.5vw, 0.92vh);
@@ -864,12 +851,6 @@ progress::-webkit-progress-value {
     padding: 1.2em 0.5em;
     max-height: 71vh;
   }
-  #touch {
-    bottom: 9%;
-  }
-  #touch button {
-    width: 13.4vw;
-  }
 }
 @media (max-height: 560px) and (orientation: landscape) {
   nav {
@@ -915,4 +896,626 @@ progress::-webkit-progress-value {
 }
 #timing::first-line {
   color: #ffda59;
+}
+/* Touch controls use the same paper, ink and gold as the party menu. */
+.mobile {
+  -webkit-touch-callout: none;
+  --floor: max(16px, env(safe-area-inset-bottom));
+  --west: max(3vw, 15px, env(safe-area-inset-left));
+  --east: max(4vw, 20px, env(safe-area-inset-right));
+}
+.mobile #game {
+  --key: clamp(54px, min(9.6vw, 19vh), 80px);
+  --jump: clamp(76px, min(13vw, 25vh), 108px);
+  --bar: calc(54px + var(--floor));
+  background:
+    radial-gradient(#ffffff0a 1.4px, transparent 1.5px) 0 0/14px 14px,
+    #32293c;
+  font-size: clamp(12px, 1.5vw, 18px);
+}
+.mobile nav {
+  gap: 5px;
+  top: max(6px, env(safe-area-inset-top));
+  right: max(9px, env(safe-area-inset-right));
+}
+.mobile nav button,
+.mobile .close {
+  width: 36px;
+  height: 36px;
+  font-size: 16px;
+  border-width: 2px;
+}
+.mobile button {
+  touch-action: manipulation;
+}
+.mobile button:not(:disabled):hover {
+  transform: none;
+  filter: none;
+}
+.mobile #hud {
+  left: max(8px, env(safe-area-inset-left));
+  top: 7px;
+  flex-wrap: wrap;
+  max-width: 44%;
+  gap: 4px;
+}
+.mobile #scores {
+  gap: 0.6em;
+}
+.mobile #clock {
+  top: 7px;
+}
+.mobile #arena {
+  box-shadow:
+    0 0 0 3px #211b2c,
+    0 0 28px #17102070;
+}
+.mobile #notice {
+  pointer-events: none;
+}
+.mobile #tools > div {
+  font-size: 14px;
+}
+#touch {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  font-size: 15px;
+}
+#touch button,
+#camera {
+  pointer-events: auto;
+  color: var(--ink);
+  background: linear-gradient(#fffbee, #ffedbd);
+  border: 3px solid var(--ink);
+  border-radius: 50%;
+  box-shadow:
+    inset 0 -5px #e4b576,
+    inset 0 3px #fff,
+    0 3px var(--shadow),
+    0 5px 10px #22132966;
+  touch-action: none;
+  transition: none;
+  font-weight: 900;
+  padding-bottom: 4px;
+}
+#touch svg,
+.nudges svg {
+  pointer-events: none;
+}
+#touch > *,
+#camera {
+  position: absolute;
+  bottom: var(--floor);
+}
+#touch button.held,
+#touch #sprint[aria-pressed='true'] {
+  background: #ffc942;
+  box-shadow:
+    inset 0 4px #f19a27,
+    0 0 0 2px #fff7b5;
+}
+#touch button.held {
+  translate: 0 3px;
+}
+#steer {
+  left: var(--west);
+  display: flex;
+  width: calc(2.15 * var(--key));
+  height: var(--key);
+  bottom: calc(var(--floor) + 4px);
+}
+#steer button {
+  width: 50%;
+  height: 100%;
+  border-radius: 45% 9px 9px 45%;
+}
+#steer button + button {
+  border-radius: 9px 45% 45% 9px;
+}
+#steer svg,
+.nudges svg {
+  fill: currentColor;
+  width: 50%;
+  height: 50%;
+}
+#steer::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 9px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  border-radius: 8px;
+  background: var(--ink);
+}
+#steer.up::after,
+#steer.down::after {
+  width: 14px;
+  height: 10px;
+  background: var(--teal);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+#steer.down::after {
+  transform: translate(-50%, -50%) rotate(180deg);
+}
+#touch #sprint,
+#camera {
+  border-radius: 22px;
+  padding: 0 10px 3px;
+  height: 44px;
+  gap: 4px;
+  font-size: 14px;
+}
+#touch #sprint {
+  left: calc(var(--west) + 2.15 * var(--key) + 12px);
+  bottom: calc(var(--floor) + 8px);
+}
+#sprint i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: #987b60;
+}
+#sprint[aria-pressed='true'] i {
+  background: #47ef9c;
+}
+#camera {
+  left: var(--west);
+  height: 38px;
+  bottom: auto;
+  top: 10px;
+}
+#touch [data-key='4'],
+#touch [data-key='16'] {
+  flex-direction: column;
+  gap: 1px;
+  right: var(--east);
+  width: var(--jump);
+  height: var(--jump);
+  background: linear-gradient(#ffed82, #ffbf25);
+  box-shadow:
+    inset 0 -6px #ee941e,
+    inset 0 4px #fffabe,
+    0 4px var(--shadow),
+    0 6px 12px #28122270;
+  font-size: clamp(17px, 2.55vw, 23px);
+}
+#touch [data-key='4'] svg {
+  width: 1.52em;
+  height: 1.52em;
+  fill: currentColor;
+}
+#touch [data-key='16'] {
+  right: calc(var(--east) + var(--jump) + 12px);
+  width: var(--key);
+  height: var(--key);
+  padding-bottom: 5px;
+  color: white;
+  background: #247c82;
+  box-shadow:
+    inset 0 -4px #18515e,
+    inset 0 3px #56bebe,
+    0 3px var(--shadow);
+  font-size: 13px;
+}
+#touch [data-key].held {
+  background: #ffb323;
+  color: var(--ink);
+  box-shadow:
+    inset 0 5px #e88423,
+    0 0 0 2px #fff7b5;
+}
+#touch [data-key='64'] {
+  width: 44px;
+  height: 44px;
+  right: var(--east);
+  top: 56px;
+  bottom: auto;
+  font-size: 18px;
+}
+#touch.celebrate > :not([data-key='64']) {
+  display: none;
+}
+#touch.celebrate [data-key='64'] {
+  top: auto;
+  bottom: var(--floor);
+}
+.mobile .countdown {
+  font-size: 18px;
+  pointer-events: none;
+}
+.mobile .building #arena {
+  width: min(100vw, calc((100vh - var(--bar)) * 1.8));
+  bottom: calc(var(--bar) / 2);
+}
+.mobile .building #tools {
+  bottom: var(--floor);
+  pointer-events: none;
+}
+.mobile .building #tools > div {
+  padding: 0;
+  gap: clamp(8px, 2.1vw, 26px);
+  flex-wrap: nowrap;
+  background: transparent;
+  pointer-events: none;
+}
+.building #tools .pieceName {
+  display: none;
+}
+.building #tools .mini {
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  box-shadow:
+    inset 0 -3px #dbb27a,
+    0 3px var(--shadow);
+  pointer-events: auto;
+  flex: none;
+}
+.building #tools .place {
+  padding: 0 13px;
+  gap: 4px;
+  font-size: 16px;
+  background: var(--yellow);
+  box-shadow:
+    inset 0 -4px #f19a27,
+    0 3px var(--shadow);
+}
+.building #tools .place:disabled {
+  background: #beafb4;
+  box-shadow: inset 0 -3px #94858b;
+}
+.building #tools .mini:active {
+  translate: 0 2px;
+  filter: brightness(0.9);
+}
+.building #tools .turns svg {
+  width: 21px;
+  height: 21px;
+}
+.nudges,
+.turns,
+.actions {
+  display: flex;
+  gap: 4px;
+}
+.mobile .building #tools #skip {
+  background: #493c51;
+  color: white;
+  box-shadow: none;
+  border-color: #b3a6b9;
+}
+.mobile .sheet {
+  font-size: clamp(12px, 1.75vw, 17px);
+  padding: 12px;
+  width: min(480px, 96vw);
+  overflow: auto;
+  touch-action: pan-y;
+  max-height: calc(100dvh - 70px);
+}
+.mobile .sheet h2 {
+  font-size: 1.4em;
+}
+.mobile .sheet p {
+  font-size: 1em;
+  margin: 4px 0;
+}
+.mobile .card {
+  width: calc(25% - 7px);
+  height: clamp(62px, 20vh, 100px);
+  font-size: 14px;
+  gap: 2px;
+}
+.mobile .card img {
+  height: 56%;
+}
+.mobile .cards {
+  gap: 7px;
+  padding: 5px 0 8px;
+}
+.mobile .card small {
+  font-size: 12px;
+}
+.mobile #info {
+  margin-top: 3px;
+}
+.mobile .result {
+  margin: 0.5em 0;
+}
+.mobile .sheet .primary {
+  min-height: 44px;
+}
+.mobile #dialog {
+  padding: 16px;
+}
+.mobile #dialog select,
+.mobile #dialog .primary {
+  min-height: 44px;
+}
+.mobile #dialog .choices {
+  gap: 6px;
+}
+.mobile #dialog .choice:not(.map) {
+  height: max(44px, 9vh);
+}
+.mobile #prev,
+.mobile #next {
+  width: 40px;
+  height: 40px;
+}
+.mobile #rules {
+  min-height: 38px;
+}
+.mobile #go {
+  min-height: 44px;
+}
+.mobile #timing {
+  top: 50px;
+  padding: 6px 9px;
+  line-height: 1.38;
+}
+
+@media (min-aspect-ratio: 23/10) {
+  .mobile .building #detail {
+    display: block;
+    width: min(21vw, calc((100vw - (100vh - var(--bar)) * 1.8) / 2 - 22px));
+    left: calc((100vw - (100vh - var(--bar)) * 1.8) / 4);
+    top: calc((100vh - var(--bar)) * 0.57);
+    transform: translate(-50%, -50%);
+  }
+}
+@media (max-aspect-ratio: 3/5) and (min-height: 630px) {
+  .mobile .building #detail {
+    display: block;
+    height: min(110px, calc(43vh - 27.78vw - 106px));
+    top: calc((43vh - 27.78vw + 86px) / 2);
+    transform: translateY(-50%);
+  }
+}
+@media (orientation: landscape) and (max-height: 570px) {
+  .mobile #lobby {
+    width: min(100%, 940px);
+    height: 100%;
+    font-size: clamp(11px, 3.45vh, 16px);
+  }
+  .mobile #brand {
+    width: min(41vw, 74vh);
+    top: 15%;
+    left: 6%;
+  }
+  .mobile #lineup {
+    left: 5%;
+    width: 43%;
+    bottom: 6%;
+    height: 26%;
+  }
+  .mobile #setup {
+    transform: translateY(-50%);
+    width: min(45vw, 370px);
+    top: 56%;
+    right: 4%;
+    padding: 9px 16px 13px;
+    font-size: clamp(12px, 3.5vh, 16px);
+    gap: clamp(4px, 1.4vh, 9px);
+  }
+  .mobile #setup::before,
+  .mobile .sheet::before {
+    display: none;
+  }
+  .mobile #animals {
+    margin: 0;
+  }
+  .mobile #animals button {
+    height: clamp(41px, 13vh, 62px);
+  }
+  .mobile #map {
+    height: clamp(45px, 17vh, 92px);
+  }
+  .mobile #rules {
+    margin: 0;
+  }
+  .mobile #go {
+    padding: 4px;
+  }
+  .mobile .sheet {
+    margin-top: 30px;
+    max-height: calc(100dvh - 62px);
+  }
+  .mobile .sheet h2,
+  .mobile .sheet p {
+    display: inline;
+  }
+  .mobile .sheet p {
+    margin-left: 10px;
+  }
+  .mobile .cards {
+    max-height: calc(100vh - 144px);
+  }
+  .mobile #tools > div {
+    font-size: 13px;
+  }
+  .mobile #game {
+    --east: max(5vw, 36px, env(safe-area-inset-right));
+  }
+}
+@media (orientation: landscape) and (max-height: 337px) {
+  .mobile #setup {
+    top: 57%;
+  }
+  .mobile #setup .heading {
+    display: none;
+  }
+  .mobile #lineup {
+    height: 23%;
+  }
+  .mobile .actor small {
+    display: none;
+  }
+  .mobile .actor:before {
+    bottom: 0;
+  }
+  .mobile #round {
+    display: none;
+  }
+}
+@media (max-width: 580px) and (orientation: landscape) {
+  .mobile #game {
+    --key: 50px;
+    --jump: 68px;
+  }
+  .mobile #setup {
+    width: 49%;
+    right: 2%;
+  }
+  .mobile #brand {
+    left: 3%;
+  }
+  .mobile nav button {
+    height: 32px;
+    width: 32px;
+  }
+  .mobile .building #tools > div {
+    gap: 6px;
+  }
+  .mobile #hud {
+    max-width: 40%;
+  }
+  .mobile #round {
+    display: none;
+  }
+}
+@media (orientation: portrait) {
+  .mobile #game {
+    --key: clamp(51px, 15.5vw, 80px);
+    --jump: clamp(72px, 22vw, 112px);
+    --floor: max(6vh, 32px, env(safe-area-inset-bottom));
+    --west: 4.5vw;
+    --east: 5.5vw;
+  }
+  .mobile #hud,
+  .mobile #clock {
+    top: 56px;
+  }
+  .mobile #hud {
+    max-width: calc(100vw - 76px);
+  }
+  .mobile #clock {
+    left: auto;
+    right: 8px;
+  }
+  .mobile #game.racing #arena {
+    bottom: 5vh;
+  }
+  .mobile #arena.zoom {
+    width: min(180vw, calc((100vh - 300px) * 1.8), 1120px);
+    min-width: 100vw;
+  }
+  .mobile #touch #sprint {
+    bottom: calc(var(--floor) + var(--key) + 18px);
+    left: var(--west);
+  }
+  .mobile #touch [data-key='64'] {
+    top: auto;
+    bottom: calc(var(--floor) + var(--key) + 18px);
+    right: calc(var(--east) + var(--jump) + 15px);
+  }
+  .mobile .countdown {
+    margin-bottom: 10vh;
+  }
+  .mobile #game.building #arena {
+    width: 100vw;
+    bottom: 7vh;
+  }
+  .mobile .building #tools {
+    bottom: var(--floor);
+  }
+  .mobile .building #tools > div {
+    flex-wrap: wrap;
+    width: min(96vw, 438px);
+    gap: 14px 10px;
+    font-size: 15px;
+    padding: 0;
+  }
+  .mobile .building #tools .pieceName {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    flex-basis: 100%;
+    align-items: center;
+    font-size: 14px;
+  }
+  .mobile .building #tools .actions {
+    width: 100%;
+    justify-content: center;
+    gap: 8px;
+  }
+  .mobile .building #tools .actions .mini {
+    padding: 0 14px;
+  }
+  .mobile .building #tools .place {
+    min-width: 38%;
+  }
+  .mobile .building #tools .nudges .mini,
+  .mobile .building #tools .turns .mini {
+    width: clamp(44px, 14vw, 60px);
+    height: clamp(44px, 14vw, 60px);
+  }
+  .mobile .sheet {
+    width: min(94vw, 500px);
+  }
+  .mobile .sheet .card {
+    height: clamp(72px, 11vh, 110px);
+    width: calc(33% - 7px);
+  }
+  .mobile .cards {
+    max-height: 54vh;
+  }
+  .mobile .choices {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .mobile #status {
+    font-size: 10px;
+    top: 12px;
+  }
+  .mobile #brand {
+    top: 10%;
+  }
+  .mobile #lineup {
+    height: 11%;
+    bottom: 72%;
+  }
+  .mobile #timing {
+    top: 98px;
+  }
+}
+@media (orientation: portrait) and (max-height: 590px) {
+  .mobile #brand {
+    width: 34vw;
+    top: 11%;
+  }
+  .mobile #setup {
+    padding: 10px 15px 14px;
+    width: min(92%, 320px);
+    gap: 5px;
+    font-size: 13px;
+    top: 63%;
+  }
+  .mobile #map {
+    height: 10vh;
+  }
+  .mobile #animals button {
+    height: 42px;
+  }
+  .mobile #game {
+    --floor: 18px;
+  }
+  .mobile .building #tools .pieceName {
+    display: none;
+  }
 }
