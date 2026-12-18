@@ -1,0 +1,23 @@
+{
+  "name": "nan-gwent-classic",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.13.0"
+  },
+  "scripts": {
+    "prestart": "npm run build",
+    "test": "node --test rules.test.js",
+    "build": "node build.js",
+    "start": "node preview.js",
+    "keygen": "node sign.js keygen",
+    "sign": "node sign.js sign"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

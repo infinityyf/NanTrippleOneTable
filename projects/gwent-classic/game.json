@@ -1,0 +1,10 @@
+{
+  "id": "gwent-classic",
+  "version": "1.0.0",
+  "name": "巫师之昆特牌",
+  "description": "复刻《巫师 3：狂猎》经典五阵营昆特牌（含石之心、血与酒与次世代更新）。支持双人联机、人机对战、自定义卡组存档与中英文实时切换。",
+  "genre": "策略卡牌",
+  "driver": "gwent-classic-v1",
+  "theme": "cards",
+  "sdk": 1
+}
