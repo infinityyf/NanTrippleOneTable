@@ -195,19 +195,19 @@ export const FACTION_INFO = {
   },
   nilfgaard: {
     zh: { name: '尼弗迦德帝国', perk: '小局平局时直接判胜（双方同阵营则常规平局）。' },
-    en: { name: 'Nilfgaardian Empire', perk: 'Wins any round that ends in a draw.' },
+    en: { name: 'Nilfgaardian Empire', perk: 'Wins any round that ends in a draw (unless both players use Nilfgaard).' },
   },
   monsters: {
-    zh: { name: '怪兽', perk: '每小局结束后，随机保留己方场上 1 张单位牌至下一小局。' },
-    en: { name: 'Monsters', perk: 'Keeps a random Unit Card out after each round.' },
+    zh: { name: '怪兽', perk: '每小局结束后，随机保留己方场上 1 张非英雄单位牌至下一小局（英雄牌免疫）。' },
+    en: { name: 'Monsters', perk: 'Keeps a random non-Hero Unit Card on the board after each round (Heroes are immune).' },
   },
   scoiatael: {
-    zh: { name: '松鼠党', perk: '开局时由己方决定谁先手出牌。' },
-    en: { name: "Scoia'tael", perk: 'Decides who takes the first turn.' },
+    zh: { name: '松鼠党', perk: '开局时由己方决定谁先手出牌（双方同阵营则随机）。' },
+    en: { name: "Scoia'tael", perk: 'Decides who takes the first turn (random if both players use Scoia\'tael).' },
   },
   skellige: {
-    zh: { name: '史凯利杰群岛', perk: '第 3 小局开始时，从墓地随机复活 2 张单位牌上场。' },
-    en: { name: 'Skellige', perk: '2 random unit cards from the graveyard are placed on the battlefield at the start of Round 3.' },
+    zh: { name: '史凯利杰群岛', perk: '第 3 小局开始时，从墓地随机复活 2 张非英雄单位牌上场。' },
+    en: { name: 'Skellige', perk: '2 random non-Hero unit cards from the graveyard are placed on the battlefield at the start of Round 3.' },
   },
 }
 

@@ -273,6 +273,22 @@ test('Nilfgaard wins draw, Northern Realms draws on win, Monsters keeps unit, Sk
   assert.equal(r.state.players['1'].gems, 1)
   assert.equal(r.state.players['2'].gems, 2)
 
+  // Monsters keeps 1 random non-hero unit across round, while Hero units are immune to carryover
+  let rm = setupPlaying(seats, 4, 0) // monsters vs realms
+  rm.state.players['1'].rows.close.cards = [
+    { uid: 951, cardId: findCardId('Geralt of Rivia') }, // hero: immune, goes to grave
+    { uid: 952, cardId: findCardId('Fiend') }, // non-hero: kept by Monsters passive
+  ]
+  rm.state.turn = 1
+  rm = act(rm.state, seats, 1, { type: 'pass' })
+  rm = act(rm.state, seats, 2, { type: 'pass' })
+  assert.equal(rm.state.round, 2)
+  assert.deepEqual(
+    rm.state.players['1'].rows.close.cards.map((u) => u.uid),
+    [952],
+    'Monsters carryover keeps non-hero unit while heroes remain immune',
+  )
+
   // Skellige R3 revives 2 units from graveyard
   let rs = setupPlaying(seats, 8, 4) // skellige vs monsters
   rs.state.round = 2
