@@ -103,6 +103,91 @@ test('机器人只使用席位视图，棋谱逐步回放', () => {
     assert.deepEqual(replay(r.state.history, n + 1).board, r.state.board)
   }
 })
+const request = { type: 'offer', kind: 'undo' }
+const accept = { type: 'answer', accept: true }
+const decline = { type: 'answer', accept: false }
+const cancel = { type: 'cancel' }
+
+test('悔棋校验双方身份，拒绝、撤销与过期回应不改变棋局', () => {
+  const s = create()
+  assert.equal(act(s, 1, request).error.code, 'NO_MOVE')
+  const m = { type: 'move', ...legal(s)[0] }
+  const played = act(s, 1, m).state
+  assert.equal(act(played, 2, request).error.code, 'NO_MOVE')
+  assert.equal(act(played, null, request).error.code, 'FORBIDDEN')
+  assert.equal(act(played, 1, { ...request, count: 2 }).error.code, 'INVALID')
+  assert.equal(act(played, 1, { ...request, seat: 2 }).error.code, 'INVALID')
+  const pending = act(played, 1, request)
+  assert.deepEqual(pending.state, { ...played, offer: { kind: 'undo', seat: 1, count: 1 } })
+  assert.deepEqual(pending.out, {})
+  assert.equal(act(pending.state, 2, request).error.code, 'BUSY')
+  assert.equal(act(pending.state, 2, { type: 'move', ...legal(played)[0] }).error.code, 'NEGOTIATING')
+  for (const [seat, action] of [[1, accept], [1, decline], [2, cancel], [null, accept]])
+    assert.equal(act(pending.state, seat, action).error.code, 'FORBIDDEN')
+  for (const [seat, action] of [[1, cancel], [2, decline]]) {
+    const next = act(pending.state, seat, action)
+    assert.deepEqual(next.state, played)
+    assert.equal(act(next.state, 2, accept).error.code, 'NO_OFFER')
+  }
+  const end = act(pending.state, 2, { type: 'resign' })
+  assert.equal(end.state.offer, null)
+  assert.deepEqual(end.out.scores, [2, 0])
+  assert.equal(act(end.state, 1, request).error.code, 'FORBIDDEN')
+  assert.equal(act(end.state, 2, accept).error.code, 'FORBIDDEN')
+})
+
+test('跳号席位与重连恢复，电脑同意退一手或两手，聊天保留且不重复回退', () => {
+  const seats = [3, 8]
+  for (const count of [1, 2]) {
+    const initial = create(seats)
+    apply(initial, 3, { type: 'move', ...legal(initial)[0] })
+    const s = structuredClone(initial)
+    for (let i = 0; i < count; i++) apply(s, seats[s.turn], { type: 'move', ...legal(s)[0] })
+    const step = (state, seat, action) => run(rules, { op: 'act', state, seats, seat, action })
+    const pending = step(s, 8, request)
+    const said = step(pending.state, 3, { type: 'say', text: '请重走' })
+    const restored = run(rules, { op: 'project', state: JSON.parse(JSON.stringify(said.state)), seats })
+    assert.deepEqual(restored.views, said.views)
+    for (const v of restored.views) {
+      assert.deepEqual(v.offer, { kind: 'undo', seat: 8, count })
+      assert.ok(!('keys' in v))
+    }
+    const bot = (seat) => run(rules, { op: 'bot', seat, seats, view: restored.views[seats.indexOf(seat) + 1] }).action
+    assert.equal(bot(8), null)
+    assert.deepEqual(bot(3), accept)
+    const done = step(restored.state, 3, bot(3))
+    assert.deepEqual(done.state, { ...initial, messages: [{ seat: 3, text: '请重走' }] })
+    assert.deepEqual(done.out, {})
+    assert.equal(step(done.state, 3, accept).error.code, 'NO_OFFER')
+    const again = step(done.state, 8, { type: 'move', ...legal(done.state).at(-1) })
+    assert.equal(again.state.keys.length, 3)
+    assert.equal(again.state.turn, 0)
+  }
+})
+
+function checkUndo(before, action) {
+  const seat = before.seats[before.turn]
+  const after = act(before, seat, action).state
+  const pending = act(after, seat, request).state
+  const restored = act(pending, before.seats[1 - before.turn], accept).state
+  assert.deepEqual(restored, before)
+  assert.deepEqual(act(restored, seat, action).state, after)
+  return after
+}
+
+test('悔棋恢复吃过路兵窗口、王车易位权、升变前棋子和无吃子计数', () => {
+  const cases = [
+    ['e2e4 a7a6 e4e5 d7d5', move('e5', 'd6')],
+    ['e2e4 e7e5 g1f3 b8c6 f1c4 g8f6', move('e1', 'g1')],
+    ['a2a4 h7h5 a4a5 h5h4 a5a6 h4h3 a6b7 h3g2', { ...move('b7', 'a8'), promote: 'n' }],
+  ]
+  for (const [line, action] of cases) {
+    const s = create()
+    for (const pair of line.split(' ')) play(s, pair.slice(0, 2), pair.slice(2))
+    checkUndo(s, action)
+  }
+})
+
 test('重复局面判和', () => {
   const s = create()
   for (let i = 0; i < 2; i++)

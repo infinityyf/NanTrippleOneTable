@@ -470,6 +470,43 @@ strong {
 .tools #history {
   display: none;
 }
+#undoOffer {
+  display: flex;
+  flex: 1;
+  gap: 5px;
+  align-items: center;
+  font-size: 13px;
+  min-height: 44px;
+}
+#undoOffer div {
+  flex: 1;
+  text-align: center;
+}
+#undoOffer small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+#undoOffer button {
+  border: 1px solid var(--faint);
+  border-radius: 7px;
+  min-width: 44px;
+  min-height: 40px;
+}
+#acceptUndo {
+  background: var(--gold);
+  color: rgb(var(--ink));
+  font-weight: bold;
+}
+@media (max-height: 595px) and (orientation: landscape) and (max-width: 760px) {
+  #undoOffer {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  #undoOffer div {
+    flex-basis: 100%;
+  }
+}
 .primary {
   width: 100%;
   height: clamp(44px, 5.6dvh, 59px);
