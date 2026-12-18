@@ -22,6 +22,12 @@ const said = call({ op: 'act', seat: 3, action: { type: 'say', text: '请多指�
 assert.deepEqual(said.views[0].messages, [{ seat: 3, text: '请多指教' }])
 assert.equal(said.views[2].turn, 1)
 assert.deepEqual(said.views, call({ op: 'project', state: said.state }).views)
+const request = { type: 'offer', kind: 'undo' }
+const pending = call({ op: 'act', seat: 3, action: request, state: said.state })
+assert.deepEqual(pending.views[2].offer, { kind: 'undo', seat: 3, count: 1 })
+const agreed = call({ op: 'act', seat: 8, action: { type: 'answer', accept: true }, state: pending.state })
+assert.deepEqual(agreed.state, { ...game.state, messages: said.state.messages })
+assert.deepEqual(agreed.out, {})
 const end = call({ op: 'act', seat: 8, action: { type: 'resign' }, state: said.state })
 assert.deepEqual(end.out.scores, [2, 0])
 const offline = readFileSync('dist/' + pkg.manifest.id + '.html', 'utf8')

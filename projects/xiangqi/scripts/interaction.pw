@@ -13,7 +13,8 @@ async (page) => {
     MessagePort.prototype.postMessage = function (msg, ...rest) {
       if (msg.type === 'view') {
         gate.send = (data) => post.call(this, data)
-        if (gate.skipPush && msg.view.data.history.length) {
+        gate.last = msg.view
+        if (gate.skipPush) {
           gate.skipPush = false
           return
         }
@@ -33,6 +34,8 @@ async (page) => {
   await page.goto('http://127.0.0.1:25167/lab')
   const frame = page.frameLocator('iframe')
   const board = frame.locator('#board')
+  await page.waitForFunction(() => !!window.gate.last)
+  await page.locator('#reset').click()
   const step = (n) => frame.locator('#step').getByText(n + ' / ' + n, { exact: true }).waitFor({ state: 'attached' })
   await step(0)
   await page.waitForTimeout(200)
@@ -48,6 +51,7 @@ async (page) => {
   }
   const finish = (ok) => page.evaluate((flag) => window.gate.finish(flag), ok)
   const initial = await image()
+  const initialState = await page.evaluate(() => JSON.stringify(window.gate.last.data))
   async function submit(drag) {
     await page.mouse.move(...from)
     await page.mouse.down()
@@ -89,6 +93,35 @@ async (page) => {
   await step(1)
   assert(await image() === drop, 'receipt before push must refresh without a replay')
   assert(await page.evaluate(() => window.gate.count) === 4, 'move was sent twice')
+  await frame.locator('#undo').click()
+  await page.evaluate(() => { window.gate.skipPush = true })
+  await frame.getByRole('button', { name: '申请悔棋', exact: true }).click()
+  await frame.locator('#cancelUndo').waitFor()
+  await page.locator('select').first().selectOption('2')
+  const approve = frame.locator('#acceptUndo')
+  await approve.waitFor()
+  await page.evaluate(() => {
+    const gate = window.gate
+    gate.send({ type: 'view', view: { ...gate.last, canAct: false } })
+  })
+  await approve.waitFor({ state: 'hidden' })
+  await page.evaluate(() => window.gate.send({ type: 'view', view: window.gate.last }))
+  await approve.waitFor()
+  await page.evaluate(() => window.gate.send({ type: 'status', online: false }))
+  await approve.waitFor({ state: 'hidden' })
+  await page.evaluate(() => window.gate.send({ type: 'status', online: true }))
+  await approve.waitFor()
+  await page.evaluate(() => { window.gate.skipPush = true })
+  await approve.click()
+  await step(0)
+  assert(await page.evaluate(() => JSON.stringify(window.gate.last.data)) === initialState, 'undo state mismatch')
+  // Compare against a fresh game from the same seat, keeping the cached board texture.
+  const restored = await image()
+  const match = await page.evaluate(() => window.gate.last.matchId)
+  await reset()
+  await page.waitForFunction((id) => window.gate.last.matchId !== id, match)
+  await frame.locator('output:empty').waitFor({ state: 'attached' })
+  assert(await image() === restored, 'undo did not restore the initial board')
   assert(!errors.length, errors.join(','))
-  return 'selection, pending drop, tap, rejection, disconnect, receipt before view and no duplicates passed'
+  return 'selection, drag, tap, rejection, disconnect, no duplicates, undo control and receipt before view passed'
 }

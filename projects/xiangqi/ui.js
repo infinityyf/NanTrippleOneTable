@@ -3,7 +3,7 @@ import { show, interact } from './board.js'
 import { piece, ready } from './art.js'
 import { advance, checked, legal, color, glyph, sides } from './position.js'
 import { choose } from './bot.js'
-import { replay } from './match.js'
+import { replay, undoCount } from './match.js'
 import * as sound from './sound.js'
 
 const $ = (s) => document.querySelector(s)
@@ -97,6 +97,7 @@ export function mount(api) {
   $('#help').onclick = () =>
     modal('玩法说明', 'help', [
       ...instructions.map((p) => el('p', p)),
+      el('p', '悔棋须对方同意。退回到申请方上次走棋前，对方已应手则共退两手。电脑自动同意。'),
       el(
         'p',
         '点棋谱中的着法可回看局面。使用最右侧箭头回到实战。' +
@@ -106,7 +107,7 @@ export function mount(api) {
   const index = () => s.seats.indexOf(view.me.seat)
   const active = () =>
     view && connected && view.canAct && view.status === 'active' && !s.result && index() >= 0
-  const canMove = () => active() && !busy && review === null && s.turn === index()
+  const canMove = () => active() && !s.offer && !busy && review === null && s.turn === index()
   const clear = () => {
     hint = null
     selected = null
@@ -139,7 +140,7 @@ export function mount(api) {
     for (let i = 0; i < 2; i++) {
       const row = $('#player' + i),
         badge = row.querySelector('canvas')
-      const hot = view.status === 'active' && s.turn === i && !s.result && review === null
+      const hot = view.status === 'active' && !s.offer && s.turn === i && !s.result && review === null
       row.classList.toggle('active', hot)
       row.querySelector('b').textContent = name(i)
       const bot = view.players.find((p) => p.seat === s.seats[i])?.bot
@@ -168,7 +169,8 @@ export function mount(api) {
       step = review ?? n
     $('#round').textContent = '第 ' + Math.max(1, Math.ceil((n + (s.result ? 0 : 1)) / 2)) + ' 回合'
     $('#step').textContent = step + ' / ' + n
-    const stamp = view.matchId + '-' + n + '-' + s.history.at(-1)?.text
+    // A reconnect can skip both a takeback and the replacement moves.
+    const stamp = view.matchId + '-' + s.history.map((m) => m.text).join(' ')
     if (stamp !== lastList || step !== lastStep) {
       list.replaceChildren()
       if (!n) {
@@ -251,16 +253,27 @@ export function mount(api) {
     input.disabled = !active()
     send.disabled = !active() || busy || !input.value.trim()
   }
+  function renderUndo() {
+    const offer = view.status === 'active' && s.offer
+    $('.tools').hidden = !!offer
+    $('#undoOffer').hidden = !offer
+    const count = api.options?.().mode ? 1 : undoCount(s, view.me.seat)
+    $('#undo').disabled = !active() || busy || offer || review !== null || s.history.length < count
+    if (!offer) return
+    const own = view.me.seat === offer.seat
+    const side = sides[s.seats.indexOf(offer.seat)]
+    $('#undoOffer b').textContent = own ? '等待对方同意' : side + '申请悔棋'
+    $('#undoOffer small').textContent = '退 ' + offer.count + ' 手 · ' + side + '重走'
+    $('#cancelUndo').hidden = !own || !active()
+    $('#declineUndo').hidden = $('#acceptUndo').hidden = own || !active()
+    for (const b of $('#undoOffer').querySelectorAll('button')) b.disabled = !!busy || !active()
+  }
   function render(animate = 0) {
     if (!view) return
     players()
     history()
     chat()
-    $('#undo').disabled =
-      busy ||
-      !local ||
-      review !== null ||
-      s.history.length < (!api.options?.().mode && api.options?.().side === 1 ? 2 : 1)
+    renderUndo()
     $('#hint').disabled = !canMove()
     $('#resign').disabled = !active() || busy || review !== null
     draw(animate)
@@ -286,23 +299,31 @@ export function mount(api) {
     const moved =
       fresh || s.history.length !== next.data.history.length || s.board.join('') !== next.data.board.join('')
     const end = next.data.result && !s?.result
+    const offerChanged = !fresh && (s.offer?.seat !== next.data.offer?.seat || s.offer?.count !== next.data.offer?.count)
+    const rewound = !fresh && next.data.history.length < s.history.length
     if (
       fresh ||
       moved ||
+      offerChanged ||
       view.me.seat !== next.me.seat ||
       view.canAct !== next.canAct ||
       next.status !== view.status
     ) {
       clear()
-      if (dialogType === 'promote' || dialogType === 'resign' || fresh) close()
+      if (fresh || offerChanged || ['promote', 'resign', 'undo'].includes(dialogType)) close()
     }
     const switched = !fresh && !local && view.me.seat !== next.me.seat
     // A snapshot can arrive before the command reply, or skip over our move.
     // A chat-only update must not roll back a move that is still in flight.
-    if (fresh || switched || !next.canAct || next.status !== 'active' || (moved && busy?.move))
+    if (fresh || switched || !next.canAct || next.status !== 'active' || ((moved || offerChanged) && busy?.move))
       busy = null
     view = next
     s = next.data
+    if (rewound || offerChanged) {
+      review = null
+      if (rewound) notify('已悔棋，' + sides[s.turn] + '重走')
+      else if (!s.offer && !moved && view.status === 'active') notify('悔棋申请已结束，继续对弈')
+    }
     if (switched) {
       flip = index() === 1
       input.value = ''
@@ -319,7 +340,7 @@ export function mount(api) {
     if (moved) {
       options = s.result ? [] : legal(s)
       if (review !== null && review >= s.history.length) review = null
-      if (!fresh && s.history.length) {
+      if (!fresh && !rewound && s.history.length) {
         sound.click(s.history.at(-1).taken !== '.', s.check)
         if (s.check && !s.result && review === null) notify('将军', 900)
       }
@@ -330,7 +351,7 @@ export function mount(api) {
   async function submit(action, dragged = false) {
     if (!active() || busy) return
     if (action.type !== 'say') clear()
-    const command = { move: action.type === 'move' }
+    const command = { move: action.type === 'move', window: view.window }
     if (command.move) {
       // Only the canvas sees this provisional position. Keep history, turns,
       // result, sounds and all future decisions on the authoritative view.
@@ -342,8 +363,8 @@ export function mount(api) {
     try {
       await api.act(action, view)
       if (busy !== command) return
-      if (command.move && api.refresh) {
-        // Receipt arrived first. Fetch the position without resending the move.
+      if (action.type !== 'say' && api.refresh && view.window === command.window) {
+        // Receipt arrived first. Fetch the current decision without resending it.
         const latest = await api.refresh()
         if (busy === command && latest.matchId === view.matchId) update(latest)
       }
@@ -365,12 +386,23 @@ export function mount(api) {
   input.oninput = () => {
     if (view) chat()
   }
-  $('#undo').hidden = !local
   $('#undo').onclick = () => {
-    clear()
-    api.undo()
-    notify('已悔棋', 900)
+    const request = { type: 'offer', kind: 'undo' }
+    const shared = api.options?.().mode
+    if (local && !shared) return submit(request)
+    const side = shared ? 1 - s.turn : index()
+    const count = undoCount(s, s.seats[side])
+    modal('申请悔棋？', 'undo', [
+      el('p', sides[1 - side] + '同意后，退回最近 ' + count + ' 手，由' + sides[side] + '重新走棋。'),
+      button('申请悔棋', () => {
+        close()
+        submit(request)
+      }, 'primary'),
+    ])
   }
+  $('#cancelUndo').onclick = () => submit({ type: 'cancel' })
+  $('#declineUndo').onclick = () => submit({ type: 'answer', accept: false })
+  $('#acceptUndo').onclick = () => submit({ type: 'answer', accept: true })
   $('#hint').onclick = () => {
     if (canMove()) {
       selected = null
@@ -478,6 +510,7 @@ export function mount(api) {
     online(flag) {
       connected = flag
       if (!flag) {
+        if (dialogType === 'undo') close()
         if (busy) busy.preview = null
         clear()
         notify('连接中断，等待重连')
