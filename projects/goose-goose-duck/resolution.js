@@ -56,6 +56,11 @@ export function check(s) {
   }
   const ducks = alive.filter((p) => p.team === '鸭').length
   const role = (r) => alive.find((p) => p.role === r)
+  // A swallowed seat remains alive until a meeting and can still be rescued.
+  // Only the pelican's own survival conditions count players outside its stomach.
+  const pelican = role('pelican')
+  const outside = pelican ? alive.filter((p) => p.stomach !== pelican.id).length : all
+  if (pelican && outside === 1) return solo(s, pelican, '最后幸存者')
   for (const p of alive) {
     const allInfected = alive.every((q) => q === p || p.infected.includes(q.id))
     if (p.role === 'pigeon' && allInfected) return solo(s, p, '全员感染')
@@ -68,7 +73,7 @@ export function check(s) {
       p.cd = s.t
       announce(s, '死神乌鸦降临')
     }
-    if (all === 1 && ['crow', 'hawk', 'raven', 'falcon', 'pelican'].includes(p.role))
+    if (all === 1 && ['crow', 'hawk', 'raven', 'falcon'].includes(p.role))
       return solo(s, p, '最后幸存者')
   }
   if (tasks) return win(s, '鹅阵营完成了全部任务', '鹅')
@@ -85,15 +90,18 @@ export function check(s) {
   if (all <= 3) {
     const couple = alive.find((p) => p.love && !by(s, p.love).dead)
     if (couple) return win(s, '恋人携手生还', [couple.id, couple.love])
-    const last = role('falcon') || role('pelican') || role('survivalist')
-    if (last) {
-      if (s.finalist !== last.id) {
-        s.finalist = last.id
-        s.finale = s.t + 45000
-      }
-      if (s.t >= s.finale) win(s, '最后三人倒计时结束', last.role === 'survivalist' ? '鹅' : [last.id])
-      return
+  }
+  const falcon = role('falcon')
+  const last = all <= 3 && falcon && !falcon.stomach
+    ? falcon
+    : outside <= 3 && (pelican || role('survivalist'))
+  if (last) {
+    if (s.finalist !== last.id) {
+      s.finalist = last.id
+      s.finale = s.t + 45000
     }
+    if (s.t >= s.finale) win(s, '最后三人倒计时结束', last.role === 'survivalist' ? '鹅' : [last.id])
+    return
   }
   s.finale = 0
   s.finalist = 0

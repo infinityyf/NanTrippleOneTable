@@ -807,3 +807,38 @@ test('12席模拟延迟、反向、松键和停包，客户端短预测不穿墙
   frame(s, { now: 1350, inputs: [] })
   assert.equal(p.x, idle)
 })
+test('鹈鹕按腹外人数进入残局，吞下最后一人立即结算，遇害则释放并解除倒计时', () => {
+  const make = () => round(4, ['pelican', 'duck', 'goose', 'goose'])
+  const eat = (s, i) => {
+    s.ps[0].cd = 0
+    use(s, s.ps[0], 'attack' + s.ps[i].alias)
+    assert.equal(s.ps[i].stomach, 1)
+    return wait(s, 50)
+  }
+  const a = make()
+  eat(a, 1)
+  assert.equal(a.finalist, 1)
+  const end = a.finale
+  assert.ok(end > a.t)
+  eat(a, 2)
+  assert.equal(a.finale, end)
+  assert.deepEqual(eat(a, 3).scores, [1, 0, 0, 0])
+  assert.equal(a.phase, 'end')
+  assert.equal(live(a).length, 4)
+
+  const b = make()
+  eat(b, 2)
+  kill(b, b.ps[0], b.ps[1])
+  check(b)
+  assert.equal(b.ps[2].stomach, 0)
+  assert.ok(!b.ps[2].dead)
+  assert.equal(b.finale, 0)
+  assert.equal(b.phase, 'roam')
+
+  const c = round(4, ['pelican', 'duck', 'goose', 'falcon', 'goose'])
+  eat(c, 3)
+  assert.ok(!c.finale)
+  eat(c, 4)
+  assert.equal(c.finalist, 1)
+  assert.deepEqual(wait(c, 45001).scores, [1, 0, 0, 0, 0])
+})
