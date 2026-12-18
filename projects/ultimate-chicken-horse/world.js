@@ -227,12 +227,12 @@ export function attachments(list) {
   for (const [id, a] of faces) bindings[id] = bindings[a] ?? a
   return bindings
 }
-export function available(map, pieces) {
-  return [...terrain(map), ...pieces].filter((b) => !(b.damage >= 3))
+export function available(map, pieces, damage = {}) {
+  return [...terrain(map), ...pieces].filter((b) => !(damage[b.id] >= 3))
 }
-export function invalid(map, pieces, b) {
+export function invalid(map, pieces, b, damage = {}) {
   const def = items[b.k],
-    list = available(map, pieces)
+    list = available(map, pieces, damage)
   if (b.x < 0 || b.y < 1 || b.x + b.w > W || b.y + b.h > H) return '超出建造边界'
   if (safeZones(map).some((z) => overlap(b, z, b.k === 'black_hole' ? -1 : 0))) return '起点和终点需要留空'
   if (def.bomb) return ''
@@ -240,15 +240,19 @@ export function invalid(map, pieces, b) {
   if (!attachments([...list, b])) return '检查贴附方向或驱动轴'
   return ''
 }
+// A broken support cannot anchor strips or invalidate the next unrelated placement.
+export function pruneAttachments(s) {
+  const left = available(s.map, s.blocks, s.damage)
+  s.blocks = s.blocks.filter(
+    (p) => !items[p.k].attach || left.some((q) => (q.k === 'floor' || items[q.k].solid) && adjacent(p, q)),
+  )
+}
 export function place(s, b) {
-  const error = invalid(s.map, s.blocks, b)
+  const error = invalid(s.map, s.blocks, b, s.damage)
   if (error) return error
   if (items[b.k].bomb) {
     s.blocks = s.blocks.filter((p) => !cells(p).some((q) => overlap(b, q)))
-    const left = available(s.map, s.blocks)
-    s.blocks = s.blocks.filter(
-      (p) => !items[p.k].attach || left.some((q) => (q.k === 'floor' || items[q.k].solid) && adjacent(p, q)),
-    )
+    pruneAttachments(s)
     s.blast = [b.x, b.y, b.w, s.tick]
   } else s.blocks.push(b)
   return ''

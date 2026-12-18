@@ -7,13 +7,14 @@ const level = compile(0, [])
 level.list = [{ id: -1, k: 'floor', x: 0, y: 7, w: 36, h: 7, r: 0, owner: 0 }]
 // Recorded positions are exact samples of a constant-velocity trajectory.
 // Compare consecutive displayed poses, including freezes and backwards steps.
-export function measure(hz, jitter) {
+export function measure(hz, jitter, latency = 24) {
   const playback = new Playback()
+  playback.latency = latency
   const base = setup([1, 2], [], 1)
   const packets = []
   let last = 0
   for (let i = 0; i < 78; i++) {
-    if (jitter && (i === 18 || i === 40)) continue
+    if (jitter && (i === 18 || i === 40 || (latency > 100 && i === 51))) continue
     const ms = i * 50
     const at = Math.max(last + 1, ms + (jitter ? [48, 75, 39, 60, 95, 52, 41, 62][i % 8] : 40))
     last = at

@@ -37,7 +37,33 @@ async function visit(seat, touch = false) {
   })
   page.setDefaultTimeout(5000)
   await page.addInitScript(() => {
-    const original = CanvasRenderingContext2D.prototype.setTransform
+    // Sample the actual rendered local sprite. Counting animation callbacks
+    // alone misses a frozen actor when the prediction clock is exhausted.
+    const proto = CanvasRenderingContext2D.prototype
+    const original = proto.setTransform,
+      drawImage = proto.drawImage,
+      fillText = proto.fillText
+    let sprite
+    window.samples = []
+    window.inputs = []
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (!e.repeat) window.inputs.push([performance.now(), e.code])
+      },
+      true,
+    )
+    proto.drawImage = function (img, ...args) {
+      if (this.canvas.id === 'stage' && args.length === 4 && args[0] < 0 && args[3] === 1.85) {
+        const m = this.getTransform()
+        sprite = [performance.now(), (m.e * 36) / this.canvas.width, (m.f * 36) / this.canvas.width]
+      }
+      return drawImage.call(this, img, ...args)
+    }
+    proto.fillText = function (label, ...args) {
+      if (this.canvas.id === 'stage' && label === '我' && sprite) window.samples.push(sprite)
+      return fillText.call(this, label, ...args)
+    }
     window.paints = []
     CanvasRenderingContext2D.prototype.setTransform = function (...args) {
       if (this.canvas.id === 'stage') window.paints.push(performance.now())
@@ -176,6 +202,8 @@ try {
   await main.evaluate(() => {
     window.paints = []
     window.gaps = []
+    window.inputs = []
+    window.samples = []
     let last = performance.now()
     function frame(t) {
       if (t > last) window.gaps.push(t - last)
@@ -198,6 +226,26 @@ try {
   await waitFor(() => state().phase === 'score')
   await a.page.keyboard.up('d')
   assert.ok(player().finish > 0)
+  const motion = await main.evaluate(() => {
+    const samples = window.samples
+    const run = samples.filter((q) => q[1] > 6 && q[1] < 28.8)
+    const dx = run.slice(1).map((q, i) => q[1] - run[i][1])
+    const response = window.inputs.map(([at, key]) => {
+      const prev = samples.findLast((q) => q[0] <= at)
+      if (!prev) return null
+      // Jump threshold exceeds the maximum sprite bob while running.
+      const next = samples.find(
+        (q) => q[0] > at && (key === 'Space' ? q[2] < prev[2] - 0.11 : q[1] > prev[1] + 0.002),
+      )
+      return next ? +(next[0] - at).toFixed(1) : null
+    })
+    return {
+      samples: run.length,
+      back: dx.filter((x) => x < -0.01).length,
+      stops: dx.filter((x) => Math.abs(x) < 0.001).length,
+      response,
+    }
+  })
   const gaps = await main.evaluate(() => window.gaps.sort((a, b) => a - b))
   const paint = await main.evaluate(() =>
     window.paints
@@ -216,6 +264,7 @@ try {
   const report = {
     delay,
     variable,
+    motion,
     skips,
     disconnectMessages,
     winner: state().winners,
@@ -232,6 +281,9 @@ try {
   }
   console.log(JSON.stringify(report))
   if (variable) assert.ok(skips > 0)
+  assert.ok(motion.samples > 75)
+  assert.equal(motion.back, 0)
+  assert.ok(motion.stops <= Math.ceil(motion.samples * 0.01))
   assert.deepEqual(report.winner, [1])
   assert.deepEqual(report.scores, [120, 0])
   assert.deepEqual(errors, [])

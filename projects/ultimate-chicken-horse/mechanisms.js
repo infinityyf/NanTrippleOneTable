@@ -1,9 +1,9 @@
-import { items, terrain, attachments, dirs, local, cells, rect, overlap, clamp } from './world.js'
+import { items, available, attachments, dirs, local, cells, rect, overlap, clamp } from './world.js'
 
 export const triangle = (t) => 1 - Math.abs(1 - (t % 2))
 const tau = Math.PI * 2
 export function compile(map, blocks, damage = {}) {
-  const list = [...terrain(map), ...blocks].filter((b) => !(damage[b.id] >= 3))
+  const list = available(map, blocks, damage)
   const links = list.some((b) => items[b.k]?.attach) ? (attachments(list) ?? {}) : {},
     weight = {}
   for (const b of list)

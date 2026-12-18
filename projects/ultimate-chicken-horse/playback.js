@@ -67,6 +67,7 @@ export class Playback {
       h.push({ s, time, at })
       if (h.length > 10) h.shift()
     }
+    this.seat = seat
     const me = s.players.find((p) => p.seat === seat)
     if (!me || me.finish || me.out) {
       this.local = this.drawn = this.sim = null
@@ -148,7 +149,10 @@ export class Playback {
     const server = at - this.offset
     const buffer = clamp(54 + this.jitter * 1.35, 54, 125)
     this.remoteClock = Math.min(newest.time + 65, slew(this.remoteClock, server - buffer, dt))
-    this.clock = Math.min(newest.time + 220, slew(this.clock, server + this.latency, dt))
+    // Include both the input transit time and a missed snapshot. Never
+    // advance more than the host's 18-tick held-key timeout.
+    const horizon = clamp(this.latency + 170, 220, 300)
+    this.clock = Math.min(newest.time + horizon, slew(this.clock, server + this.latency, dt))
     const ahead = Math.max(0, this.clock - newest.time)
     const ticks = ahead / ms
     const extra = ticks - Math.min(ticks, s.slow) * 0.5 + (s.slow % 2) * 0.5
@@ -170,6 +174,7 @@ export class Playback {
     const u = clamp((this.remoteClock - a.time) / Math.max(1, b.time - a.time), 0, 1)
     const extraSeconds = Math.max(0, this.remoteClock - b.time) / (b.s.slow ? 2000 : 1000)
     return s.players.map((q, index) => {
+      if (this.seat === q.seat && (q.finish || q.out)) return q
       if (this.local?.seat === q.seat) return { ...q, ...this.predict(s, level, at, mask, dt, ahead) }
       const from = a.s.players[index],
         to = b.s.players[index]

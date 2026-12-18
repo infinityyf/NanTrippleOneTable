@@ -258,9 +258,10 @@ function onView(view) {
   }
   if (s.phase === 'build' && p && v.canAct && !p.placed && (!ghost || me?.pick !== p.pick)) {
     ghost = suggestion({ ...s, nextId: 99 }, p, s.box[p.pick])
-    error = invalid(s.map, s.blocks, ghost)
+    error = invalid(s.map, s.blocks, ghost, s.damage)
   }
-  if (ghost && s.phase === 'build' && old?.blocks !== s.blocks) error = invalid(s.map, s.blocks, ghost)
+  if (ghost && s.phase === 'build' && old?.blocks !== s.blocks)
+    error = invalid(s.map, s.blocks, ghost, s.damage)
   if (p?.reason && me?.reason !== p.reason) toast(p.reason)
   if (!changed && p && me) {
     if (p.placed && !me.placed) play('place')
@@ -317,7 +318,7 @@ function move(dx, dy) {
   if (!ghost) return
   ghost.x = clamp(ghost.x + dx, 0, 36 - ghost.w)
   ghost.y = clamp(ghost.y + dy, 1, 20 - ghost.h)
-  error = invalid(s.map, s.blocks, ghost)
+  error = invalid(s.map, s.blocks, ghost, s.damage)
 }
 function pointer(e) {
   if (!ghost || !can || p.placed || s.phase !== 'build') return

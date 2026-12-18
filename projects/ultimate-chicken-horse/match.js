@@ -1,4 +1,15 @@
-import { items, kinds, block, maps, place, invalid, available, rect, overlap } from './world.js'
+import {
+  items,
+  kinds,
+  block,
+  maps,
+  place,
+  invalid,
+  available,
+  pruneAttachments,
+  rect,
+  overlap,
+} from './world.js'
 import { spawn, stepPlayer, kill, RUN, RIGHT, LEFT, JUMP } from './physics.js'
 import { compile, scene, projectiles } from './mechanisms.js'
 
@@ -211,15 +222,15 @@ export function suggestion(s, p, k) {
     return block(k, Math.max(0, Math.min(36 - def.w, b.x - 1)), Math.max(1, b.y - 1), 0, p.seat, s.nextId)
   }
   if (def.attach) {
-    for (const c of available(s.map, s.blocks).reverse()) {
+    for (const c of available(s.map, s.blocks, s.damage).reverse()) {
       const b = block(k, c.x, c.y - 1, 0, p.seat, s.nextId)
-      if (!invalid(s.map, s.blocks, b)) return b
+      if (!invalid(s.map, s.blocks, b, s.damage)) return b
     }
   }
   for (let d = 0; d <= 6; d++) {
     for (const [cx, cy] of plans) {
       const b = block(k, cx - Math.floor(def.w / 2), cy - (def.solid ? 0 : 2) - d, 0, p.seat, s.nextId)
-      if (!invalid(s.map, s.blocks, b)) return b
+      if (!invalid(s.map, s.blocks, b, s.damage)) return b
     }
   }
   return block(k, 16, 8, 0, p.seat, s.nextId)
@@ -231,7 +242,7 @@ function autoBuild(s, p) {
     b.x = 7 + random(s, 20)
     b.y = 5 + random(s, 9)
   }
-  if (invalid(s.map, s.blocks, b)) Object.assign(b, suggestion(s, p, k))
+  if (invalid(s.map, s.blocks, b, s.damage)) Object.assign(b, suggestion(s, p, k))
   if (!place(s, b)) s.nextId++
   p.placed = true
 }
@@ -312,6 +323,7 @@ export function score(s) {
       !(s.fx[b.id] && ['jetpack', 'slowatch'].includes(b.k)) &&
       !(s.damage[b.id] >= 3),
   )
+  pruneAttachments(s)
   const max = Math.max(...s.players.map((p) => p.score))
   const contenders = s.players.filter((p) =>
     max >= 100 * s.target ? p.score >= 100 * s.target : p.score === max,
@@ -336,6 +348,7 @@ function runStep(s, level) {
   s.time++
   s.world = scene(level, s.time, s.fx, s.damage, s.shots)
   projectiles(s, s.world)
+  let broken = false
   for (const [i, p] of s.players.entries()) {
     if (p.bot) {
       p.keys = botKeys(s, p, i)
@@ -350,12 +363,17 @@ function runStep(s, level) {
         p.out = true
     } else if (s.tick - p.last > 18) p.keys = 0
     stepPlayer(p, s)
-    if (p.landed) s.damage[p.landed] = (s.damage[p.landed] || 0) + 1
+    if (p.landed) {
+      const damage = (s.damage[p.landed] || 0) + 1
+      s.damage[p.landed] = damage
+      if (damage === 3) broken = true
+    }
     if (s.sudden && p.dead) {
       spawn(p, s.map)
       p.extra = s.jumps
     }
   }
+  if (broken) pruneAttachments(s)
   if (s.bees.length)
     s.bees = s.bees.filter((bee) => {
       const p = s.players.find((q) => q.seat === bee[2])
@@ -484,7 +502,9 @@ export function advance(s, now, inputs = []) {
       level = layout(s)
       s.previous = scene(level, s.time, s.fx, s.damage, s.shots)
     }
+    const blocks = s.blocks
     tick(s, level)
+    if (blocks !== s.blocks) level = null
   }
   apply(now)
   delete s.previous

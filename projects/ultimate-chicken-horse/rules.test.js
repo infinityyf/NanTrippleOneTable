@@ -368,7 +368,7 @@ test('已过期的控制样本不会污染下个回合，暂停的时钟不额�
 test('高刷新率与缺包情况下的匀速回放没有停步、回跳或超速追帧', () => {
   for (const hz of [60, 120, 144])
     for (const jitter of [false, true]) {
-      for (const record of measure(hz, jitter)) {
+      for (const record of [...measure(hz, jitter), ...measure(hz, jitter, 140)]) {
         assert.equal(record.back + record.pauses, 0)
         assert.ok(record.p95ErrorPct < 10 && record.maxErrorPct < 15)
       }
@@ -409,6 +409,9 @@ test('重新进入竞速或失去控制时清掉旧输入与预测，长时间�
   replay.sample(a, level, RIGHT, 1500)
   assert.equal(time, replay.renderState.time)
   assert.ok(time <= 14)
+  replay.latency = 150
+  replay.sample(a, level, RIGHT, 1600)
+  assert.ok(replay.renderState.time <= 18)
   replay.receive(a, null, 1510)
   assert.equal(replay.local, null)
   assert.equal(replay.pending.length, 0)
@@ -427,4 +430,28 @@ test('跨局布局缓存按地图、破损和完整方块区分', () => {
   assert.ok(blocked.players[0].x < 6)
   assert.ok(clear.players[0].x > 6)
   assert.equal(broken.players[0].x, clear.players[0].x)
+})
+
+test('崩塌之桥被踩碎的地形允许重建且不能支撑冰面或蜂蜜', () => {
+  const s = race()
+  s.map = 5
+  const tile = block('crumbling_block', 10, 9, 0, 1, 2)
+  const ice = block('ice', 10, 8, 0, 1, 3),
+    honey = block('honey_glue', 10, 8, 0, 1, 4)
+  assert.equal(place(s, honey), '')
+  assert.ok(invalid(5, [], tile, {}))
+  s.damage[110] = 2
+  Object.assign(s.players[0], { x: 10.5, y: 8.99, vy: 1, ground: 0 })
+  advance(s, s.now + 50)
+  assert.equal(s.damage[110], 3)
+  assert.equal(s.blocks.length, 0)
+  assert.ok(invalid(5, [], honey, s.damage))
+  assert.ok(invalid(5, [], ice, s.damage))
+  const view = unpack(pack(s))
+  assert.equal(invalid(view.map, view.blocks, tile, view.damage), '')
+  assert.ok(place(s, ice))
+  assert.equal(place(s, tile), '')
+  assert.equal(place(s, honey), '')
+  assert.equal(place(s, block('mini_bomb', 10, 9, 0, 1, 5)), '')
+  assert.deepEqual(s.blocks, [])
 })
