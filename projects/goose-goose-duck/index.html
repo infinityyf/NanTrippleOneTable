@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>鹅鸭杀</title>
+    <link rel="stylesheet" href="./game.css" />
+  </head>
+  <body>
+    <main id="app">
+      <nav>
+        <button id="back">‹　返回房间</button><b id="title">鹅鸭杀</b><span class="spacer"></span
+        ><button id="guide">玩法图鉴</button><button id="voice">语音</button><button id="chat">交流</button>
+      </nav>
+      <div id="switches"></div>
+      <section id="page"><div class="wait">正在连接房间…</div></section>
+      <section id="world" hidden>
+        <canvas id="scene"></canvas>
+        <div id="hud"></div>
+        <div id="objective"></div>
+        <div id="center"></div>
+        <div id="tools"></div>
+        <div id="stick"><i></i></div>
+        <div id="actions"></div>
+      </section>
+    </main>
+    <aside id="messages" hidden>
+      <div><b>局内交流</b><button id="fold">收起</button></div>
+      <article></article>
+      <footer>
+        <input type="text" maxlength="100" placeholder="输入消息" autocomplete="off" /><button id="send">
+          发送
+        </button>
+      </footer>
+    </aside>
+    <dialog>
+      <header><b></b><button id="close">关闭 ×</button></header>
+      <article></article>
+    </dialog>
+    <div id="toast" role="status"></div>
+    <script type="module" src="./client.js"></script>
+  </body>
+</html>

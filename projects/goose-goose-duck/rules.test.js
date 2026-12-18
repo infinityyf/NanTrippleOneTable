@@ -1,0 +1,809 @@
+import { stepClear, inHazard } from './navigation.js'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { build } from 'esbuild'
+import driver, { frame } from './rules.js'
+import { run } from './runtime.js'
+import { defaults, roles, eligible, modes, factions, colors, monsters, danger } from './catalog.js'
+import { maps, distance, route, pos, floor, sight, nearest } from './maps.js'
+import { launch, place, live, spawn } from './setup.js'
+import { project, chat, gain, voice } from './view.js'
+import { check, kill, meeting, tally, resume, guess } from './resolution.js'
+import { actions, convert, vision } from './abilities.js'
+import { trigger, solve, night, tickMap, at } from './events.js'
+const round = (map = 4, rs = ['duck', 'goose', 'goose', 'goose', 'goose', 'goose']) => {
+  const s = driver.setup({ seats: rs.map((_, i) => i + 1) })
+  s.map = map
+  s.mode = map === 9 ? 'corruption' : 'plus'
+  s.last = 0
+  for (let [i, r] of rs.entries()) Object.assign(s.ps[i], { role: r, team: factions[r] })
+  launch(s)
+  for (const p of s.ps) {
+    p.cd = 0
+    place(p, maps[map].nodes[0])
+  }
+  return s
+}
+function wait(s, ms = 0, ...commands) {
+  return frame(s, {
+    now: (s.last || 0) + ms,
+    inputs: commands.map(([seat, action]) => ({ seat, action, received: (s.last || 0) + ms })),
+  })
+}
+const use = (s, p, key) => {
+  const o = actions(s, p).find((a) => a.key.startsWith(key) && !a.wait)
+  assert.ok(
+    o,
+    'missing ' +
+      key +
+      ' for ' +
+      p.role +
+      ' ' +
+      actions(s, p)
+        .map((a) => a.key)
+        .join(','),
+  )
+  o.run()
+}
+function finish(s, p) {
+  const a = p.puzzle
+  assert.ok(a)
+  if (a.kind === 5) {
+    for (const k of [1, 2, 3, 4])
+      a.tiles.forEach((v, i) => {
+        if (v === k) solve(s, p, i + 1)
+      })
+  } else for (const n of a.sequence) solve(s, p, n)
+  assert.ok(!p.puzzle)
+}
+const start = (n, mode = 'plus', map = 4, extra = {}) => {
+  const seats = Array.from({ length: n }, (_, i) => i + 1)
+  const s = driver.setup({ seats })
+  driver.reduce(s, {
+    seat: 1,
+    hostSeat: 1,
+    action: { type: 'start', config: { ...defaults(n), mode, map, ...extra } },
+  })
+  return s
+}
+test('主机权限由宿主每次传入，拒绝越权、缺席房主、未知字段和跳号空席', () => {
+  const seats = [2, 4, 5, 9],
+    s = driver.setup({ seats })
+  const action = { type: 'start', config: defaults(4) }
+  for (const hostSeat of [undefined, null, 4])
+    assert.ok(run(driver, { op: 'act', state: s, seats, seat: 2, hostSeat, action }).error)
+  const next = run(driver, { op: 'act', state: s, seats, seat: 2, hostSeat: 2, action })
+  assert.ok(next.out.running)
+  assert.equal(next.views.length, 5)
+  assert.ok(!driver.action.safeParse({ ...action, seat: 2 }).success)
+  assert.ok(!driver.action.safeParse({ type: 'move', x: 100, y: 0 }).success)
+  assert.throws(() => start(4, 'draft'))
+  assert.throws(() => start(6, 'corruption', 5))
+  assert.throws(() => start(8, 'plus', 9))
+  assert.throws(() => start(8, 'hoot', 3))
+})
+test('十二张地图和下水道共 215 个节点，逐点行走、跨区、切层', () => {
+  let total = 0
+  for (const m of Object.values(maps)) {
+    for (const node of m.nodes) {
+      const s = round(m.id === 13 ? 10 : m.id, ['duck', 'mimic', 'goose', 'adventurer', 'goose'])
+      const start = m.id === 3 && node.i >= 11 && node.i <= 14 ? 11 : 0
+      const p = s.ps[1]
+      place(p, m.nodes[start])
+      if (!start && m.id !== 13) spawn(s, p, 1)
+      assert.ok(route(m, start, node.i).length)
+      wait(s, 0, [p.id, { type: 'walk', i: node.i }])
+      for (let i = 0; i < 200 && p.path.length; i++) {
+        s.cycle = 0
+        wait(s, 100)
+      }
+      assert.ok(distance(p, node) < 10, m.name + ' ' + node.title + ' ' + p.x + ' ' + p.y)
+      total++
+    }
+  }
+  assert.equal(total, 215)
+  const s = round(3),
+    p = s.ps[1]
+  use(s, p, 'trip传送')
+  assert.equal(distance(p, maps[3].nodes[11]), 0)
+  use(s, p, 'trip传送')
+  assert.equal(distance(p, maps[3].nodes[0]), 0)
+  const t = round(10)
+  use(t, t.ps[1], 'ladder')
+  assert.equal(t.ps[1].z, 1)
+  use(t, t.ps[1], 'ladder')
+  assert.equal(t.ps[1].z, 0)
+})
+test('82 个职业及模式角色可投影，图标和所有地图存在，地图禁用生效', () => {
+  assert.equal(Object.keys(factions).length, 82)
+  for (const id of Object.keys(roles)) assert.ok(existsSync('resources/play/roles/' + id + '.png'), id)
+  for (const col of colors) assert.ok(existsSync('resources/play/colors/' + col + '.png'))
+  for (let i = 1; i <= 13; i++)
+    assert.ok(existsSync('resources/detail/maps/' + i + (i >= 4 && i <= 9 ? '.png' : '.webp')))
+  for (const [map, blocked] of [
+    [3, 'birdwatcher sniper'],
+    [6, 'morphling cannibal sniper'],
+    [7, 'mimic morphling'],
+    [12, 'vulture'],
+    [2, 'lost_duckling'],
+  ])
+    for (const id of blocked.split(' ')) assert.ok(!eligible(map, 'plus').includes(id))
+  for (const r of Object.keys(factions).slice(0, 78)) {
+    const map = Object.values(maps).find(
+      (m) => m.id <= 12 && eligible(m.id, m.id === 9 ? 'corruption' : 'plus').includes(r),
+    ).id
+    const mate = { dueling_dodos: 'dueling_dodos', carrier: 'parasite', parasite: 'carrier' }[r] || 'goose'
+    const s = round(map, [r, mate, 'goose', 'duck', 'goose', 'goose', 'goose', 'goose'])
+    assert.equal(driver.view.parse(project(s, 1)).self.role, r)
+    assert.equal(project(s, null).self, undefined)
+    assert.doesNotThrow(() => wait(s, 80))
+  }
+})
+test('最少及最多席位进入所有模式，轮抽顺序私密，超时自动代选，可从序列化局面恢复', () => {
+  for (const [mode, def] of Object.entries(modes))
+    for (const n of [def[2] || 4, 12]) {
+      let s = start(n, mode, mode === 'corruption' ? 9 : 4)
+      if (mode === 'draft') {
+        const view = project(s, null)
+        assert.deepEqual(view.options, [])
+        assert.equal(view.order, undefined)
+        assert.equal(s.ps.filter((p) => project(s, p.id).options.length).length, 1)
+        assert.equal(s.options.length, 3)
+        wait(s, 0)
+        for (let i = 0; i < n; i++) wait(s, 15000)
+        assert.equal(s.taken.length, n)
+      }
+      assert.equal(s.phase, 'roam')
+      wait(s, 50)
+      const copy = JSON.parse(JSON.stringify(s))
+      for (const seat of [null, ...s.ps.map((p) => p.id)])
+        assert.deepEqual(project(copy, seat), project(s, seat))
+      assert.ok(Buffer.byteLength(JSON.stringify(s)) < 512 * 1024)
+    }
+})
+test('成对职业配套出现，禁用项不再抽出，保镖与雇佣杀手同目标', () => {
+  const keep = ['carrier', 'parasite', 'goose', 'sheriff', 'detective', 'engineer', 'dueling_dodos']
+  const s = start(8, 'plus', 4, {
+    neutrals: 2,
+    ducks: 2,
+    ban: eligible(4, 'plus').filter((r) => !keep.includes(r)),
+  })
+  assert.equal(s.ps.filter((p) => p.rival).length, 2)
+  assert.equal(s.ps.filter((p) => p.link).length, 2)
+  const t = round(4, ['bodyguard', 'hitman', 'goose', 'goose', 'goose'])
+  assert.equal(t.ps[0].mark, t.ps[1].mark)
+  kill(
+    s,
+    s.ps.find((q) => q.link),
+  )
+  assert.equal(live(s).filter((p) => p.link).length, 0)
+})
+test('所有破坏需要逐项小游戏解锁，死鸭也能解锁与触发，非法跨图动作无效', () => {
+  for (const m of Object.values(maps).slice(0, 12))
+    for (const [name, i] of Object.entries(m.unlock)) {
+      const s = round(m.id, ['duck', 'duck', 'goose', 'goose', 'goose', 'goose', 'goose']),
+        p = s.ps[0]
+      kill(s, p)
+      s.next = 0
+      p.corrupt = 6
+      wait(s, 0, [p.id, { type: 'use', key: 'sab' + name }])
+      assert.equal(s.event, undefined)
+      place(p, m.nodes[i])
+      use(s, p, 'unlock' + i + name)
+      finish(s, p)
+      use(s, p, 'sab' + name)
+      assert.equal(s.event.name, name)
+      assert.equal(s.event.critical, danger.includes(name))
+      if (m.id === 10) assert.ok(!s.event.critical)
+      if (s.event.critical) {
+        wait(s, 60001)
+        assert.equal(s.phase, 'end')
+        assert.ok(s.winners.includes(p.id))
+      }
+    }
+})
+test('致命与半致命期间禁铃，遗体报警优先，持续停电跨会议保留', () => {
+  for (const [map, ev] of [
+    [4, '纵火'],
+    [7, '牺牲铃'],
+    [3, '穿梭机故障'],
+    [11, '关灯'],
+    [4, '关灯'],
+  ]) {
+    const s = round(map),
+      [a, b, c] = s.ps
+    s.bell = 0
+    trigger(s, ev, maps[map].hazards[ev], a)
+    kill(s, c, a)
+    assert.equal(
+      actions(s, b).some((o) => o.key === 'bell'),
+      ev === '关灯',
+    )
+    use(s, b, 'report')
+    assert.equal(s.phase, 'talk')
+    assert.equal(!!s.event, ev === '关灯')
+    resume(s)
+    assert.equal(s.bodies.length, 0)
+    assert.ok(b.cd > s.t)
+  }
+})
+test('加拿大鹅延迟 1 秒；专业杀手、爆炸、环境除外，专业杀手遗体自动报告', () => {
+  const s = round(4, ['duck', 'canadian', 'goose', 'goose', 'goose'])
+  kill(s, s.ps[1], s.ps[0])
+  wait(s, 999)
+  assert.equal(s.phase, 'roam')
+  wait(s, 1)
+  assert.equal(s.phase, 'talk')
+  for (const cause of ['环境', '爆炸']) {
+    const a = round(4, ['duck', 'canadian', 'goose', 'goose'])
+    kill(a, a.ps[1], a.ps[0], cause)
+    assert.ok(!a.auto)
+  }
+  const a = round(4, ['professional', 'canadian', 'goose', 'goose'])
+  kill(a, a.ps[1], a.ps[0])
+  assert.ok(!a.auto)
+  assert.deepEqual(project(a, 3).field.bodies, [])
+  wait(a, 50)
+  assert.equal(a.phase, 'talk')
+})
+test('警长误杀殉职，正义使者一次，保镖挡刀，肉汁有伴免疫，冒险家免环境', () => {
+  const s = round(4, ['sheriff', 'goose', 'duck', 'vigilante', 'goose'])
+  use(s, s.ps[0], 'attack')
+  assert.equal(live(s).length, 3)
+  use(s, s.ps[3], 'attack')
+  assert.equal(s.ps[3].shots, 0)
+  const t = round(4, ['duck', 'bodyguard', 'goose', 'gravy', 'adventurer'])
+  const [d, g, q, r, a] = t.ps
+  g.mark = q.id
+  g.x += 15
+  q.x += 31
+  kill(t, q, d)
+  assert.ok(g.dead && !q.dead)
+  assert.equal(kill(t, r, d), false)
+  assert.equal(kill(t, a, null, '环境'), false)
+})
+test('语音与文字按距离、死亡、吞食、会议禁言路由；旁观无私密字段', () => {
+  const s = round(4, ['pelican', 'goose', 'goose', 'duck', 'goose', 'goose'])
+  const [pel, b, c, d, e, f] = s.ps
+  place(f, maps[4].nodes[1])
+  assert.ok(gain(s, b, c) > 0)
+  assert.equal(gain(s, b, f), 0)
+  use(s, pel, 'attack')
+  assert.equal(b.stomach, pel.id)
+  assert.equal(gain(s, b, pel), 100)
+  assert.equal(gain(s, b, c), 0)
+  chat(s, b, '腹中')
+  assert.equal(pel.chat.length, 1)
+  assert.equal(c.chat.length, 0)
+  kill(s, pel, d)
+  assert.equal(b.stomach, 0)
+  assert.equal(gain(s, pel, d), 0)
+  kill(s, c, d)
+  assert.equal(gain(s, pel, c), 100)
+  e.muted = true
+  meeting(s, d, '紧急会议')
+  assert.equal(voice(s, [1, 2, 3, 4, 5, 6]).rows[4], null)
+  chat(s, e, '禁言')
+  assert.equal(d.chat.length, 0)
+  assert.equal(gain(s, d, f), 100)
+  assert.ok(!JSON.stringify(project(s, null)).includes('腹中'))
+  const q = round(4, ['pelican', 'goose', 'goose', 'duck', 'goose'])
+  use(q, q.ps[0], 'attack')
+  meeting(q, q.ps[3], '开会')
+  assert.ok(q.ps[1].dead)
+})
+test('跳过、政治家平票、单票间谍、告密关押、刺客及大祭司', () => {
+  const s = round(1, ['spy', 'snitch', 'politician', 'goose', 'falcon', 'pelican', 'goose', 'goose'])
+  meeting(s, s.ps[0], '开会')
+  s.phase = 'vote'
+  wait(s, 0, [5, { type: 'vote', id: 2 }], [6, { type: 'vote', id: 2 }])
+  assert.equal(s.ps[4].ballot, null)
+  assert.equal(s.ps[5].ballot, null)
+  s.ps.forEach((p, i) => (p.ballot = [5, 4, 2, 3, 0, 0, 2, 3][i]))
+  tally(s)
+  assert.ok(!s.ps[2].dead)
+  assert.ok(s.ps[3].jailed)
+  assert.match(s.ps[0].note, /猎鹰/)
+  const a = round(9, ['high_priest', 'goose', 'goose', 'goose'])
+  meeting(a, a.ps[0], '开会')
+  a.phase = 'vote'
+  a.ps[0].corrupt = 6
+  guess(a, a.ps[0], 2, 'sheriff')
+  assert.ok(!a.ps[0].dead)
+  assert.equal(a.ps[0].corrupt, 0)
+  const b = round(4, ['assassin', 'goose', 'goose', 'goose'])
+  meeting(b, b.ps[0], '开会')
+  b.phase = 'vote'
+  guess(b, b.ps[0], 2, 'goose')
+  assert.ok(b.ps[1].dead)
+  b.t += 500
+  guess(b, b.ps[0], 3, 'sheriff')
+  assert.ok(b.ps[0].dead)
+})
+test('中立即时、鹅任务、鸭破坏、最后三人按优先级结算', () => {
+  const s = round(4, ['duck', 'pigeon', 'goose', 'goose'])
+  s.ps[1].infected = [1, 3, 4]
+  s.progress = s.total
+  check(s)
+  assert.deepEqual(s.winners, [2])
+  const q = round(4, ['duck', 'dodo_bird', 'goose', 'goose'])
+  meeting(q, q.ps[0], '开会')
+  q.ps.forEach((p) => (p.ballot = 2))
+  tally(q)
+  assert.deepEqual(q.winners, [2])
+  for (const done of [true, false]) {
+    const t = round(4, ['duck', 'falcon', 'goose', 'goose'])
+    kill(t, t.ps[2])
+    check(t)
+    assert.ok(t.finale)
+    trigger(t, '纵火', 1, t.ps[0])
+    t.t = t.event.end
+    if (done) t.progress = t.total
+    check(t)
+    assert.deepEqual(t.winners, done ? [3, 4] : [1])
+  }
+  const a = round(4, ['duck', 'falcon', 'goose', 'goose'])
+  kill(a, a.ps[2])
+  kill(a, a.ps[3])
+  check(a)
+  assert.equal(a.phase, 'roam')
+  wait(a, 45001)
+  assert.deepEqual(a.winners, [2])
+})
+test('幽灵鹅任务、错误输入不生效、六种小游戏服务端完成', () => {
+  const s = round(),
+    p = s.ps[1]
+  kill(s, p)
+  for (let i = 1; i <= 6; i++) {
+    p.jobs = [i]
+    place(p, maps[4].nodes[i])
+    use(s, p, 'job')
+    if (![2, 5].includes(p.puzzle.kind)) {
+      solve(s, p, p.puzzle.sequence[0] === 9 ? 8 : 9)
+      assert.equal(p.puzzle.step, 0)
+    }
+    finish(s, p)
+    assert.equal(s.progress, i)
+  }
+  const before = pos(p)
+  wait(s, 0, [2, { type: 'move', x: 999, y: 0 }], [2, { type: 'use', key: 'attack1' }])
+  wait(s, 100)
+  assert.deepEqual(pos(p), before)
+  wait(s, 0, [2, { type: 'move', x: 1, y: 0 }])
+  wait(s, 500)
+  const stopped = pos(p)
+  wait(s, 500)
+  assert.deepEqual(pos(p), stopped)
+})
+test('血港夜晚 20 秒匿名禁铃；圣徒免疫，腐化猎手拾取充能', () => {
+  const s = round(9, ['high_priest', 'saint', 'demon_hunter', 'goose', 'goose', 'goose'])
+  s.bell = 0
+  s.cycle = 60000
+  assert.ok(night(s))
+  assert.ok(
+    project(s, 2)
+      .field.units.filter((q) => !q.me)
+      .every((q) => q.id === 0 && q.color === 'demon'),
+  )
+  assert.ok(project(s, 1).field.units.every((q) => q.id))
+  assert.ok(!actions(s, s.ps[1]).some((a) => a.key === 'bell'))
+  s.cycle += 20000
+  s.ps[1].corrupt = 3
+  s.ps[3].corrupt = 3
+  assert.ok(actions(s, s.ps[1]).some((a) => a.key === 'bell'))
+  assert.ok(!actions(s, s.ps[3]).some((a) => a.key === 'bell'))
+  place(s.ps[2], maps[9].nodes[3])
+  s.tokens = [pos(s.ps[2])]
+  wait(s, 10)
+  assert.equal(s.ps[2].shots, 1)
+})
+test('猎鹅减时、霸王餐起手、万圣节转化、小队和猫头鹰目标', () => {
+  const s = round()
+  s.mode = 'hunt'
+  s.limit = 180000
+  for (const p of [s.ps[1], s.ps[2]]) {
+    if (p.id === 3) kill(s, p)
+    const i = p.jobs[0]
+    place(p, maps[4].nodes[i])
+    use(s, p, 'job')
+    finish(s, p)
+  }
+  assert.equal(s.limit, 175000)
+  assert.ok(!actions(s, s.ps[0]).some((a) => a.key === 'bell' || a.group === 'sab'))
+  const t = start(8, 'dine')
+  assert.ok(t.ps.filter((p) => p.team === '红队').every((p) => p.cd === 45000))
+  for (const monster of monsters) {
+    const h = start(8, 'trick', 4, { monster })
+    const villager = h.ps.find((p) => p.team === '村民')
+    convert(h, villager)
+    assert.equal(villager.role, 'thrall')
+    kill(
+      h,
+      h.ps.find((p) => p.role === monster),
+    )
+    check(h)
+    assert.equal(h.phase, 'end')
+  }
+  const a = start(8, 'chicken')
+  for (const p of a.ps.slice()) if (p.team !== a.ps[0].team) kill(a, p)
+  check(a)
+  assert.ok(a.winners.includes(1))
+  const o = start(6, 'hoot')
+  o.progress = o.total
+  check(o)
+  assert.equal(o.winners.length, 4)
+})
+test('地图破坏取物、下水道修复、喂古神及嘉年华升级兔子', () => {
+  for (const [id, name] of [
+    [6, '喂古神'],
+    [7, '喂古神'],
+    [8, '纵火'],
+    [10, '断电话'],
+  ]) {
+    const s = round(id),
+      m = maps[id]
+    trigger(s, name, m.hazards[name], s.ps[0])
+    for (let a = 0; a < 3 && s.event; a++) {
+      let p = s.ps[a + 1]
+      if (id !== 10) {
+        place(p, m.nodes[(m.tools.食物 || m.tools.取水)[0]])
+        use(s, p, 'fix')
+      }
+      place(p, maps[id === 10 ? 13 : id].nodes[s.event.node])
+      use(s, p, 'fix')
+      finish(s, p)
+    }
+    assert.equal(s.event, null)
+  }
+  const s = round(11)
+  s.ps[0].tickets = 6
+  trigger(s, '抓兔子', 3, s.ps[0], true)
+  const id = s.event.rabbit
+  assert.ok(id)
+  s.t = s.event.end
+  check(s)
+  assert.deepEqual(s.winners, [1, id])
+})
+test('打包 worker 的流式入口返回可恢复局面、全投影和独立语音矩阵', async () => {
+  const result = await build({
+    entryPoints: ['worker.js'],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    write: false,
+    minify: true,
+  })
+  globalThis.nanInput = { op: 'stream' }
+  try {
+    await import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64'))
+    const seats = [1, 2, 3, 4],
+      line = (state) => globalThis.nanFrame({ op: 'frame', seats, now: 200, inputs: [], state })
+    const s = driver.setup({ seats })
+    assert.deepEqual(line(s).out, {})
+    const active = start(4)
+    const a = line(active)
+    assert.equal(a.views.length, 5)
+    assert.equal(a.voice.rows.length, 4)
+    assert.deepEqual(a.views, line(JSON.parse(JSON.stringify(a.state))).views)
+    assert.ok(Buffer.byteLength(JSON.stringify(a)) < 2 * 1024 * 1024)
+  } finally {
+    delete globalThis.nanInput
+    delete globalThis.nanFrame
+  }
+})
+test('倒计时和残局，恋人、复仇、追踪、炸弹转手、吞食加拿大鹅', () => {
+  const s = round(4, ['duck', 'pelican', 'canadian', 'goose', 'goose', 'goose'])
+  use(s, s.ps[1], 'attack' + s.ps[2].alias)
+  assert.ok(s.ps[2].stomach)
+  wait(s, 1000)
+  assert.equal(s.phase, 'talk')
+  assert.ok(s.ps[2].dead)
+  const t = round(4, ['demolitionist', 'goose', 'canadian', 'goose', 'goose', 'goose'])
+  use(t, t.ps[0], 'attack')
+  const end = t.ps[1].bomb
+  use(t, t.ps[1], 'pass' + t.ps[2].alias)
+  assert.equal(t.ps[2].bomb, end)
+  wait(t, 12001)
+  assert.ok(t.ps[2].dead)
+  assert.ok(!t.auto)
+  const a = round(4, ['duck', 'lover_goose', 'goose', 'goose', 'goose', 'falcon'])
+  for (const p of a.ps) if (!p.love && p.role !== 'falcon') kill(a, p)
+  check(a)
+  assert.equal(a.winners.length, 2)
+  const b = round(4, ['duck', 'avenger', 'goose', 'goose', 'goose'])
+  kill(b, b.ps[3], b.ps[0])
+  assert.ok(actions(b, b.ps[1]).some((a) => a.key.startsWith('attack')))
+  wait(b, 10001)
+  assert.ok(!actions(b, b.ps[1]).some((a) => a.key.startsWith('attack')))
+})
+test('共生和心灵单线私聊不可被附近玩家窃听，死亡撤权', () => {
+  for (const rs of [
+    ['carrier', 'parasite'],
+    ['esper', 'goose'],
+  ]) {
+    const s = round(4, [...rs, 'goose', 'goose', 'goose', 'goose'])
+    const [p, q, o] = s.ps
+    if (p.role === 'esper') {
+      use(s, p, 'attack')
+      use(s, p, 'mind')
+    } else use(s, p, 'private')
+    chat(s, p, '单线')
+    assert.equal(q.chat.length, 1)
+    assert.equal(o.chat.length, 0)
+    assert.equal(gain(s, p, o), 0)
+    kill(s, p)
+    assert.equal(gain(s, p, o), 0)
+  }
+})
+test('延迟动作、错误席位、非法按钮、投票重放及无效输入不改变其他席位', () => {
+  const s = round(),
+    p = s.ps[1]
+  const dest = pos(p)
+  frame(s, {
+    now: 5000,
+    inputs: [
+      null,
+      { received: 0, seat: 2, action: { type: 'move', x: 1, y: 0 } },
+      { received: 5000, seat: 99, action: { type: 'walk', i: 1 } },
+      { seat: 2, received: 5000, action: { type: 'use', key: 'sab纵火' } },
+    ],
+  })
+  assert.deepEqual(pos(p), dest)
+  assert.equal(s.event, undefined)
+  meeting(s, p, '会议')
+  s.phase = 'vote'
+  wait(s, 0, [2, { type: 'vote', id: 1 }], [2, { type: 'vote', id: 3 }])
+  assert.equal(p.ballot, 1)
+  assert.equal(project(s, 3).self.ballot, null)
+  assert.equal(project(s, null).roster[1].ballot, undefined)
+})
+test('地图设施、隐身和特定角色动作在规则侧限制', () => {
+  const s = round(4, ['silencer', 'mime', 'engineer', 'goose', 'goose', 'goose', 'goose'])
+  const q = s.ps[2]
+  place(q, maps[4].nodes[5])
+  place(s.ps[4], q)
+  use(s, q, 'hide')
+  assert.ok(!project(s, 5).field.units.some((u) => u.id === q.id))
+  use(s, s.ps[4], 'flush')
+  assert.equal(distance(q, maps[4].nodes[7]), 0)
+  const a = round(3, ['silencer', 'mime', 'engineer', 'goose', 'goose', 'goose', 'goose'])
+  for (const p of a.ps.slice(0, 3)) place(p, maps[3].nodes[7])
+  assert.deepEqual(
+    a.ps.slice(0, 3).map((p) => actions(a, p).some((k) => k.key === 'vent')),
+    [false, false, true],
+  )
+  const f = round(8)
+  place(f.ps[2], maps[8].nodes[3])
+  for (let i = 0; i < 21; i++) wait(f, 500)
+  assert.equal(distance(f.ps[2], maps[8].nodes[4]), 0)
+  const t = round(10)
+  trigger(t, '感染', 4, t.ps[0])
+  place(t.ps[0], maps[10].nodes[4])
+  use(t, t.ps[0], 'toilet')
+  assert.equal(t.ps[0].z, 1)
+  const b = round(7)
+  trigger(b, '牺牲铃', 4, b.ps[0])
+  wait(b, 35000)
+  assert.equal(b.phase, 'talk')
+  b.ps.forEach((p) => (p.ballot = 0))
+  tally(b)
+  assert.equal(live(b).length, 5)
+  assert.ok(!b.ps[0].dead)
+})
+test('权限与资源分级校验，兼容声明不依赖个人存档', () => {
+  const c = JSON.parse(readFileSync('compatibility.json', 'utf8'))
+  assert.equal(c.saveSchema, 1)
+  assert.deepEqual(c.reads, [1])
+  assert.equal(driver.min, 4)
+  assert.equal(driver.max, 12)
+  assert.equal(JSON.parse(readFileSync('game.json', 'utf8')).id, 'goose-goose-duck')
+})
+test('全部主图及下水道每一对地点互通，保留殖民地跨区隔离，行走路径不切墙或穿家具', () => {
+  let total = 0
+  for (const m of Object.values(maps)) {
+    assert.ok(existsSync('resources/play/scenes/' + m.id + '.png'))
+    assert.ok(m.solids.length > 0)
+    for (const to of m.nodes) {
+      assert.equal(nearest({ map: m.id }, to).i, to.i)
+      assert.ok(floor(m, to, 6), m.name + to.title)
+      for (const from of m.nodes) {
+        if (from === to) continue
+        const path = route(m, from, to.i)
+        if (m.id === 3 && [11, 12, 13, 14].includes(from.i) !== [11, 12, 13, 14].includes(to.i)) {
+          assert.deepEqual(path, [])
+          continue
+        }
+        const key = m.name + ' ' + from.title + ' → ' + to.title
+        assert.ok(path.length, key)
+        let a = from
+        for (const b of path) {
+          assert.ok(stepClear(m, a, b), key)
+          const d = distance(a, b)
+          for (let u = 0; u < d; u += 0.5)
+            assert.ok(floor(m, { x: a.x + ((b.x - a.x) * u) / d, y: a.y + ((b.y - a.y) * u) / d }, 6), key)
+          a = b
+        }
+        assert.equal(distance(a, to), 0, key)
+        total++
+      }
+    }
+  }
+  assert.equal(total, 3374)
+})
+test('十二席均落在地面且出生点各异，桌子挡路但不挡视线，实体墙挡交互', () => {
+  for (let id = 1; id <= 12; id++) {
+    const s = round(id, ['duck', ...Array(11).fill('goose')]),
+      m = maps[id]
+    const seen = new Set()
+    for (const [i, p] of s.ps.entries()) {
+      spawn(s, p, i)
+      assert.ok(floor(m, p, 6) && route(m, p, 0).length, m.name)
+      seen.add(p.x + ',' + p.y)
+    }
+    assert.equal(seen.size, 12, m.name)
+  }
+  const s = round(),
+    p = s.ps[1],
+    m = maps[4]
+  place(p, { x: 658, y: 512, z: 0 })
+  assert.ok(sight(m, p, m.nodes[0]))
+  assert.equal(stepClear(m, p, m.nodes[0]), false)
+  wait(s, 0, [2, { type: 'move', x: 0, y: -1 }])
+  wait(s, 350)
+  assert.ok(p.y > 496 && floor(m, p, 6))
+  const below = { x: 658, y: 540, z: 0 }
+  assert.ok(floor(m, below, 6))
+  assert.ok(distance(below, p) < 49 && !sight(m, p, below))
+  const wall = { x: 974, y: 210, z: 0 }
+  assert.ok(floor(m, wall, 6) && distance(wall, m.nodes[5]) < 49)
+  assert.equal(at(s, wall, 5), false)
+  assert.ok(!floor(m, { x: 660, y: 470 }, 0))
+  assert.ok(!floor(m, { x: 540, y: 300 }, 0) && !floor(m, { x: 1090, y: 345 }, 0))
+})
+test('投毒和纵火的解锁与修复地点独立，先排水再注水，修复后解除禁铃', () => {
+  const s = round(),
+    [duck, p] = s.ps,
+    m = maps[4]
+  s.next = 0
+  s.bell = 0
+  place(duck, m.nodes[16])
+  use(s, duck, 'unlock16投毒')
+  finish(s, duck)
+  use(s, duck, 'sab投毒')
+  assert.equal(s.event.node, 21)
+  assert.equal(s.event.end - s.t, 60000)
+  assert.ok(!actions(s, p).some((a) => a.key === 'bell'))
+  place(p, m.nodes[21])
+  use(s, p, 'fix21')
+  assert.equal(p.puzzle.kind, 7)
+  solve(s, p, 1)
+  assert.equal(p.puzzle.step, 0)
+  solve(s, p, 2)
+  assert.ok(s.event)
+  solve(s, p, 1)
+  assert.equal(s.event, null)
+  place(p, m.nodes[0])
+  assert.ok(actions(s, p).some((a) => a.key === 'bell'))
+  place(duck, m.nodes[15])
+  use(s, duck, 'unlock15纵火')
+  finish(s, duck)
+  s.next = 0
+  use(s, duck, 'sab纵火')
+  assert.equal(s.event.node, 1)
+  place(p, m.nodes[1])
+  use(s, p, 'fix1')
+  assert.equal(p.puzzle.key, '灭火')
+  finish(s, p)
+  assert.equal(s.event, null)
+})
+test('断桥与吊灯在警告结束才会伤人、封路，到次轮解除，冒险家免伤', () => {
+  for (const [map, name] of [
+    [4, '吊灯'],
+    [6, '南桥坍塌'],
+    [6, '中桥坍塌'],
+    [6, '西桥坍塌'],
+  ]) {
+    const s = round(map, ['duck', 'goose', 'adventurer', 'goose', 'goose', 'goose'])
+    const m = maps[map],
+      i = m.hazards[name],
+      q = m.nodes[i]
+    assert.ok(inHazard(m, i, q))
+    place(s.ps[1], q)
+    place(s.ps[2], q)
+    trigger(s, name, i, s.ps[0])
+    s.t = s.event.end - 1
+    tickMap(s, 1)
+    assert.ok(!s.ps[1].dead)
+    s.t++
+    tickMap(s, 1)
+    assert.ok(s.ps[1].dead && !s.ps[2].dead)
+    assert.deepEqual(s.blocked, [i])
+    assert.equal(route(m, 0, i, s.blocked).length, 0)
+    meeting(s, s.ps[3], '紧急会议')
+    resume(s)
+    assert.equal(s.blocked.length, 0)
+  }
+})
+test('巨兽预警指向目标楼，苍鹰靠热线充能，地陷附近遗体不会残留', () => {
+  const s = round(12, ['duck', 'goose', 'hawk', 'goose', 'goose', 'goose']),
+    m = maps[12]
+  s.cycle = 7090
+  tickMap(s, 20)
+  assert.equal(s.warning.i, 10)
+  assert.equal(s.ray, null)
+  const [duck, goose, hawk, victim] = s.ps
+  place(goose, m.nodes[10])
+  place(hawk, m.nodes[10])
+  s.cycle = 12499
+  const before = vision(s, hawk)
+  wait(s, 100)
+  assert.ok(s.ray && goose.dead && !hawk.dead && vision(s, hawk) > before)
+  assert.equal(s.bodies.length, 0)
+  place(victim, m.nodes[7])
+  kill(s, victim, duck)
+  assert.equal(s.bodies.length, 0)
+})
+test('声音快捷操作只改变自己的发话或收听权限，不会删除聊天内容', () => {
+  const s = round(),
+    seats = [1, 2, 3, 4, 5, 6]
+  wait(
+    s,
+    50,
+    [1, { type: 'sound', channel: 'mic', off: true }],
+    [2, { type: 'sound', channel: 'phones', off: true }],
+  )
+  const mix = voice(s, seats).rows
+  assert.equal(mix[0], null)
+  assert.equal(mix[2][1], 0)
+  assert.ok(mix[2][0] > 0)
+  chat(s, s.ps[0], '测试')
+  assert.equal(s.ps[1].chat.at(-1).text, '测试')
+})
+
+test('隔墙靠近隐藏遗体不能自动报警，同侧靠近才开始会议', () => {
+  const s = round(4, ['professional', 'goose', 'goose', 'goose', 'goose', 'goose'])
+  const [duck, victim, observer] = s.ps
+  place(victim, { x: 658, y: 512, z: 0 })
+  place(observer, { x: 658, y: 540, z: 0 })
+  kill(s, victim, duck)
+  wait(s, 120)
+  assert.equal(s.phase, 'roam')
+  place(observer, { x: 672, y: 511, z: 0 })
+  wait(s, 120)
+  assert.equal(s.phase, 'talk')
+})
+test('12席模拟延迟、反向、松键和停包，客户端短预测不穿墙、不改变裁定坐标', async () => {
+  const { lead } = await import('./motion.js')
+  const m = maps[4],
+    s = round(4, ['duck', 'duck', 'duck', ...Array(9).fill('goose')])
+  const p = s.ps[3]
+  place(p, { x: 658, y: 512, z: 0 })
+  const self = project(s, p.id).self
+  const before = { ...self }
+  const intent = { x: 1, y: 0, seen: 100, since: 100 }
+  assert.ok(lead(m, self, intent, 116).x > self.x)
+  assert.ok(lead(m, self, { ...intent, x: -1 }, 160).x < self.x)
+  assert.equal(lead(m, self, null, 160), self)
+  assert.equal(lead(m, self, intent, 290), self)
+  assert.deepEqual(self, before)
+  const byTable = { ...self, y: 505 }
+  const q = lead(m, byTable, { ...intent, x: 0, y: -1 }, 200)
+  assert.ok(floor(m, q, 6) && q.y > 496)
+  const inputs = (x, received) =>
+    s.ps.map((p) => ({ seat: p.id, received, action: { type: 'move', x, y: 0 } }))
+  frame(s, { now: 140, inputs: inputs(1, 0) })
+  frame(s, { now: 200, inputs: inputs(-1, 60) })
+  const right = p.x
+  frame(s, { now: 260, inputs: inputs(0, 120) })
+  assert.ok(p.x < right)
+  const stop = p.x
+  frame(s, { now: 700, inputs: inputs(1, 100) })
+  frame(s, { now: 750, inputs: [] })
+  assert.equal(p.x, stop)
+  frame(s, { now: 800, inputs: inputs(1, 760) })
+  frame(s, { now: 1200, inputs: [] })
+  const idle = p.x
+  frame(s, { now: 1350, inputs: [] })
+  assert.equal(p.x, idle)
+})
