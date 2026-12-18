@@ -1,7 +1,7 @@
 import { icon } from './icons.js'
 import { show, interact } from './board.js'
 import { piece, ready } from './art.js'
-import { legal, color, glyph, sides } from './position.js'
+import { advance, checked, legal, color, glyph, sides } from './position.js'
 import { choose } from './bot.js'
 import { replay } from './match.js'
 import * as sound from './sound.js'
@@ -42,7 +42,7 @@ export function mount(api) {
     hint = null,
     review = null,
     options = [],
-    busy = false,
+    busy = null,
     connected = true,
     noticeTimer,
     dialogType,
@@ -111,10 +111,10 @@ export function mount(api) {
     hint = null
     selected = null
   }
-  function draw(animate = false) {
+  function draw(animate = 0) {
     if (!view) return
-    const pos = review === null ? s : replay(s.history, review)
-    show({ pos, flip, options, selected, hint, animate, canMove: canMove() })
+    const pos = review === null ? busy?.preview ?? s : replay(s.history, review)
+    show({ matchId: view.matchId, pos, flip, options, selected, hint, animate, canMove: canMove() })
   }
   const name = (i) => view.players.find((p) => p.seat === s.seats[i])?.name || sides[i]
   function players() {
@@ -251,7 +251,7 @@ export function mount(api) {
     input.disabled = !active()
     send.disabled = !active() || busy || !input.value.trim()
   }
-  function render(animate = false) {
+  function render(animate = 0) {
     if (!view) return
     players()
     history()
@@ -297,6 +297,10 @@ export function mount(api) {
       if (dialogType === 'promote' || dialogType === 'resign' || fresh) close()
     }
     const switched = !fresh && !local && view.me.seat !== next.me.seat
+    // A snapshot can arrive before the command reply, or skip over our move.
+    // A chat-only update must not roll back a move that is still in flight.
+    if (fresh || switched || !next.canAct || next.status !== 'active' || (moved && busy?.move))
+      busy = null
     view = next
     s = next.data
     if (switched) {
@@ -320,22 +324,37 @@ export function mount(api) {
         if (s.check && !s.result && review === null) notify('将军', 900)
       }
     }
-    render(!fresh && moved && review === null)
+    render(!fresh && moved && review === null ? 235 : 0)
     if (end && !fresh) report()
   }
-  async function submit(action) {
+  async function submit(action, dragged = false) {
     if (!active() || busy) return
     if (action.type !== 'say') clear()
-    busy = true
-    render()
+    const command = { move: action.type === 'move' }
+    if (command.move) {
+      // Only the canvas sees this provisional position. Keep history, turns,
+      // result, sounds and all future decisions on the authoritative view.
+      const pos = advance(s, action)
+      command.preview = { ...pos, check: checked(pos), history: [...s.history, action] }
+    }
+    busy = command
+    render(command.move && !dragged ? 125 : 0)
     try {
       await api.act(action, view)
+      if (busy !== command) return
+      if (command.move && api.refresh) {
+        // Receipt arrived first. Fetch the position without resending the move.
+        const latest = await api.refresh()
+        if (busy === command && latest.matchId === view.matchId) update(latest)
+      }
       if (action.type === 'say' && input.value.trim() === action.text) input.value = ''
     } catch (error) {
-      notify(error.code === 'STALE_WINDOW' ? '局面已更新，请重新操作' : error.message)
+      if (busy === command) notify(error.code === 'STALE_WINDOW' ? '局面已更新，请重新操作' : error.message)
     } finally {
-      busy = false
-      render()
+      if (busy === command) {
+        busy = null
+        render()
+      }
     }
   }
   $('#speak').onsubmit = (e) => {
@@ -425,7 +444,7 @@ export function mount(api) {
       modal('新对局', 'new', [box])
     }
   }
-  function tap(cell) {
+  function tap(cell, dragged = false) {
     if (review !== null) {
       go(s.history.length, false)
       return
@@ -449,7 +468,7 @@ export function mount(api) {
       return
     }
 
-    submit({ type: 'move', ...moves[0] })
+    submit({ type: 'move', ...moves[0] }, dragged)
   }
   interact(tap, sound.prime)
   ready.then(players)
@@ -459,6 +478,7 @@ export function mount(api) {
     online(flag) {
       connected = flag
       if (!flag) {
+        if (busy) busy.preview = null
         clear()
         notify('连接中断，等待重连')
       }
