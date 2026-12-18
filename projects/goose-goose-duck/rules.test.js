@@ -842,3 +842,15 @@ test('鹈鹕按腹外人数进入残局，吞下最后一人立即结算，遇�
   assert.equal(c.finalist, 1)
   assert.deepEqual(wait(c, 45001).scores, [1, 0, 0, 0, 0])
 })
+test('剑士和目标同点时仍斩中目标及近处玩家，范围边界与其他楼层安全', () => {
+  const s = round(4, ['swordsman', 'goose', 'goose', 'goose', 'goose'])
+  const [attacker, target, near, edge, below] = s.ps
+  near.x += 22
+  edge.x += 23
+  below.z = 1
+  assert.equal(distance(attacker, target), 0)
+  use(s, attacker, 'attack' + target.alias)
+  assert.ok(target.dead && near.dead)
+  assert.ok(!attacker.dead && !edge.dead && !below.dead)
+  assert.equal(attacker.cd, s.t + s.kill * 2000)
+})

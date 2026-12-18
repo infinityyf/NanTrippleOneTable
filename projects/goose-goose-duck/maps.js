@@ -130,6 +130,8 @@ export const pos = ({ x, y, z }) => ({ x, y, z })
 export function segment(p, a, b) {
   const dx = b.x - a.x,
     dy = b.y - a.y,
-    k = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)))
+    lengthSquared = dx * dx + dy * dy
+  if (lengthSquared === 0) return Math.hypot(p.x - a.x, p.y - a.y)
+  const k = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSquared))
   return Math.hypot(p.x - a.x - dx * k, p.y - a.y - dy * k)
 }
