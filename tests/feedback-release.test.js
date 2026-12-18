@@ -60,12 +60,17 @@ function fixture(t) {
     merged: false,
     state: 'open',
   }
+  const manifest = { id: 'sample', version: '1.0.1' }
   const run = tracker(
     publicKey,
     async (url) => {
       if (url.endsWith('/pulls/14')) return Response.json(pr)
-      if (url.endsWith('/index.json')) return Response.json(envelope())
-      if (url.endsWith('/games/status')) return Response.json(live())
+      if (url.endsWith('/compare/' + head + '...' + pr.head.sha + '?per_page=1'))
+        return Response.json({ status: 'ahead', merge_base_commit: { sha: head } })
+      if (url.endsWith('/' + merged + '/projects/sample/game.json')) return Response.json(manifest)
+      if (url.endsWith('/index.json'))
+        return Response.json(envelope({ head: pr.head.sha, version: manifest.version }))
+      if (url.endsWith('/games/status')) return Response.json(live({ game: { ...manifest, bundleId } }))
       throw Error('unexpected URL')
     },
     () => time,
@@ -76,6 +81,7 @@ function fixture(t) {
     key,
     pr,
     thread,
+    manifest,
     run,
     bot,
     tick: () => {
@@ -142,6 +148,33 @@ test('fresh conversation, consent check, PR, verified merge, signed online versi
     throw Error('must stop polling')
   })
   assert.equal(await q.take(true), null)
+})
+test('follow-up PR changes use the immutable merged game version and final signed head', async (t) => {
+  const { q, row, key, pr, manifest, thread, run, tick } = fixture(t)
+  await q.sync()
+  const job = await q.take(true)
+  assert(await q.authorize(job.attempt, thread))
+  assert(q.finish(job.attempt, true, null, true, thread, { pr: 14, target: '1.0.1', head }))
+  pr.merged = true
+  pr.merge_commit_sha = merged
+  pr.head.sha = '3'.repeat(40)
+  manifest.id = 'another'
+  await assert.rejects(q.reconcile(run), /release evidence/)
+  assert.equal(q.get(key).release, 'review')
+  tick()
+  manifest.id = 'sample'
+  manifest.version = '1.0.2'
+  await q.reconcile(run)
+  await q.sync()
+  await q.sync()
+  assert.equal(q.get(key).finalHead, pr.head.sha)
+  assert.equal(row.target, '1.0.2')
+  await q.reconcile(run)
+  await q.sync()
+  await q.sync()
+  assert.equal(row.status, '已发布')
+  assert.match(row.progress, /已发布 · 1.0.2/)
+  assert.equal(q.get(key).version, '1.0.0')
 })
 test('revoked or changed feedback blocks a public PR. Retrying keeps old conversation and rejects its receipt', async (t) => {
   const { q, row, key, pr, thread, run, bot } = fixture(t)

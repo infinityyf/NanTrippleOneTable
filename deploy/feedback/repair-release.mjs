@@ -128,7 +128,23 @@ export function tracker(publicKey, request = fetch, now = Date.now) {
       )
       if (pr.merged !== true) return pr.state === 'closed' ? { release: 'closed' } : null
       assert(sha(pr.merge_commit_sha) && (await includesCommit(get, job.prHead, pr.head.sha)))
-      return { release: 'merged', merged: pr.merge_commit_sha, finalHead: pr.head.sha }
+      let target = pr.merge_commit_sha
+      if (job.game !== '平台') {
+        assert(/^[a-z][a-z0-9-]{1,39}$/.test(job.game))
+        // Follow-up commits may bump the version again. Read the immutable merge, never moving main.
+        const manifest = await get(
+          'https://raw.githubusercontent.com/' +
+            repo +
+            '/' +
+            pr.merge_commit_sha +
+            '/projects/' +
+            job.game +
+            '/game.json',
+        )
+        target = manifest.version
+        assert(manifest.id === job.game && validReceipt(job, { pr: job.pr, head: pr.head.sha, target }))
+      }
+      return { release: 'merged', merged: pr.merge_commit_sha, finalHead: pr.head.sha, target }
     }
     if (job.release !== 'merged') return null
     if (job.game === '平台') {

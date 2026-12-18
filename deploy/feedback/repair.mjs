@@ -238,9 +238,11 @@ export function jobs(path, bot, now = Date.now) {
         )
       if (result.release === 'merged' && job.release === 'review')
         run(
-          "UPDATE jobs SET release='merged',merged=?,finalHead=?,nextCheck=0,push=0,dirty=1,due=0" + guard,
+          "UPDATE jobs SET release='merged',merged=?,finalHead=?,target=?,nextCheck=0,push=0,dirty=1,due=0" +
+            guard,
           result.merged,
           result.finalHead,
+          result.target,
           job.attempt,
           job.release,
         )
