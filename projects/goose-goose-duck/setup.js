@@ -1,4 +1,4 @@
-import { randomInt } from 'node:crypto'
+import { randomBytes, randomInt } from 'node:crypto'
 import { ensure } from './runtime.js'
 import { maps, pos, floor, sight, route } from './maps.js'
 import { colors, eligible, modes, social, defaults, factions } from './catalog.js'
@@ -285,7 +285,7 @@ export function launch(s) {
       scans: 100,
       charge: 0,
       votes: 0,
-      alias: randomInt(100000, 999999),
+      targetSeed: randomBytes(24).toString('hex'),
       bells: 1,
     })
     if (['bodyguard', 'hitman'].includes(p.role)) p.mark = mark.id

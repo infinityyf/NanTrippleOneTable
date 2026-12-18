@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import { area, distance, nearest, pos, segment, sight, maps } from './maps.js'
 import { by, place, live, pick, tell, announce } from './setup.js'
 import { vision, visible, bodyPos, anonymous } from './perception.js'
@@ -123,6 +124,16 @@ function mayStrike(s, p, q) {
     (r === 'dueling_dodos' && !p.jobs.length && q.id === p.rival)
   )
 }
+// Opaque, viewer-specific handles. Only the server knows the per-seat seed.
+// Recompute at use time so an old button cannot hit a newly disguised player.
+function targetToken(s, p, q, shown) {
+  const period = s.map === 9 ? Math.floor((s.cycle + 20000) / 80000) : 0
+  const look = shown ? q.maskEnd || 0 : s.event?.id || 0
+  return createHmac('sha256', p.targetSeed)
+    .update([s.round, period, q.id, shown, look, Number(!!q.rabbit)].join('/'))
+    .digest('base64url')
+    .slice(0, 16)
+}
 export function actions(s, p) {
   const list = [],
     t = s.t,
@@ -155,9 +166,22 @@ export function actions(s, p) {
     add('mind', p.mind ? '恢复附近交流' : '心灵私聊', () => {
       p.mind = !p.mind
     })
+  const handles = new Map()
+  const token = (q, shown) => {
+    if (!handles.has(q)) handles.set(q, targetToken(s, p, q, shown))
+    return handles.get(q)
+  }
   const nearby = live(s)
     .filter((q) => q !== p && visible(s, p, q))
-    .sort((a, b) => distance(p, bodyPos(a)) - distance(p, bodyPos(b)))
+    .sort((a, b) => {
+      const delta = distance(p, bodyPos(a)) - distance(p, bodyPos(b))
+      if (delta) return delta
+      const x = display(s, p, a),
+        y = display(s, p, b)
+      if (x !== y) return x - y
+      const first = token(a, x), second = token(b, y)
+      return first < second ? -1 : first > second ? 1 : 0
+    })
   const bodies = s.bodies.filter((b) => !b.standing && distance(p, b) < 59 && corpseVisible(s, p, b))
   const b = bodies[0]
   if (b) {
@@ -314,7 +338,6 @@ export function actions(s, p) {
   for (const q of nearby) {
     const d = distance(p, bodyPos(q)),
       num = display(s, p, q),
-      id = q.alias,
       who = num ? ' · ' + num + '号' : ' · 匿名'
     if (
       d <= (r === 'sniper' && p.scoped ? 870 : r === 'swordsman' ? 260 : 58) &&
@@ -331,13 +354,13 @@ export function actions(s, p) {
           sniper: '狙击',
           turduckens_monster: '蓄力',
         }[r] || (p.team === '怪物' ? '转化' : '击杀')
-      add('attack' + id, label + who, () => strike(s, p, q), p.cd, 'attack')
+      add('attack' + token(q, num), label + who, () => strike(s, p, q), p.cd, 'attack')
     }
     if (d > 65) continue
-    const on = (label, fn, sec) => skill('skill' + id, label + who, fn, sec)
+    const on = (label, fn, sec) => skill('skill' + token(q, num), label + who, fn, sec)
     if (p.bomb && !q.bomb)
       add(
-        'pass' + id,
+        'pass' + token(q, num),
         '传炸弹' + who,
         () => {
           q.bomb = p.bomb

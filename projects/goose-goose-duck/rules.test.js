@@ -31,6 +31,13 @@ function wait(s, ms = 0, ...commands) {
     inputs: commands.map(([seat, action]) => ({ seat, action, received: (s.last || 0) + ms })),
   })
 }
+const targetKey = (s, p, prefix, seat) => {
+  const a = project(s, p.id).field.actions.find(
+    (a) => a.key.startsWith(prefix) && a.label.endsWith(' · ' + seat + '号'),
+  )
+  assert.ok(a, 'missing ' + prefix + ' target ' + seat)
+  return a.key
+}
 const use = (s, p, key) => {
   const o = actions(s, p).find((a) => a.key.startsWith(key) && !a.wait)
   assert.ok(
@@ -494,7 +501,7 @@ test('打包 worker 的流式入口返回可恢复局面、全投影和独立语
 })
 test('倒计时和残局，恋人、复仇、追踪、炸弹转手、吞食加拿大鹅', () => {
   const s = round(4, ['duck', 'pelican', 'canadian', 'goose', 'goose', 'goose'])
-  use(s, s.ps[1], 'attack' + s.ps[2].alias)
+  use(s, s.ps[1], targetKey(s, s.ps[1], 'attack', 3))
   assert.ok(s.ps[2].stomach)
   wait(s, 1000)
   assert.equal(s.phase, 'talk')
@@ -502,7 +509,7 @@ test('倒计时和残局，恋人、复仇、追踪、炸弹转手、吞食加�
   const t = round(4, ['demolitionist', 'goose', 'canadian', 'goose', 'goose', 'goose'])
   use(t, t.ps[0], 'attack')
   const end = t.ps[1].bomb
-  use(t, t.ps[1], 'pass' + t.ps[2].alias)
+  use(t, t.ps[1], targetKey(t, t.ps[1], 'pass', 3))
   assert.equal(t.ps[2].bomb, end)
   wait(t, 12001)
   assert.ok(t.ps[2].dead)
@@ -811,7 +818,7 @@ test('鹈鹕按腹外人数进入残局，吞下最后一人立即结算，遇�
   const make = () => round(4, ['pelican', 'duck', 'goose', 'goose'])
   const eat = (s, i) => {
     s.ps[0].cd = 0
-    use(s, s.ps[0], 'attack' + s.ps[i].alias)
+    use(s, s.ps[0], targetKey(s, s.ps[0], 'attack', i + 1))
     assert.equal(s.ps[i].stomach, 1)
     return wait(s, 50)
   }
@@ -849,7 +856,7 @@ test('剑士和目标同点时仍斩中目标及近处玩家，范围边界与�
   edge.x += 23
   below.z = 1
   assert.equal(distance(attacker, target), 0)
-  use(s, attacker, 'attack' + target.alias)
+  use(s, attacker, targetKey(s, attacker, 'attack', target.id))
   assert.ok(target.dead && near.dead)
   assert.ok(!attacker.dead && !edge.dead && !below.dead)
   assert.equal(attacker.cd, s.t + s.kill * 2000)
@@ -899,7 +906,7 @@ test('复仇者需看见谋杀，隔墙或关灯时不会泄露，靠近新遗�
     place(avenger, a)
     wait(s, 100)
     assert.ok(avenger.revenge > s.t)
-    use(s, avenger, 'attack' + duck.alias)
+    use(s, avenger, targetKey(s, avenger, 'attack', duck.id))
     assert.equal(avenger.revenge, 0)
     assert.ok(duck.dead)
   }
@@ -911,9 +918,54 @@ test('复仇者不会从自己的击杀或重复遇见的多具遗体恢复技�
   kill(s, a, duck)
   kill(s, b, duck)
   assert.ok(avenger.revenge)
-  use(s, avenger, 'attack' + c.alias)
+  use(s, avenger, targetKey(s, avenger, 'attack', c.id))
   wait(s, 250)
   assert.ok(c.dead)
   assert.equal(avenger.revenge, 0)
   assert.ok(avenger.cd > s.t)
+})
+test('目标编号按观察者隔离，变装和匿名后旧攻击、技能和传弹失效', () => {
+  const s = round(4, ['sheriff', 'morphling', 'goose', 'detective', 'sheriff', 'goose'])
+  const [viewer, impostor, original, detective, other] = s.ps
+  viewer.bomb = 10000
+  place(original, maps[4].nodes[1])
+  const aimed = () => [
+    targetKey(s, viewer, 'attack', 2),
+    targetKey(s, viewer, 'pass', 2),
+    targetKey(s, detective, 'skill', 2),
+  ]
+  const [hit, pass, skill] = aimed()
+  assert.notEqual(hit, targetKey(s, other, 'attack', 2))
+  assert.ok(!JSON.stringify(project(s, 1)).includes(viewer.targetSeed))
+  assert.equal(hit, targetKey(structuredClone(s), viewer, 'attack', 2))
+  impostor.mask = original.id
+  impostor.maskEnd = 5000
+  const disguise = targetKey(s, viewer, 'attack', 3)
+  assert.notEqual(hit, disguise)
+  assert.notEqual(pass, targetKey(s, viewer, 'pass', 3))
+  assert.notEqual(skill, targetKey(s, detective, 'skill', 3))
+  wait(s, 50, [1, { type: 'use', key: hit }], [1, { type: 'use', key: pass }], [4, { type: 'use', key: skill }])
+  assert.ok(!impostor.dead && !impostor.bomb && !detective.check)
+  trigger(s, '浓雾', 1, impostor)
+  const field = project(s, viewer.id).field
+  assert.ok(field.units.filter((q) => !q.me).every((q) => q.id === 0 && q.color === 'light_gray'))
+  assert.ok(field.actions.every((a) => a.key !== disguise))
+  const attacks = field.actions.filter((a) => a.group === 'attack')
+  assert.equal(new Set(attacks.map((a) => a.key)).size, attacks.length)
+  assert.ok(attacks.length > 1 && attacks.every((a) => a.label.endsWith('匿名')))
+  s.event = null
+  wait(s, 50, [1, { type: 'use', key: targetKey(s, viewer, 'attack', 3) }])
+  assert.ok(impostor.dead && !original.dead)
+})
+
+test('血港昼夜切换后匿名目标不会沿用白天或上个夜晚的操作编号', () => {
+  const s = round(9, ['sheriff', 'duck', 'goose', 'goose'])
+  const keys = () => project(s, 1).field.actions.filter((a) => a.group === 'attack').map((a) => a.key)
+  const day = keys()
+  s.cycle = 60000
+  const firstNight = keys()
+  assert.equal(day.length, 3)
+  assert.ok(firstNight.length === 3 && firstNight.every((k) => !day.includes(k)))
+  s.cycle = 140000
+  assert.ok(keys().every((k) => !firstNight.includes(k)))
 })

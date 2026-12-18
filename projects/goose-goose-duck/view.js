@@ -242,7 +242,7 @@ export function project(s, seat) {
         return {
           ...pos(p === q ? p : bodyPos(q)),
           id,
-          color: demon ? 'demon' : q.rabbit ? 'rabbit' : by(s, id || q.id).color,
+          color: demon ? 'demon' : q.rabbit ? 'rabbit' : id ? by(s, id).color : 'light_gray',
           ghost: !!q.dead,
           me: p === q,
           ally: !!id && allied(s, p, by(s, id)),
