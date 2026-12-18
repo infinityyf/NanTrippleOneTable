@@ -4,6 +4,7 @@ import host from '/config.js'
 import { mount } from './ui.js'
 const room = mount({
   back: () => sdk.back(),
+  refresh: () => sdk.refresh(),
   async act(action, view) {
     const id = crypto.randomUUID()
     try {
