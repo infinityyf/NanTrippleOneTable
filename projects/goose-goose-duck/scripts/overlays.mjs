@@ -1,6 +1,7 @@
 import { chromium } from 'playwright-core'
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
-import { maps } from '../maps.js'
+import { tracks } from '../hazards.js'
+import { maps, area, floor } from '../maps.js'
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
   const page = await browser.newPage({ viewport: { width: 600, height: 450 } })
@@ -9,8 +10,19 @@ try {
   for (const m of Object.values(maps)) {
     const img =
       'data:image/png;base64,' + readFileSync('resources/play/scenes/' + m.id + '.png').toString('base64')
+    const doors = (m.id === 10 ? [1, 2, 3, 4, 5, 6, 7, 8] : m.hazards.锁门 !== undefined ? [0] : []).flatMap(
+      (node) => area({ map: m.id, event: { name: m.id === 10 ? '随机锁门' : '锁门', node } }).doors,
+    )
+    const track = Object.keys(m.hazards)
+      .map((k) => tracks[k])
+      .find(Boolean)
+    const pixels = Buffer.alloc(600 * 450)
+    for (let i = 0; i < pixels.length; i++) {
+      const q = { x: (i % 600) * 2 + 1, y: Math.floor(i / 600) * 2 + 1 }
+      pixels[i] = floor(m, q, 6) ? 1 : floor(m, q) ? 2 : 0
+    }
     await page.evaluate(
-      async ({ m, img }) => {
+      async ({ m, img, doors, track, mask }) => {
         const el = new Image()
         el.src = img
         await el.decode()
@@ -20,6 +32,16 @@ try {
         c.fillStyle = '#060715'
         c.fillRect(0, 0, 1200, 900)
         c.drawImage(el, ...(m.frame || [0, 0, 1200, 900]))
+        const body = atob(mask),
+          layer = c.getImageData(0, 0, 600, 450)
+        for (let i = 0; i < body.length; i++) {
+          const k = body.charCodeAt(i)
+          if (!k) continue
+          const a = k === 1 ? 0.16 : 0.38
+          const color = k === 1 ? [0, 248, 174] : [198, 119, 255]
+          for (let j = 0; j < 3; j++) layer.data[i * 4 + j] = layer.data[i * 4 + j] * (1 - a) + color[j] * a
+        }
+        c.putImageData(layer, 0, 0)
         const shape = (a, color, close = true, fill = false) => {
           c.beginPath()
           for (const v of a) c.lineTo(...v)
@@ -36,6 +58,27 @@ try {
         for (const v of m.walls) shape(v, '#ff527a', false)
         for (const { vertices } of m.holes) shape(vertices, '#ff527a')
         for (const { vertices } of m.solids || []) shape(vertices, '#f044216f', true, true)
+        if (track) {
+          c.lineJoin = c.lineCap = 'round'
+          c.beginPath()
+          for (const p of track.path) c.lineTo(p.x, p.y)
+          c.strokeStyle = '#ff65295c'
+          c.lineWidth = track.radius * 2
+          c.stroke()
+          shape(
+            track.path.map((q) => [q.x, q.y]),
+            '#ff874c',
+            false,
+          )
+        }
+        for (const [a, b] of doors) {
+          c.beginPath()
+          c.moveTo(...a)
+          c.lineTo(...b)
+          c.lineWidth = 7
+          c.strokeStyle = '#ffd14e'
+          c.stroke()
+        }
         c.font = 'bold 22px Arial'
         c.lineWidth = 4
         c.textAlign = 'center'
@@ -47,7 +90,7 @@ try {
         }
         c.restore()
       },
-      { m, img },
+      { m, img, doors, track, mask: pixels.toString('base64') },
     )
     await page.screenshot({ path: 'output/contact/' + m.id + '.png' })
   }
@@ -72,10 +115,10 @@ section{flex:1 1 450px}img{width:100%;object-fit:contain}b{color:#ffdb88}h1{font
 a{color:#91ffdf}p{color:#b5bbcf}
 </style>
 <header><h1>鹅鸭杀地图核对</h1><select>${choices}</select>
-<label><input type="checkbox" checked>显示碰撞轮廓</label><a id="asset">打开场景原图</a></header>
+<label><input type="checkbox" checked>显示碰撞轮廓</label><a id="asset">打开场景原图</a><a href="mechanisms/index.html">查看机关与预警</a></header>
 <b></b>
 <div><section><h2>场景与碰撞</h2><img id="hit"></section><section><h2>局内地图</h2><img id="plan"></section></div>
-<p>浅蓝线是房间和通道边界，红线是墙或不可进入区域，红色半透明块是家具。编号标注交互位置，通道衔接处的蓝线允许通行。</p>
+<p>绿色是角色脚底可达的地面，紫边是预留的碰撞间距。红线是墙或坑，红色块是家具，金色短线是可锁的门，橙色带标出移动机关轨迹。浅蓝线标出区域边界，编号对应交互位置。</p>
 <p id="caption"></p><div><section><h2>地图资料</h2><img id="original"></section>
 <section><h2>实机画面</h2><img id="screen"></section></div>
 <script>

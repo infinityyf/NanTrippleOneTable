@@ -5,6 +5,7 @@ import { deflateRawSync } from 'node:zlib'
 import assert from 'node:assert/strict'
 import driver from '../rules.js'
 import { maps } from '../maps.js'
+import { trigger } from '../events.js'
 import { launch } from '../setup.js'
 import { defaults } from '../catalog.js'
 const pkg = JSON.parse(readFileSync('dist/release.json', 'utf8'))
@@ -12,23 +13,26 @@ globalThis.nanInput = { op: 'stream' }
 await import('data:text/javascript;base64,' + Buffer.from(pkg.worker).toString('base64'))
 const seats = Array.from({ length: 12 }, (_, i) => i + 1)
 console.log(pkg.manifest.id, pkg.manifest.version, process.version, '12 seats, 12 maps, 50ms ticks')
-for (const scenario of ['moving', 'routes']) {
+for (const scenario of ['moving', 'routes', 'doors']) {
   const costs = [],
     sizes = [],
     compressed = []
   let frames = 0,
     inputs = 0
   for (let map = 1; map <= 12; map++) {
+    const lock = map === 10 ? '随机锁门' : '锁门'
+    if (scenario === 'doors' && !(lock in maps[map].hazards)) continue
     const s = driver.setup({ seats })
     Object.assign(s, defaults(12), { map, mode: map === 9 ? 'corruption' : 'plus', last: 0 })
     s.ps.forEach((p, i) =>
       Object.assign(p, i < 3 ? { role: 'duck', team: '鸭' } : { role: 'goose', team: '鹅' }),
     )
     launch(s)
+    if (scenario === 'doors') trigger(s, lock, maps[map].hazards[lock], s.ps[0])
     let state = JSON.stringify(s)
     for (let frame = 1; frame <= 200; frame++) {
       const now = frame * 50
-      const route = scenario === 'routes' && frame % 5 === 1
+      const route = scenario !== 'moving' && frame % 5 === 1
       const commands =
         route || (scenario === 'moving' && frame % 2 === 1)
           ? seats.map((seat, j) => {
@@ -51,6 +55,7 @@ for (const scenario of ['moving', 'routes']) {
       assert.equal(out.views[0].self, undefined)
       assert.equal(out.state.phase, 'roam')
       assert.ok(Buffer.byteLength(batch) < 2097152)
+      if (dt > 15 && process.env.GGD_TRACE_FRAMES) console.error({ scenario, map, frame, ms: dt.toFixed(1) })
       costs.push(dt)
       frames++
       state = JSON.stringify(out.state)

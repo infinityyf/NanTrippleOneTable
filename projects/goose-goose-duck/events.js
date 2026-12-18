@@ -1,4 +1,6 @@
-import { hazardRegion, inHazard } from './navigation.js'
+import { mirrorAccess } from './barriers.js'
+import { safeFooting } from './navigation.js'
+import { tracks, travel, swept, touches, dangerAreas, insideDanger } from './hazards.js'
 import { danger, semi, fatal, secrets, social, tasks } from './catalog.js'
 import { maps, pos, distance, area, nearest, sight, route } from './maps.js'
 import { place, by, live, announce, tell, pick, mix, assignTasks } from './setup.js'
@@ -8,6 +10,41 @@ import { kill, meeting } from './resolution.js'
 export const at = (s, p, i, z = 0) =>
   p.z === z && distance(p, area(s, z).nodes[i]) <= 49 && (p.dead || sight(area(s, z), p, area(s, z).nodes[i]))
 export const infected = (s, p) => !!(p.z || s.event?.infect === nearest(s, p).i)
+function updatePassages(s, previous = maps[s.map]) {
+  for (const p of live(s)) {
+    if (p.z || p.stomach) continue
+    const body = p.anchor || p
+    const level = area(s, 0, p)
+    const safe = safeFooting(previous, level, body)
+    if (safe && safe !== body) {
+      if (p.anchor) p.anchor = safe
+      else place(p, safe)
+    }
+    if (p.anchor || !p.path.length) continue
+    p.path = route(level, p, p.path.at(-1))
+    if (!p.path.length) tell(s, p, '通道已封闭，请重新选择目的地')
+  }
+}
+// The sign gives the exterior side of each portal in the sand-town plan.
+// Operate the latch from the same side of the wall as the player.
+function sandLatch(s, p) {
+  if (s.map !== 8 || s.event?.name !== '锁门' || p.z) return -1
+  const m = area(s)
+  const sides = [1, -1, -1, 1, -1, 1, 1, 1, -1, -1, 1]
+  for (const [slot, [[a, b], [c, d]]] of m.doors.entries()) {
+    const index = m.doorIds[slot]
+    const x = index === 1 ? 273 : (a + c) / 2,
+      y = (b + d) / 2
+    const dir = sides[index] * (p.role === 'street_urchin' ? -1 : 1)
+    const handle = { x: x + (a === c ? dir * 10 : 0), y: y + (b === d ? dir * 10 : 0), z: 0 }
+    if (distance(p, handle) <= 38 && sight(m, p, handle)) return index
+  }
+  return -1
+}
+function unlatch(s, index) {
+  s.event.opened = (s.event.opened || 0) | (1 << index)
+  if (!area(s).doors.length) s.event = null
+}
 export function trigger(s, name, i, p, upgrade = false) {
   const critical = danger.includes(name),
     urgent = semi.includes(name)
@@ -18,12 +55,16 @@ export function trigger(s, name, i, p, upgrade = false) {
       : fatal.includes(name)
         ? name === '蝗虫群'
           ? 8
-          : 3
+          : (tracks[name]?.seconds ?? 3)
         : name === '关灯' || name === '黑暗' || s.map === 10
           ? 0
           : 20
   const node =
-    name === '牺牲铃' ? pick(maps[s.map].nodes).i : name === '随机锁门' ? pick([1, 2, 3, 4, 5, 6, 7, 8]) : i
+    name === '牺牲铃'
+      ? pick(maps[s.map].nodes.filter((n) => s.map !== 8 || ![16, 17].includes(n.i))).i
+      : name === '随机锁门'
+        ? pick([1, 2, 3, 4, 5, 6, 7, 8])
+        : i
   const e = (s.event = {
     name,
     node,
@@ -34,12 +75,14 @@ export function trigger(s, name, i, p, upgrade = false) {
     done: [],
     need: 1,
   })
+  if (name === '锁门' || name === '随机锁门') updatePassages(s)
   s.next = s.t + 22000
   if (s.map === 9) p.corrupt -= 2
   if (s.map === 10 && name !== '校车') {
     e.infect = node
     e.lower = true
   }
+  for (const q of s.ps) q.food = q.water = false
   if (name === '清理垃圾') e.need = 3
   if (name === '黑暗') e.need = maps[s.map].tools.火把.length
   if (name === '喂古神')
@@ -76,6 +119,7 @@ function fix(s, p, n) {
   p.water = false
   if (e.done.length >= e.need) {
     s.event = null
+    for (const q of s.ps) q.food = q.water = false
     announce(s, e.name + '已解除')
   } else tell(s, p, '还需完成 ' + (e.need - e.done.length) + ' 次')
 }
@@ -138,7 +182,8 @@ export function beginPuzzle(s, p, type, i, key = '') {
 export function solve(s, p, n) {
   const a = p.puzzle
   if (!a) return
-  if (!at(s, p, a.i, a.z) || (a.type === 'fix' && s.event?.id !== a.stamp)) {
+  const present = a.type === 'door' ? sandLatch(s, p) === a.i : at(s, p, a.i, a.z)
+  if (!present || (a.type === 'fix' && s.event?.id !== a.stamp)) {
     p.puzzle = null
     return
   }
@@ -180,7 +225,7 @@ export function solve(s, p, n) {
     return
   }
   if (a.type === 'door') {
-    if (s.event?.id === a.stamp) s.event = null
+    if (s.event?.id === a.stamp) unlatch(s, a.i)
     return
   }
   if (!p.jobs.includes(a.i)) return
@@ -224,6 +269,7 @@ export function objectives(s, p) {
     }
   if (!e || p.dead || secrets.includes(e.name) || fatal.includes(e.name)) return entries
   const needs = (is, label, z = 0) => is.forEach((i) => entries.unshift({ i, z, label, type: 'fix' }))
+  if (e.name === '牺牲铃' && p.team !== '鹅') return entries
   if (e.name === '黑暗')
     needs(
       m.tools.火把.filter((i) => !e.done.includes(i)),
@@ -273,8 +319,7 @@ export function interactions(s, p, add) {
         return
       }
       if (label === '拾取铃铛') {
-        if (p.team === '鸭') place(p, pick(m.nodes))
-        else fix(s, p, i)
+        fix(s, p, i)
         return
       }
       beginPuzzle(s, p, type, i, key)
@@ -330,6 +375,7 @@ export function interactions(s, p, add) {
           ? '躲进盔甲'
           : '躲藏',
       () => {
+        place(p, m.nodes[here])
         p.hidden = '躲藏'
         p.path = []
       },
@@ -348,6 +394,7 @@ export function interactions(s, p, add) {
     !['silencer', 'mime'].includes(p.role)
   )
     add('vent', '钻管道', () => {
+      place(p, m.nodes[here])
       p.hidden = '管道'
       p.hideEnd = t + 8000
       p.path = []
@@ -378,32 +425,33 @@ export function interactions(s, p, add) {
       add('radio', '全图广播', () => {
         p.radio = t + 10000
       })
-    if (on('监控') || on('窥孔') || on('魔镜') || on('望远镜'))
+    if (on('监控') || on('窥孔') || (on('魔镜') && mirrorAccess(p)) || on('望远镜'))
       add('peek', on('魔镜') ? '魔镜窥听' : '观察远处', () => {
         p.scope = t + 10000
         if (on('魔镜')) p.listen = t + 10000
       })
   }
-  if (on('传送') || on('穿梭机') || on('渡船') || on('过山车')) {
-    for (const key of ['传送', '穿梭机', '渡船', '过山车'])
+  if (on('传送') || on('穿梭机') || on('过山车')) {
+    for (const key of ['传送', '穿梭机', '过山车'])
       if (on(key)) {
         const dest = m.tools[key].find((i) => i !== here)
         add('trip' + key, key + ' · ' + m.nodes[dest].title, () => {
           if (key === '传送' && e?.name === '传送干扰' && pick([0, 1])) kill(s, p, null, '环境', true)
           else if (key === '传送') place(p, m.nodes[dest])
           else {
-            p.ride = { key, dest, end: t + (key === '渡船' ? 5000 : 3500) }
-            if (key === '渡船') p.ferry = t + 15000
+            place(p, m.nodes[here])
+            p.ride = { key, dest, end: t + 3500 }
           }
         })
       }
   }
   if (e?.name === '锁门' && s.map === 8) {
-    if (p.role === 'street_urchin')
+    const latch = sandLatch(s, p)
+    if (latch >= 0 && p.role === 'street_urchin')
       add('lockpick', '撬锁', () => {
-        s.event = null
+        unlatch(s, latch)
       })
-    else if (outdoor(s, p)) add('unbolt', '打开外锁', () => beginPuzzle(s, p, 'door', here))
+    else if (latch >= 0) add('unbolt', '打开外锁', () => beginPuzzle(s, p, 'door', latch))
   }
   if (e?.rabbits?.some((q) => distance(p, q) < 50 && sight(m, p, q)))
     add('catch', '抓兔子', () => {
@@ -453,8 +501,9 @@ export function tickMap(s, dt) {
     s.ray = phase >= 12500 && phase < 17000 ? pos(m.nodes[i]) : null
     if (s.ray && s.impact !== turn) {
       s.impact = turn
+      const zone = dangerAreas(m, '热线', i)
       for (const q of live(s)) {
-        if (q.stomach || q.role === 'hawk' || nearest(s, q).i !== i) continue
+        if (q.stomach || q.ride || q.role === 'hawk' || !insideDanger(zone, q.anchor || q)) continue
         kill(s, q, null, '环境', true)
       }
     }
@@ -470,7 +519,7 @@ export function tickMap(s, dt) {
   }
   if (e.monster) {
     const q = live(s)
-      .filter((q) => !q.hidden && !q.stomach && (e.name !== '恶魔' || q.team !== '鸭'))
+      .filter((q) => !q.hidden && !q.stomach && !q.ride && (e.name !== '恶魔' || q.team !== '鸭'))
       .sort((a, b) => distance(a, e.monster) - distance(b, e.monster))[0]
     if (q) {
       const d = distance(q, e.monster) || 1
@@ -486,29 +535,49 @@ export function tickMap(s, dt) {
       }
     }
   }
+  if (e.name === '牺牲铃') {
+    for (const q of live(s)) {
+      if (q.team !== '鸭' || q.stomach || q.hidden || q.ride || q.anchor || !at(s, q, e.node)) continue
+      const away = m.nodes.filter((n) => distance(n, m.nodes[e.node]) > 100)
+      place(q, pick(away))
+      q.puzzle = null
+      tell(s, q, '触碰牺牲铃，被随机传送')
+    }
+  }
+  const line = tracks[e.name]
+  if (line) {
+    const cursor = travel(line, (e.end - t) / (e.end - e.id))
+    if (cursor >= 0) {
+      const path = swept(line, e.cursor ?? 0, cursor)
+      e.cursor = cursor
+      for (const q of live(s)) {
+        const body = q.anchor || q
+        if (!body.z && !q.ride && !q.stomach && touches(path, line.radius, body))
+          kill(s, q, null, '环境', true)
+      }
+    }
+  }
   if (!e.end || t < e.end || e.critical) return
   s.event = null
   if (e.name === '牺牲铃') {
     meeting(s, null, '献祭会议')
     return
   }
-  if (fatal.includes(e.name)) {
-    const struck = (q) =>
-      hazardRegion(m, e.node)
-        ? inHazard(m, e.node, q)
-        : e.name === '地陷'
-          ? m.tools.地陷.some((i) => distance(q, m.nodes[i]) <= 49)
-          : nearest(s, q).i === e.node
-    for (const q of live(s)) if (!q.z && !q.stomach && struck(q)) kill(s, q, null, '环境', true)
+  if (!line && fatal.includes(e.name)) {
+    const zones = dangerAreas(m, e.name, e.node)
+    const struck = (q) => insideDanger(zones, q.anchor || q)
+    for (const q of live(s)) if (!q.stomach && !q.ride && struck(q)) kill(s, q, null, '环境', true)
     if (e.name === '吊灯' || e.name.includes('坍塌')) {
+      const previous = area(s)
       if (!s.blocked.includes(e.node)) s.blocked.push(e.node)
       s.bodies = s.bodies.filter((b) => !struck(b))
+      updatePassages(s, previous)
     }
   }
   if (e.name === '穿梭机故障')
     for (const q of live(s))
       if (q.ride?.key === '穿梭机') {
-        kill(s, q, null, '环境', true)
+        kill(s, q, null, '穿梭机故障', true)
         q.ride = null
       }
 }

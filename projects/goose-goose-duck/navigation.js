@@ -7,6 +7,7 @@ const step = 3,
 const data = new WeakMap()
 const cell = (x, y) => Math.floor(x / step) + width * Math.floor(y / step)
 const point = (j, z) => ({ x: ((j % width) + 0.5) * step, y: (Math.floor(j / width) + 0.5) * step, z })
+const inside = (p) => p.x >= 0 && p.x < 1200 && p.y >= 0 && p.y < 900
 function raster(map) {
   if (data.has(map)) return data.get(map)
   const open = new Uint8Array(size),
@@ -64,13 +65,7 @@ function raster(map) {
   return result
 }
 export function floor(map, p, margin = 0) {
-  return (
-    p.x >= 0 &&
-    p.y >= 0 &&
-    p.x < 1200 &&
-    p.y < 900 &&
-    raster(map).open[cell(p.x, p.y)] > Math.ceil(margin / step)
-  )
+  return inside(p) && raster(map).open[cell(p.x, p.y)] > Math.ceil(margin / step)
 }
 export function roomNumber(map, p) {
   const g = raster(map),
@@ -80,6 +75,7 @@ export function roomNumber(map, p) {
 // Visit every touched cell including both sides of an exact corner. Sampling the
 // ray at fixed intervals can miss a wall when a segment grazes a jamb.
 function clear(grid, from, to, radius, avoid) {
+  if (!inside(from) || !inside(to)) return false
   const dx = to.x - from.x,
     dy = to.y - from.y
   let x = Math.floor(from.x / step),
@@ -109,7 +105,32 @@ function clear(grid, from, to, radius, avoid) {
   }
 }
 export function stepClear(map, p, q) {
-  return floor(map, q, 6) && clear(raster(map).open, p, q, 2)
+  return p.z === q.z && clear(raster(map).open, p, q, 2)
+}
+// Sweep to contact before consuming the remaining tangential movement.
+// The same operation drives manual control and the client's short prediction.
+export function slide(map, p, deltaX, deltaY) {
+  const target = { x: p.x + deltaX, y: p.y + deltaY, z: p.z }
+  if (stepClear(map, p, target)) return target
+  let good = 0,
+    bad = 1,
+    contact = p
+  for (let i = 0; i < 6; i++) {
+    const f = (good + bad) / 2
+    const q = { x: p.x + f * deltaX, y: p.y + f * deltaY, z: p.z }
+    if (stepClear(map, p, q)) {
+      good = f
+      contact = q
+    } else bad = f
+  }
+  if (deltaX && deltaY) {
+    const x = { ...target, y: contact.y },
+      y = { ...target, x: contact.x }
+    const horizontal = Math.abs(deltaX) >= Math.abs(deltaY)
+    for (const q of horizontal ? [x, y] : [y, x])
+      if (stepClear(map, contact, q) && stepClear(map, p, q)) return q
+  }
+  return contact
 }
 export function sight(map, p, q) {
   return p.z === q.z && clear(raster(map).light, p, q, 0)
@@ -118,9 +139,32 @@ export function sight(map, p, q) {
 // can reuse a distance field. No player state is stored in the cache.
 let searchQueue
 const dirs = [1, -1, width, -width]
+// Flood only the old walkable component, starting at the trapped foot.
+// A long bridge can require a turn on the way out. A radial ray misses it.
+export function safeFooting(base, terrain, p) {
+  if (floor(terrain, p, 6)) return p
+  if (!floor(base, p, 6)) return null
+  const before = raster(base).open,
+    after = raster(terrain).open
+  const queue = (searchQueue ??= new Int32Array(size))
+  const visited = new Uint8Array(size)
+  queue[0] = cell(p.x, p.y)
+  visited[queue[0]] = 1
+  let length = 1
+  for (let i = 0; i < length; i++) {
+    for (const offset of dirs) {
+      const k = queue[i] + offset
+      if (visited[k] || !(before[k] > 2)) continue
+      if (after[k] > 2) return point(k, p.z)
+      visited[k] = 1
+      queue[length++] = k
+    }
+  }
+  return null
+}
 function flow(map, goal, blocked) {
   const { open, cache } = raster(map),
-    key = goal + '|' + blocked.join(',')
+    key = blocked.length ? goal + '|' + blocked.join(',') : goal
   if (cache.has(key)) return cache.get(key)
   const avoid = blocked.length ? new Uint8Array(size) : null
   for (const i of blocked) {
@@ -168,7 +212,7 @@ function flow(map, goal, blocked) {
 export function route(map, origin, index, blocked = []) {
   const from = typeof origin === 'number' ? map.nodes[origin] : origin,
     to = typeof index === 'number' ? map.nodes[index] : index
-  if (!from || !to || from.z !== to.z || blocked.includes(index)) return []
+  if (!from || !to || !inside(from) || !inside(to) || from.z !== to.z || blocked.includes(index)) return []
   const { open } = raster(map),
     end = cell(to.x, to.y)
   if (!blocked.length && clear(open, from, to, 2)) return [{ x: to.x, y: to.y, z: to.z }]
@@ -191,7 +235,22 @@ export function route(map, origin, index, blocked = []) {
   let p = from
   for (let i = 0; i < chain.length; i++) {
     let next = i
-    while (next + 1 < chain.length && clear(open, p, chain[next + 1], 2, avoid)) next++
+    // Probe long corridors exponentially. Refine only the last interval.
+    // Every retained shortcut has passed the full cell sweep, even at corners.
+    let limit = chain.length
+    for (let stride = 1; next + 1 < limit; stride *= 2) {
+      const k = Math.min(limit - 1, i + stride)
+      if (!clear(open, p, chain[k], 2, avoid)) {
+        limit = k
+        break
+      }
+      next = k
+    }
+    while (next + 1 < limit) {
+      const k = (next + limit) >>> 1
+      if (clear(open, p, chain[k], 2, avoid)) next = k
+      else limit = k
+    }
     p = chain[next]
     path.push(p)
     i = next
@@ -202,13 +261,6 @@ export function route(map, origin, index, blocked = []) {
 // their exact floor shapes. Points for the other mechanisms use world units.
 export function hazardRegion(m, i) {
   if (m.id === 6 && i >= 13 && i <= 15) return m.shapes.find((v) => v.i === i).vertices
-  if (m.id === 6 && i === 16)
-    return [
-      [385, 165],
-      [789, 165],
-      [789, 223],
-      [385, 223],
-    ]
   if (m.id === 4 && i === 10)
     return [
       [643, 603],
@@ -217,27 +269,6 @@ export function hazardRegion(m, i) {
       [734, 712],
       [642, 712],
       [628, 650],
-    ]
-  if (m.id === 10 && i === 0)
-    return [
-      [56, 498],
-      [780, 498],
-      [780, 476],
-      [859, 476],
-      [844, 545],
-      [799, 580],
-      [56, 580],
-    ]
-  if (m.id === 11 && i === 10)
-    return [
-      [161, 421],
-      [914, 421],
-      [914, 465],
-      [683, 465],
-      [683, 720],
-      [619, 720],
-      [619, 466],
-      [161, 466],
     ]
   return null
 }

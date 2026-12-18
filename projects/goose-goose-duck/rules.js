@@ -1,4 +1,4 @@
-import { stepClear, inHazard } from './navigation.js'
+import { slide } from './navigation.js'
 import { z } from 'zod'
 import { maps, area, distance, segment, nearest, route, pos, sight } from './maps.js'
 import { roles, modes, colors, monsters } from './catalog.js'
@@ -48,15 +48,12 @@ const view = z.looseObject({
 })
 const intangible = (p) => p.dead || p.anchor || p.away
 const immobilized = (s, p) => p.stomach || p.jailed || p.freeze > s.t || p.ride || p.hidden || p.puzzle
-const mirrorAccess = (p) => p.team === '鸭' || ['mimic', 'pigeon'].includes(p.role)
 function navigate(s, p, i) {
-  const m = area(s, p.z),
+  const m = area(s, p.z, p),
     node = m.nodes[i]
   if (!node || p.navEnd > s.t) return
   p.navEnd = s.t + 200
-  const blocked = p.z || intangible(p) ? [] : [...s.blocked]
-  if (s.map === 8 && !mirrorAccess(p) && !intangible(p)) blocked.push(16, 17)
-  const path = intangible(p) ? [pos(node)] : route(m, p, i, blocked)
+  const path = intangible(p) ? [pos(node)] : route(m, p, i)
   if (!path.length) return tell(s, p, s.map === 3 ? '请先乘穿梭机或使用传送门' : '道路已封闭')
   p.path = path
   p.dx = p.dy = 0
@@ -112,39 +109,10 @@ function input(s, p, a) {
     p.dx = p.dy = 0
   }
 }
-function legal(s, p, q) {
-  if (q.x < 14 || q.x > 1186 || q.y < 14 || q.y > 886) return false
-  if (intangible(p)) return true
-  const m = area(s, q.z)
-  if (!stepClear(m, p, q)) return false
-  if (q.z) return true
-  if (
-    s.blocked.some(
-      (i) => inHazard(m, i, q) && (!inHazard(m, i, p) || distance(q, m.nodes[i]) < distance(p, m.nodes[i])),
-    )
-  )
-    return false
-  const door = s.event?.name
-  if (s.map === 8 && !mirrorAccess(p) && [16, 17].some((i) => distance(q, m.nodes[i]) < m.nodes[i].r - 4))
-    return false
-  if (door === '锁门' || door === '随机锁门') {
-    const a = nearest(s, p),
-      b = nearest(s, q)
-    if (
-      a !== b &&
-      (door === '随机锁门'
-        ? [a.i, b.i].includes(s.event.node)
-        : s.map === 8 || a.i === s.event.node || b.i === s.event.node)
-    )
-      return false
-  }
-  return true
-}
 function move(s, p, dt) {
   p.moving = false
   if (immobilized(s, p)) return
-  const m = area(s, p.z),
-    t = s.t
+  const t = s.t
   let dx = p.drive > t ? p.dx : 0,
     dy = p.drive > t ? p.dy : 0
   const n = p.path[0]
@@ -174,20 +142,20 @@ function move(s, p, dt) {
   if (p.boost > t || p.rabbit) speed *= 1.47
   if (p.scoped) speed *= 0.4
   const step = Math.min((dt * speed) / 1000, n ? length : Infinity)
-  const x = p.x + p.vx * step,
-    y = p.y + p.vy * step,
-    z = p.z
-  for (const q of [
-    { x, y, z },
-    { x, y: p.y, z },
-    { x: p.x, y, z },
-  ]) {
-    if (distance(q, p) > 0.01 && legal(s, p, q)) {
-      p.moving = true
-      if (dx) p.flip = dx > 0
-      Object.assign(p, q)
-      break
-    }
+  const q = intangible(p)
+    ? {
+        x: Math.max(14, Math.min(1186, p.x + p.vx * step)),
+        y: Math.max(14, Math.min(886, p.y + p.vy * step)),
+        z: p.z,
+      }
+    : slide(area(s, p.z, p), p, p.vx * step, p.vy * step)
+  if (distance(q, p) > 0.001) {
+    p.moving = true
+    if (dx) p.flip = dx > 0
+    p.x = q.x
+    p.y = q.y
+    // Do not spend an entire simulation step standing at every bend.
+    if (n && distance(p, n) < 0.015) p.path.shift()
   }
   if (!p.moving && p.path.length) {
     p.path = []
@@ -217,7 +185,11 @@ function personal(s, p, dt) {
     else p.drag = 0
   }
   if (p.maskEnd && p.maskEnd <= t) p.mask = 0
-  if (p.role === 'ninja' && [6, 8].includes(s.map) && [16, 17].includes(nearest(s, p).i)) p.cd -= dt * 2
+  if (
+    p.role === 'ninja' &&
+    ((s.map === 6 && nearest(s, p).i === 17) || (s.map === 8 && nearest(s, p).i === 16))
+  )
+    p.cd -= dt * 2
   if (p.role === 'scientist') {
     p.scans = Math.min(100, Math.max(0, p.scans + ((p.scanning ? -1 : 0.5) * dt) / 160))
     if (!p.scans) p.scanning = false
@@ -233,7 +205,7 @@ function personal(s, p, dt) {
   if (p.mind && !(p.curse > t || live(s).some((v) => v.source === p.id && v.curse > t))) p.mind = false
   if (p.charging && t >= p.charging.at) {
     const q = by(s, p.charging.id)
-    if (distance(p, q) < 110) convert(s, q)
+    if (distance(p, q) < 110 && visible(s, p, q)) convert(s, q)
     p.charging = null
   }
   if (p.bite && t >= p.bite) convert(s, p)
@@ -262,7 +234,7 @@ function personal(s, p, dt) {
     }
   } else p.departure = null
   if (s.map === 9 && !night(s)) {
-    const index = s.tokens.findIndex((v) => distance(p, v) < 25)
+    const index = s.tokens.findIndex((v) => distance(p, v) < 25 && sight(area(s), p, v))
     if (index >= 0) {
       s.tokens.splice(index, 1)
       p.corrupt++

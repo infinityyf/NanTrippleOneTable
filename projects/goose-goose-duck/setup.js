@@ -1,6 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto'
 import { ensure } from './runtime.js'
-import { maps, pos, floor, sight, route } from './maps.js'
+import { maps, pos, floor, sight, route, area } from './maps.js'
 import { colors, eligible, modes, social, defaults, factions } from './catalog.js'
 export const pick = (xs) => (xs.length ? xs[randomInt(xs.length)] : null)
 export function mix(xs) {
@@ -230,7 +230,7 @@ export function spawn(s, p, i) {
   const a = (2 * Math.PI * i) / s.ps.length
   for (let radius = n.r - 21; radius > 0; radius -= 3) {
     const q = { x: n.x + Math.cos(a) * radius, y: n.y + Math.sin(a) * radius, z: 0 }
-    if (floor(m, q, 9) && sight(m, n, q)) {
+    if (floor(area(s,0,p), q, 9) && sight(m, n, q)) {
       place(p, q)
       break
     }

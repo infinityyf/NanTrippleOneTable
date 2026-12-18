@@ -214,6 +214,7 @@ export function project(s, seat) {
       ? {
           name: e.name,
           i: e.node,
+          opened: e.opened,
           z: e.lower ? 1 : 0,
           remaining: remain(s, e.end),
           fraction: e.end ? Math.max(0, (e.end - s.t) / (e.end - e.id)) : 0,
@@ -224,7 +225,7 @@ export function project(s, seat) {
           rabbits: e.rabbits?.map(pos) || [],
         }
       : null,
-    tokens: s.tokens.filter((q) => distance(q, p) < vision(s, p)),
+    tokens: s.tokens.filter((q) => distance(q, p) < vision(s, p) && (p.dead || sight(area(s, p.z), p, q))),
     pins: markers(s, p),
     jobs: p.stomach || meet ? [] : objectives(s, p),
     vision: vision(s, p),
@@ -272,11 +273,7 @@ export function project(s, seat) {
       !p.puzzle &&
       !p.anchor &&
       !p.drone &&
-      !(p.freeze > t || p.mirror > t) &&
-      !s.blocked.length &&
-      s.map !== 8 &&
-      e?.name !== '锁门' &&
-      e?.name !== '随机锁门',
+      !(p.freeze > t || p.mirror > t),
     walking: !!p.path.length,
     route: p.path.map(pos),
   })

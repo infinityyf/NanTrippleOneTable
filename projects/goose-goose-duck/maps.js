@@ -1,3 +1,4 @@
+import { terrain } from './barriers.js'
 import { drawings } from './blueprints.js'
 import { roomNumber } from './navigation.js'
 export { floor, sight, route } from './navigation.js'
@@ -118,7 +119,7 @@ plan(
   { 望远镜: [2, 5], 地陷: [4, 7, 9] },
   { 地陷: 7, 关灯: 13, 锁门: 8 },
 )
-export const area = (s, z = 0) => maps[z ? 13 : s.map]
+export const area = (s, z = 0, player) => (z ? maps[13] : terrain(maps[s.map], s, player))
 export const distance = (a, b) => (a.z !== b.z ? Infinity : Math.hypot(a.x - b.x, a.y - b.y))
 export function nearest(s, p) {
   const m = area(s, p.z),
