@@ -152,8 +152,9 @@ export function feishu(env = process.env, request = fetch) {
       'schema',
     )
     const links = actual.some((f) => f.field_name === '手动修复' && f.type === 15)
+    const progress = actual.some((f) => f.field_name === '执行进度' && f.type === 15)
     const destination = createHash('sha256').update([app, base[1], tid, chat].join('|')).digest('hex')
-    return (table = { tid, links, destination, records: tables + '/' + tid + '/records' })
+    return (table = { tid, links, progress, destination, records: tables + '/' + tid + '/records' })
   }
   async function photo(jpeg, filename, reserve) {
     const form = new FormData()
@@ -172,6 +173,17 @@ export function feishu(env = process.env, request = fetch) {
       true,
     )
     return id(result.file_token)
+  }
+  // Explicit provisioning only. The repair worker never edits a Base schema.
+  async function prepareProgress() {
+    const { tid, links, progress } = await prepare()
+    requireValue(links, 'schema')
+    if (progress) return
+    const path = tables + '/' + tid + '/fields'
+    requireValue(!(await list(path)).some((f) => f.field_name === '执行进度'), 'schema')
+    await api(path, { field_name: '执行进度', type: 15 })
+    table = undefined
+    requireValue((await prepare()).progress, 'schema')
   }
   async function archive(row, records, clean, reserve, action) {
     const key = row.id
@@ -322,5 +334,21 @@ export function feishu(env = process.env, request = fetch) {
   async function screenshots(tokens) {
     return Promise.all(tokens.map((t) => api('drive/v1/medias/' + id(t) + '/download')))
   }
-  return { prepare, deliver, findChat, owner, sendCode, report, update, screenshots }
+  async function progress(key, record, text) {
+    if (!(await prepare()).progress) return
+    const link = repairLink(env, key).link + '/board'
+    await update(record, { 执行进度: { text, link } })
+  }
+  return {
+    prepare,
+    prepareProgress,
+    deliver,
+    findChat,
+    owner,
+    sendCode,
+    report,
+    update,
+    progress,
+    screenshots,
+  }
 }

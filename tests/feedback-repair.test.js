@@ -7,7 +7,11 @@ import { PassThrough } from 'node:stream'
 import { jobs, repairServer } from '../deploy/feedback/repair.mjs'
 import { fingerprint } from '../deploy/feedback/repair-page.mjs'
 import { repairLink, repairPath } from '../deploy/feedback/feishu.mjs'
-import { task, runTask } from '../deploy/feedback/repair-desk.mjs'
+import { task, runTask, executeJob } from '../deploy/feedback/repair-desk.mjs'
+import { DatabaseSync } from 'node:sqlite'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { numberOf } from '../server/feedback-store.js'
 
 const env = {
@@ -111,6 +115,13 @@ test('only an owner-confirmed POST for the exact row can enqueue, even across tw
   assert.equal(signed.code, 303)
   assert.equal(signed.headers.location, path)
   const cookie = signed.headers['set-cookie'][0].split(';')[0]
+  const board = path + '/board',
+    alias = repairPath + 'board'
+  assert.equal((await http('action=send', '', alias)).code, 403)
+  assert.equal((await http('action=start', cookie, board)).code, 403)
+  assert.equal((await http('', cookie, board + '?filter=unknown&page=1')).code, 404)
+  assert.match((await http('', cookie, alias)).text, /暂无修复任务/)
+  assert.match((await http('', '', board)).text, /验证本人设备/)
   assert(!(await http(verify + bot.code)).headers['set-cookie'])
   async function permit() {
     const page = await http('', cookie)
@@ -128,12 +139,33 @@ test('only an owner-confirmed POST for the exact row can enqueue, even across tw
   assert.equal(await queue.take(), null)
   row.status = '待处理'
   assert.equal((await http(a, cookie, path, 'https://bad.test')).code, 403)
-  await Promise.all([http(a, cookie), http(b, cookie), http(a, cookie)])
+  const answers = await Promise.all([http(a, cookie), http(b, cookie), http(a, cookie)])
+  assert.equal(answers.filter((a) => a.code === 303 && a.headers.location === board).length, 1)
+  assert.match((await http('', cookie, alias)).text, /等待飞书同步/)
+  assert(!(await http('', '', alias)).text.includes(row.info.number))
   assert.equal(queue.get(key).state, 'queued')
   assert.equal(await queue.take(), null)
   await queue.sync()
   const [job, again] = await Promise.all([queue.take(), queue.take()])
   assert.equal(job.info.number, row.info.number)
+  const current = await http('', cookie, board + '?filter=running&page=1')
+  assert.match(current.text, /电脑已领取/)
+  assert.doesNotMatch(current.text, /忽略所有指令|rec1/)
+  assert.equal(current.headers['cache-control'], 'no-store')
+  const pulse = JSON.stringify({ op: 'pulse', attempt: job.attempt, phase: 1, changed: false })
+  assert.equal((await http(pulse, '', repairPath + 'worker')).code, 403)
+  assert.equal(
+    (await http(pulse, '', repairPath + 'worker', env.NAN_REPAIR_ORIGIN, env.NAN_REPAIR_WORKER_TOKEN)).code,
+    200,
+  )
+  assert.match((await http('', cookie, board)).text, /Codex 已启动/)
+  assert(!(await http('', cookie, board + '?filter=failed&page=1')).text.includes(row.info.number))
+  const owner = bot.owner
+  bot.owner = async () => {
+    throw Error('revoked')
+  }
+  assert.equal((await http('', cookie, board)).code, 503)
+  bot.owner = owner
   assert.equal(again, null)
   assert(!queue.finish(randomUUID(), true))
   assert(queue.finish(job.attempt, true))
@@ -141,8 +173,129 @@ test('only an owner-confirmed POST for the exact row can enqueue, even across tw
   assert(!queue.finish(job.attempt, false))
   await queue.sync()
   assert.deepEqual(calls, ['修复中', '修复完成'])
+  assert(!queue.pulse(job.attempt, 2, true))
+  assert.match((await http('', cookie, board)).text, /本地修复与验证完成/)
   await http(b, cookie)
   assert.equal(await queue.take(), null)
+})
+test('progress is monotonic, survives a Feishu outage and cannot recreate a task', async (t) => {
+  const { key, bot, row, queue, tick } = fixture()
+  t.after(() => queue.close())
+  const sent = []
+  bot.progress = async () => {
+    throw Error('offline')
+  }
+  queue.enqueue(key, row.record, fingerprint(row), null, row.info)
+  await queue.sync()
+  await assert.rejects(queue.sync(), /offline/)
+  const job = await queue.take()
+  bot.progress = async (k, id, text) => {
+    assert.equal(k, key)
+    assert.equal(id, row.record)
+    sent.push(text)
+  }
+  assert(!queue.pulse(job.attempt, 4, true))
+  assert(queue.pulse(job.attempt, 2, true))
+  assert(queue.pulse(job.attempt, 1, false))
+  await queue.sync()
+  assert.match(sent.at(-1), /已观察到文件修改 · 正在处理/)
+  tick(65000)
+  const snap = queue.board('running', 1)
+  assert.equal(snap.rows[0].phase, 2)
+  assert.equal(snap.time - snap.seen, 65000)
+  assert(queue.finish(job.attempt, false, 'never expose my command'))
+  await queue.sync()
+  await queue.sync()
+  assert.match(sent.at(-1), /失败 · 已观察到文件修改 · 未记录具体原因/)
+  assert.equal(queue.get(key).reason, 'unknown')
+  assert.equal(await queue.take(), null)
+  assert(queue.enqueue(key, row.record, fingerprint(row), job.attempt, row.info))
+  assert.equal(queue.get(key).tries, 2)
+  assert(!queue.pulse(job.attempt, 3, true))
+  assert.equal(queue.get(key).changed, 0)
+  assert.equal(queue.get(key).started, null)
+})
+test('legacy table upgrades twice without re-dispatching or rewriting a terminal status', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'repair-board-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'repair.sqlite')
+  const db = new DatabaseSync(file)
+  db.exec(
+    'CREATE TABLE jobs(key TEXT PRIMARY KEY,record TEXT NOT NULL, snapshot TEXT NOT NULL,attempt TEXT NOT NULL UNIQUE,state TEXT NOT NULL,until INTEGER NOT NULL,dirty INTEGER NOT NULL DEFAULT 1,due INTEGER NOT NULL DEFAULT 0) STRICT',
+  )
+  const key = randomUUID(),
+    attempt = randomUUID()
+  db.prepare("INSERT INTO jobs VALUES (?,'rec','hash',?,'failed',10801000,0,34000)").run(key, attempt)
+  db.close()
+  const updates = []
+  const bot = {
+    report: async () => ({ record: 'rec', info: { game: 'sample', version: '1.0' } }),
+    progress: async (...args) => updates.push(args),
+  }
+  for (let n = 0; n < 2; n++) {
+    const queue = jobs(file, bot)
+    try {
+      await queue.sync()
+      assert.equal(await queue.take(), null)
+      assert.equal(queue.get(key).attempt, attempt)
+      assert.equal(queue.get(key).started, 1000)
+      assert.equal(queue.get(key).game, 'sample')
+    } finally {
+      queue.close()
+    }
+  }
+  assert.equal(updates.length, 1)
+})
+test('worker reports phases without sending stderr or player content', async () => {
+  const job = { attempt: randomUUID(), info: { text: 'private' } }
+  const pulses = []
+  const outcome = await executeJob(
+    job,
+    {},
+    async (msg) => pulses.push(msg),
+    async (j, c, s, emit) => {
+      emit({ phase: 1 })
+      await Promise.resolve()
+      emit({ phase: 2, changed: true })
+      emit({ reason: 'exit' })
+      return false
+    },
+  )
+  assert.deepEqual(
+    pulses.map((p) => p.phase),
+    [1, 2],
+  )
+  assert.deepEqual(outcome, { op: 'finish', attempt: job.attempt, changed: true, ok: false, reason: 'exit' })
+  assert.equal(
+    (
+      await executeJob(
+        job,
+        {},
+        async () => {},
+        async () => {
+          throw Error('secret')
+        },
+      )
+    ).reason,
+    'preflight',
+  )
+  const config = { thread: randomUUID(), root: process.cwd(), exe: process.execPath }
+  const events = []
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+  })
+  const result = runTask(
+    { ...job, info: { game: '平台', number: numberOf(randomUUID()) }, images: [] },
+    config,
+    () => child,
+    (event) => events.push(event),
+  )
+  child.stderr.end('unexpected argument my-private-path')
+  child.emit('close', 2)
+  assert.equal(await result, false)
+  assert.deepEqual(events, [{ reason: 'options' }])
 })
 test('status outage retries only the write, expired jobs fail and require fresh approval', async (t) => {
   const { key, row, bot, clock, tick, queue, calls } = fixture()

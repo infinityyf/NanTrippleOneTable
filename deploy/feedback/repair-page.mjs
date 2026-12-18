@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { numberOf } from '../../server/feedback-store.js'
+import { renderBoard, describe } from './repair-board.mjs'
 
 const escape = (value) =>
   String(value).replace(
@@ -48,7 +49,7 @@ export function pages({ bot, queue, now = Date.now }) {
     challenges = new Map(),
     confirmations = new Map()
   let nextCode = 0
-  return async function page({ key, res, cookie, data, path }) {
+  return async function page({ key, res, cookie, data, path, board, link }) {
     const show = (title, content) => view(res, key, title, content)
     const time = now()
     for (const m of [sessions, challenges, confirmations])
@@ -56,6 +57,13 @@ export function pages({ bot, queue, now = Date.now }) {
     const session = /(?:^|;\s*)__Secure-nan-repair=([\w-]{43})(?:;|$)/.exec(cookie)?.[1]
     const action = data?.get('action')
     if (!sessions.has(session)) {
+      if (board && !key) {
+        header(
+          res,
+          '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>南桌游社 · 修复看板</title><main style="max-width:30em;margin:12vh auto;padding:24px;font:16px/1.8 system-ui;color:#173f38"><h1>修复看板</h1>请从飞书反馈表的「执行进度」打开看板，验证群主身份后即可在此设备直接访问。</main></html>',
+        )
+        return
+      }
       if (action === 'send') {
         if (time < nextCode || challenges.size >= 6)
           return show('请稍后再试', '<p>验证消息发送过于频繁。请在一分钟后重新打开卡片。</p>')
@@ -110,6 +118,11 @@ export function pages({ bot, queue, now = Date.now }) {
     const permit = data && confirmations.get(data.get('permit'))
     if (action === 'start') confirmations.delete(data.get('permit'))
     await bot.owner()
+    if (board) {
+      const filter = board[2] && board[2] !== 'all' ? board[2] : ''
+      header(res, renderBoard(queue.board(filter, Number(board[3] || 1)), link, escape))
+      return
+    }
     const row = await bot.report(key)
     const item = queue.get(key)
     const detail =
@@ -125,7 +138,10 @@ export function pages({ bot, queue, now = Date.now }) {
       escape(row.info.text) +
       '</article><a href="' +
       escape(row.url) +
-      '" rel="noreferrer">查看反馈与截图</a>'
+      '" rel="noreferrer">查看反馈与截图</a>　<a href="' +
+      escape(path) +
+      '/board">修复看板</a>' +
+      (item ? '<p>本次执行 · ' + escape(describe(item)) + '</p>' : '')
     const active = item && ['queued', 'running'].includes(item.state)
     if (active || item?.state === 'done' || !['待处理', '修复失败'].includes(row.status) || item?.dirty)
       return show(
@@ -150,9 +166,11 @@ export function pages({ bot, queue, now = Date.now }) {
         permit.status !== row.status
       )
         return show('确认已失效', '<p>记录已变化或确认已过期。请从飞书重新打开并核对。</p>')
-      if (!queue.enqueue(key, row.record, snapshot, item?.attempt))
+      if (!queue.enqueue(key, row.record, snapshot, item?.attempt, row.info))
         return show('已有任务', '<p>请从表格查看最新状态。</p>')
-      return show('已提交给 Codex', detail + '<p>这台电脑在线后会按顺序处理。结果会回写原记录。</p>')
+      res.writeHead(303, { Location: path + '/board' })
+      res.end()
+      return
     }
     const id = nonce()
     if (confirmations.size > 200) confirmations.clear()

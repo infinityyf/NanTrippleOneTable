@@ -42,7 +42,7 @@ export function task(job, config) {
   ].join('\n')
   return { prompt, parts: platform ? [] : ['projects', info.game] }
 }
-export async function runTask(job, config, launch = spawn) {
+export async function runTask(job, config, launch = spawn, report = () => {}) {
   const { prompt, parts } = task(job, config)
   const root = realpathSync(config.root),
     cwd = realpathSync(join(root, ...parts))
@@ -90,7 +90,7 @@ export async function runTask(job, config, launch = spawn) {
       env,
       shell: false,
       windowsHide: true,
-      stdio: ['pipe', 'pipe', 'ignore'],
+      stdio: ['pipe', 'pipe', 'pipe'],
       timeout: 2 * 3600000,
     })
     child.stdin.on('error', () => {})
@@ -100,11 +100,22 @@ export async function runTask(job, config, launch = spawn) {
         last,
         verified = false,
         finished = false,
-        bad = false
+        bad = false,
+        reason,
+        diagnostic = ''
+      // Only classify a bounded prefix in memory. Never forward command output or paths.
+      child.stderr?.on('data', (chunk) => {
+        if (diagnostic.length < 4096) diagnostic += chunk.toString().slice(0, 4096)
+      })
+      function fail(kind) {
+        report({ reason: kind })
+        return false
+      }
       child.stdout.setEncoding('utf8')
       child.stdout.on('data', (chunk) => {
         buffer += chunk
         if (buffer.length > 8 * 1024 * 1024) {
+          reason = 'stream'
           bad = true
           child.kill()
           return
@@ -116,45 +127,114 @@ export async function runTask(job, config, launch = spawn) {
             const e = JSON.parse(line)
             if (e.type === 'thread.started') {
               if (e.thread_id !== config.thread) {
+                reason = 'thread'
                 bad = true
                 child.kill()
                 return
               }
               verified = true
+              report({ phase: 1 })
             }
+            if (verified && e.type === 'item.started' && e.item?.type === 'command_execution')
+              report({ phase: 2 })
+            if (
+              verified &&
+              e.type === 'item.completed' &&
+              e.item?.type === 'file_change' &&
+              e.item.status === 'completed'
+            )
+              report({ phase: 2, changed: true })
             if (e.type === 'item.completed' && e.item?.type === 'agent_message') last = e.item.text
-            if (e.type === 'turn.completed') finished = true
-            if (e.type === 'turn.failed') bad = true
+            if (e.type === 'turn.completed') {
+              finished = true
+              if (verified) report({ phase: 3 })
+            }
+            if (e.type === 'turn.failed') {
+              bad = true
+              reason = 'turn'
+            }
           } catch {
             bad = true
+            reason = 'stream'
           }
         }
       })
-      child.once('error', () => resolve(false))
+      child.once('error', () => resolve(fail('launch')))
       child.once('close', (code) => {
+        if (bad) return resolve(fail(reason))
+        if (!verified || code !== 0 || !finished) {
+          const kind = /not logged in|unauthorized|authentication required|please log in/i.test(diagnostic)
+            ? 'login'
+            : /not inside a trusted directory|git repository/i.test(diagnostic)
+              ? 'directory'
+              : /unexpected argument|invalid value|usage: codex/i.test(diagnostic)
+                ? 'options'
+                : /permission denied|access is denied|拒绝访问/i.test(diagnostic)
+                  ? 'denied'
+                  : child.killed
+                    ? 'timeout'
+                    : verified
+                      ? 'exit'
+                      : 'startup'
+          return resolve(fail(kind))
+        }
         try {
           const result = JSON.parse(last)
+          if (result.success === false) return resolve(fail('unverified'))
           resolve(
-            Boolean(
-              !bad &&
-              verified &&
-              finished &&
-              code === 0 &&
-              result.success === true &&
+            (result.success === true &&
               typeof result.summary === 'string' &&
-              result.summary.trim() &&
+              !!result.summary.trim() &&
               typeof result.verification === 'string' &&
-              result.verification.trim(),
-            ),
+              !!result.verification.trim()) ||
+              fail('format'),
           )
         } catch {
-          resolve(false)
+          resolve(fail('format'))
         }
       })
     })
   } finally {
     rmSync(temp, { recursive: true, force: true })
   }
+}
+export async function executeJob(job, config, call, execute = runTask) {
+  let phase = 0,
+    changed = false,
+    reason = 'unknown',
+    busy = false
+  async function pulse() {
+    if (busy) return
+    busy = true
+    try {
+      await call({ op: 'pulse', attempt: job.attempt, phase, changed })
+    } catch {
+    } finally {
+      busy = false
+    }
+  }
+  const timer = setInterval(pulse, 15000)
+  let ok = false
+  try {
+    ok = await execute(job, config, spawn, (event) => {
+      if (event.reason) reason = event.reason
+      if (event.phase > phase || (event.changed && !changed)) {
+        phase = Math.max(phase, event.phase || 0)
+        changed ||= !!event.changed
+        void pulse()
+      }
+    })
+  } catch (e) {
+    reason =
+      e?.message === 'image'
+        ? 'image'
+        : ['scope', 'game'].includes(e?.message) || e?.code === 'ENOENT'
+          ? 'directory'
+          : 'preflight'
+  } finally {
+    clearInterval(timer)
+  }
+  return { op: 'finish', attempt: job.attempt, ok: ok === true, reason, changed }
 }
 export async function runDesk(config, token, request = fetch, execute = runTask) {
   if (!/^https:\/\/[a-z0-9.-]+$/.test(config.origin) || !/^[a-f0-9]{64}$/.test(token))
@@ -181,11 +261,8 @@ export async function runDesk(config, token, request = fetch, execute = runTask)
           delay = 15000
           continue
         }
-        let ok = false
-        try {
-          ok = await execute(job, config)
-        } catch {}
-        writeFileSync(pending + '.tmp', JSON.stringify({ op: 'finish', attempt: job.attempt, ok }), {
+        const outcome = await executeJob(job, config, call, execute)
+        writeFileSync(pending + '.tmp', JSON.stringify(outcome), {
           mode: 0o600,
         })
         renameSync(pending + '.tmp', pending)

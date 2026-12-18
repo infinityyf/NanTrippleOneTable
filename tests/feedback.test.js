@@ -313,7 +313,14 @@ function fake() {
       state.tables.push(table)
       return ok(table)
     }
-    if (pathname.endsWith('/fields')) return ok({ items: state.tables[0].fields })
+    if (pathname.endsWith('/fields')) {
+      if (body) state.tables[0].fields.push(body)
+      return ok({ items: state.tables[0].fields })
+    }
+    if (pathname.endsWith('/records/rec1') && options.method === 'PUT') {
+      Object.assign(state.records[0].fields, body.fields)
+      return ok({ record: state.records[0] })
+    }
     if (pathname.endsWith('/upload_all')) {
       const parts = await Array.fromAsync(options.body)
       const form = await new Response(Buffer.concat(parts), { headers: options.headers }).formData()
@@ -454,4 +461,11 @@ test('optional repair link on the Feishu row matches the card and never creates 
   assert.equal(actions[1].url, link.link)
   assert.equal(f.records[0].fields.状态, '待处理')
   assert.equal((await client.report(f.records[0].fields.归档键)).record, 'rec1')
+  await client.prepareProgress()
+  await client.prepareProgress()
+  assert.equal(f.tables[0].fields.filter((field) => field.field_name === '执行进度').length, 1)
+  await client.progress(f.records[0].fields.归档键, 'rec1', '等待电脑接收')
+  assert.deepEqual(f.records[0].fields.执行进度, { text: '等待电脑接收', link: link.link + '/board' })
+  assert.equal(f.records[0].fields.状态, '待处理')
+  assert.equal(f.messages.length, 1)
 })
