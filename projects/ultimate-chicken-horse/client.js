@@ -75,6 +75,8 @@ let clock = '',
   releaseSeq = 0,
   mask = 0,
   drawn = 0,
+  lastPaint = 0,
+  inputPaint = null,
   lastFrame = 0
 const pressed = new Map(),
   names = new Map()
@@ -98,6 +100,8 @@ const keys = {
   KeyR: 64,
 }
 function resetInput() {
+  clearTimeout(inputPaint)
+  inputPaint = null
   pressed.clear()
   mask = 0
   for (const b of $('touch').children) for (const k of b.children) k.classList.remove('held')
@@ -327,6 +331,9 @@ function onView(view) {
       lastMask = p.keys
     }
     sendMask()
+    // A visible embedded frame can have a throttled animation clock even
+    // while the host keeps delivering snapshots. Reuse those wakeups.
+    if (!document.hidden && stamp - lastPaint >= 40) paint(stamp)
   }
 }
 function commit() {
@@ -391,11 +398,20 @@ function sendMask(eventTime) {
   })
 }
 function keyChange(id, k, eventTime) {
+  const previous = mask
   if (k) pressed.set(id, k)
   else pressed.delete(id)
   mask = 0
   for (const m of pressed.values()) mask |= m
   sendMask(eventTime)
+  // Give the normal animation callback the first opportunity. If it stalls,
+  // submit one frame for all pending edges without waiting for a round trip.
+  if (previous !== mask && can && s.phase === 'run' && !p.out && !p.finish && inputPaint == null) {
+    inputPaint = setTimeout(() => {
+      inputPaint = null
+      if (can && online && s.phase === 'run' && !p.out && !p.finish) paint(performance.now())
+    }, 20)
+  }
 }
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyI' && !dialog.open && !e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -504,9 +520,13 @@ $('back').onclick = () => {
 }
 function draw(now) {
   requestAnimationFrame(draw)
+  if (can && online && s?.phase === 'run' && !document.hidden) timing.animation(performance.now())
+  paint(now, true)
+}
+function paint(now, frame = false) {
   if (now >= nextStats) showTiming(now)
   if (!s || s.phase === 'lobby' || document.hidden) return
-  sendMask()
+  if (frame) sendMask()
   const live = s.phase === 'run'
   if (!live && s.phase !== 'build' && now - lastFrame < 28) return
   lastFrame = now
@@ -522,9 +542,14 @@ function draw(now) {
     clock = seconds
   }
   if ((s.phase === 'draft' || s.phase === 'end' || s.phase === 'score' || !online) && drawn++ > 1) return
-  const poses = playback.sample(s, level, mask, performance.now())
+  lastPaint = performance.now()
+  if (inputPaint != null) {
+    clearTimeout(inputPaint)
+    inputPaint = null
+  }
+  const poses = playback.sample(s, level, mask, lastPaint)
   render(playback.renderState, level, poses, p?.seat, p?.placed ? null : ghost, error, now / 1000)
-  if (live && can && online) timing.rendered(poses[s.players.indexOf(p)], performance.now())
+  if (live && can && online) timing.rendered(poses[s.players.indexOf(p)], performance.now(), !frame)
 }
 function size() {
   if (!s || s.phase === 'lobby') meadow($('meadow'))

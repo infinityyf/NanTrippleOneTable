@@ -15,10 +15,19 @@ export class Timing {
   inputs = []
   replies = []
   gaps = []
+  animationGaps = []
+  drawGaps = []
+  extraDraws = 0
+  expired = 0
   outstanding = []
   clearPhase() {
     this.outstanding.length = 0
     this.probe = this.pose = this.lastView = null
+    this.lastAnimation = this.lastDraw = null
+  }
+  animation(now) {
+    if (this.lastAnimation != null) record(this.animationGaps, now - this.lastAnimation)
+    this.lastAnimation = now
   }
   key(seq, mask, previous, at) {
     if (mask === previous) return
@@ -39,11 +48,17 @@ export class Timing {
       record(this.inputs, now - this.outstanding.shift().at)
     }
   }
-  rendered(p, now) {
+  rendered(p, now, extra = false) {
+    if (this.lastDraw != null) record(this.drawGaps, now - this.lastDraw)
+    this.lastDraw = now
+    if (extra) this.extraDraws++
     this.pose = p
     const e = this.probe
     if (!e) return
-    if (!p || p.dead || p.out || p.finish || p.cannon || now - e.at > 300) this.probe = null
+    if (now - e.at > 300) {
+      this.expired++
+      this.probe = null
+    } else if (!p || p.dead || p.out || p.finish || p.cannon) this.probe = null
     else if ((p[e.axis] - e.initial) * e.dir > 0.002) {
       record(this.motion, now - e.at)
       this.probe = null
@@ -59,6 +74,9 @@ export class Timing {
       '按键确认视图  ' + summary(this.inputs),
       '操作回执  ' + summary(this.replies),
       '竞速收包间隔  ' + summary(this.gaps),
+      '动画回调间隔  ' + summary(this.animationGaps),
+      '画布绘制间隔  ' + summary(this.drawGaps),
+      '本局补绘 ' + this.extraDraws + ' 次 · 位移超时 ' + this.expired + ' 次',
     ].join('\n')
   }
 }
