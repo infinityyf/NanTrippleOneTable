@@ -1,3 +1,4 @@
+import { dangerAreas, insideDanger } from './hazards.js'
 import { createHmac } from 'node:crypto'
 import { area, distance, nearest, pos, segment, sight, maps } from './maps.js'
 import { by, place, live, pick, tell, announce } from './setup.js'
@@ -76,12 +77,23 @@ function strike(s, p, q) {
     const a = pos(p),
       b = pos(bodyPos(q))
     for (const v of live(s))
-      if (v !== p && !v.stomach && v.z === a.z && segment(bodyPos(v), a, b) < 23) kill(s, v, p, '斩击')
+      if (
+        v !== p &&
+        !v.ride &&
+        !v.stomach &&
+        v.z === a.z &&
+        segment(bodyPos(v), a, b) < 23 &&
+        sight(area(s, a.z), a, bodyPos(v))
+      )
+        kill(s, v, p, '斩击')
     place(p, b)
   } else {
     if (!kill(s, q, p)) return tell(s, p, '目标受到保护')
     if (role === 'ninja') {
-      const another = live(s).find((v) => v !== p && distance(p, v) < 60 && visible(s, p, v))
+      const another = live(s).find(
+        (v) =>
+          v !== p && distance(p, bodyPos(v)) < 60 && visible(s, p, v) && sight(area(s, p.z), p, bodyPos(v)),
+      )
       if (another) kill(s, another, p)
     }
   }
@@ -172,14 +184,18 @@ export function actions(s, p) {
     return handles.get(q)
   }
   const nearby = live(s)
-    .filter((q) => q !== p && visible(s, p, q))
+    .filter(
+      (q) =>
+        q !== p && visible(s, p, q) && (!(p.scoped || p.scope > t) || sight(area(s, p.z), p, bodyPos(q))),
+    )
     .sort((a, b) => {
       const delta = distance(p, bodyPos(a)) - distance(p, bodyPos(b))
       if (delta) return delta
       const x = display(s, p, a),
         y = display(s, p, b)
       if (x !== y) return x - y
-      const first = token(a, x), second = token(b, y)
+      const first = token(a, x),
+        second = token(b, y)
       return first < second ? -1 : first > second ? 1 : 0
     })
   const bodies = s.bodies.filter((b) => !b.standing && distance(p, b) < 59 && corpseVisible(s, p, b))
@@ -213,7 +229,10 @@ export function actions(s, p) {
       p.drag = 0
     })
     const tools = area(s, p.z).tools
-    if (['丢尸井', '悬崖', '地陷', '虎笼'].some((k) => tools[k]?.some((i) => at(s, p, i, p.z))))
+    if (
+      (s.map === 12 && insideDanger(dangerAreas(maps[12], '地陷'), p)) ||
+      ['丢尸井', '悬崖', '虎笼'].some((k) => tools[k]?.some((i) => at(s, p, i, p.z)))
+    )
       add('destroy', '销毁遗体', () => {
         s.bodies = s.bodies.filter((v) => v.id !== p.drag)
         p.eaten++

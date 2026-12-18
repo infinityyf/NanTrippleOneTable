@@ -1,8 +1,9 @@
 import { lead } from './motion.js'
-import { hazardRegion, visibility } from './navigation.js'
+import { visibility, stepClear } from './navigation.js'
 import { asset } from './sdk/resources.js'
-import { area, distance } from './maps.js'
-import { icon } from './catalog.js'
+import { area, distance, maps } from './maps.js'
+import { icon, fatal } from './catalog.js'
+import { tracks, travel, swept, along, dangerAreas } from './hazards.js'
 
 const cache = new Map()
 function bitmap(path) {
@@ -188,9 +189,8 @@ function fixtures(c, m, t) {
       prop(c, 2, q.x, q.y + 7, 40)
     }
 }
-function dangerZone(c, m, i, blocked = false) {
-  const n = m.nodes[i]
-  const vertices = hazardRegion(m, i)
+function dangerZone(c, n, blocked = false) {
+  const vertices = n.vertices
   const fill = blocked ? '#0d0e18e8' : '#ff391a36',
     stroke = blocked ? '#ba7d54' : '#ff5b45'
   if (!vertices) {
@@ -215,6 +215,87 @@ function dangerZone(c, m, i, blocked = false) {
   c.stroke()
   c.restore()
 }
+function doors(c, m) {
+  for (const [[x, y], [a, b]] of m.doors || []) {
+    line(c, { x, y }, { x: a, y: b }, 9, '#34131b')
+    line(c, { x, y }, { x: a, y: b }, 5, '#ffad4b')
+    label(c, '锁', (x + a) / 2, (y + b) / 2 + 5, '#ffeec1', 14)
+  }
+}
+function alertArea(c, m, e, mini) {
+  const info = tracks[e.name]
+  if (!info) {
+    if (fatal.includes(e.name)) {
+      for (const zone of dangerAreas(m, e.name, e.i)) dangerZone(c, zone)
+    } else if (e.name !== '锁门' && !(e.name === '随机锁门' && !e.z)) {
+      const q = m.nodes[e.i]
+      dot(c, q.x, q.y, 22, '#ff4d2330', '#ff8955', 3)
+    }
+    return
+  }
+  const at = travel(info, e.fraction),
+    q = along(info, at)
+  c.save()
+  c.lineJoin = c.lineCap = 'round'
+  const paint = (points, color, width) => {
+    if (points.length === 2 && points[0].x === points[1].x && points[0].y === points[1].y) {
+      dot(c, points[0].x, points[0].y, width / 2, color)
+      return
+    }
+    c.beginPath()
+    for (const p of points) c.lineTo(p.x, p.y)
+    c.strokeStyle = color
+    c.lineWidth = width
+    c.stroke()
+  }
+  const remaining = swept(info, Math.max(0, at), info.length)
+  paint(remaining, '#ff342334', 2 * info.radius)
+  c.setLineDash([9, 6])
+  paint(remaining, '#ff9367c4', 3)
+  c.setLineDash([])
+  if (at >= 0) paint(swept(info, at, at), '#f1382cdd', 2 * info.radius)
+  if (mini) marker(c, q, '#ffdf68', 13)
+  else if (at >= 0) {
+    c.translate(q.x, q.y)
+    c.rotate(q.angle)
+    if (e.name === '校车') {
+      c.scale(-1, 0.68)
+      prop(c, 9, 0, 52, 112)
+    } else if (e.name === '滚石') {
+      c.rotate(at / 24)
+      dot(c, 0, 0, 24, '#554135', '#281f27', 2)
+      dot(c, -5, -6, 16, '#786655')
+      dot(c, -12, -13, 5, '#a58a6b')
+    } else {
+      for (const x of [-24, 0, 24]) {
+        const car = along(info, at + x)
+        c.save()
+        c.rotate(-q.angle)
+        c.translate(car.x - q.x, car.y - q.y)
+        c.rotate(car.angle)
+        for (const y of [-13, 13]) {
+          dot(c, -6, y, 3, '#202236', '#090e1f', 1)
+          dot(c, 6, y, 3, '#202236', '#090e1f', 1)
+        }
+        c.fillStyle = '#be332d'
+        c.strokeStyle = '#351926'
+        c.lineWidth = 1.5
+        c.beginPath()
+        c.roundRect(-11, -13, 22, 26, 6)
+        c.fill()
+        c.stroke()
+        c.fillStyle = '#192138'
+        c.fillRect(-7, -9, 11, 18)
+        line(c, { x: -5, y: -8 }, { x: -5, y: 8 }, 3, '#6b4457')
+        line(c, { x: 1, y: -10 }, { x: 1, y: 10 }, 2, '#e9ac58')
+        line(c, { x: 6, y: -10 }, { x: 6, y: 10 }, 2, '#fa6930')
+        for (const y of [-7, 7]) dot(c, 8, y, 2, '#fff7ae', '#b46128')
+        c.restore()
+      }
+    }
+  }
+  c.restore()
+}
 function effects(c, m, f, t) {
   const e = f.alert
   if (m.id === 3) {
@@ -232,30 +313,8 @@ function effects(c, m, f, t) {
       const drop = e?.name === '吊灯' ? 1 - e.fraction : 0
       prop(c, 3, q.x + drop * Math.sin(t * 26) * 6, q.y - 9 + drop * 21, 70)
     }
-    if (e?.name === '锁门')
-      for (const [x, y, a, b] of [
-        [658, 598, 718, 598],
-        [658, 734, 720, 734],
-        [551, 649, 551, 712],
-        [824, 642, 824, 700],
-      ]) {
-        line(c, { x, y }, { x: a, y: b }, 7, '#34131b')
-        line(c, { x, y }, { x: a, y: b }, 4, '#e78a42')
-        label(c, '锁', (x + a) / 2, (y + b) / 2 + 4, '#ffeec1')
-      }
   }
   if (!e || e.z !== (m.id === 13 ? 1 : 0)) return
-  if (e.name === '校车') prop(c, 9, 870 - e.fraction * 827, 569, 114)
-  if (e.name === '滚石') {
-    const x = 388 + (1 - e.fraction) * 395
-    c.save()
-    c.translate(x, 189)
-    c.rotate(t * 5)
-    dot(c, 0, 0, 26, '#554135', '#281f27', 3)
-    dot(c, -5, -6, 16, '#786655')
-    dot(c, -12, -13, 5, '#a58a6b')
-    c.restore()
-  }
   if (e.name === '纵火') {
     const n = m.nodes[e.i]
     for (let j = 0; j < 8; j++) {
@@ -273,7 +332,7 @@ function telegraph(c, m, f) {
   c.save()
   c.setLineDash([10, 6])
   line(c, f.beast, target, 4, '#ff614b')
-  dot(c, target.x, target.y, target.r, '#ff332035', '#ffbd57', 3)
+  for (const zone of dangerAreas(m, '热线', target.i)) dangerZone(c, zone)
   c.restore()
 }
 function marker(c, q, color, r = 10) {
@@ -307,9 +366,10 @@ export function drawMap(canvas, v, full = false) {
         { once: true },
       )
   }
-  c.drawImage(plan(m), 0, 0)
+  c.drawImage(plan(maps[m.id]), 0, 0)
+  doors(c, m)
   for (const n of m.nodes) {
-    if (!p.z && f.blocked.includes(n.i)) dangerZone(c, m, n.i, true)
+    if (!p.z && f.blocked.includes(n.i)) dangerZone(c, dangerAreas(m, '废墟', n.i)[0], true)
     if (full) {
       const facilities = Object.entries(m.tools)
         .filter(([, arr]) => arr.includes(n.i))
@@ -335,10 +395,13 @@ export function drawMap(canvas, v, full = false) {
     }
   if (f.ring) dot(c, m.nodes[0].x, m.nodes[0].y, f.ring, 'transparent', '#ffce64', 5)
   if (f.warning) telegraph(c, m, f)
-  if (f.ray) line(c, f.beast, f.ray, 19, '#97ecff')
+  if (f.ray) {
+    line(c, f.beast, f.ray, 66, '#a8fff950')
+    line(c, f.beast, f.ray, 6, '#97ecff')
+  }
   for (const q of f.pins)
     if (q.z === p.z) marker(c, q, q.kind === 'body' ? '#6ca3ff' : '#ff715e', full ? 10 : 9)
-  if (f.alert && f.alert.z === p.z) dangerZone(c, m, f.alert.i)
+  if (f.alert && f.alert.z === p.z) alertArea(c, m, f.alert, true)
   for (const q of f.alert?.rabbits || []) marker(c, q, 'white', 18)
   if (f.ping) dot(c, f.ping.x, f.ping.y, 270, 'transparent', f.hot ? '#ec5353' : '#58ff8a', 7)
   if (Number.isFinite(p.x)) marker(c, p, '#4fffd6', full ? 14 : 11)
@@ -365,12 +428,18 @@ export function paint(canvas, v, now, nickname, intent) {
   }
   const c = canvas.getContext('2d'),
     zoom = p.scope ? 0.55 : Math.max(1.08, Math.min(4.4, w / (w < 650 ? 290 : 466), h / 295))
-  const ahead = lead(m, p, intent, now)
+  const footing = area(v, p.z, p)
+  const ahead = lead(footing, p, intent, now)
   const elapsed = Math.max(0, now - lastFrame)
   const blend = 1 - Math.exp(-elapsed / 46)
   const follow = ahead === p ? blend : 1 - Math.exp(-elapsed / 22)
   lastFrame = now
-  if (!cam || distance(cam, p) > 130 || cam.seat !== p.id) {
+  if (
+    !cam ||
+    distance(cam, p) > 130 ||
+    cam.seat !== p.id ||
+    (!p.dead && !p.anchor && !stepClear(footing, cam, ahead))
+  ) {
     cam = { ...p, seat: p.id }
     previous.clear()
   }
@@ -401,6 +470,7 @@ export function paint(canvas, v, now, nickname, intent) {
   }
   fixtures(c, m, t)
   effects(c, m, f, t)
+  doors(c, m)
   if (p.route?.length) {
     c.save()
     c.setLineDash([0.6, 8])
@@ -454,8 +524,9 @@ export function paint(canvas, v, now, nickname, intent) {
     const e = f.alert
     if (e.z === p.z) {
       const n = m.nodes[e.i]
-      dangerZone(c, m, n.i)
-      label(c, e.name, n.x, n.y - 39, '#ff948d', 13)
+      alertArea(c, m, e, false)
+      if (!tracks[e.name] && e.name !== '锁门' && e.name !== '地陷' && distance(p, n) > 55)
+        label(c, e.name, n.x, n.y - 39, '#ff948d', 13)
     }
     if (e.monster) label(c, e.name, e.monster.x, e.monster.y, '#ff5973', 20)
     for (const q of e.rabbits) {
@@ -466,7 +537,7 @@ export function paint(canvas, v, now, nickname, intent) {
   for (const i of f.blocked)
     if (!p.z) {
       const q = m.nodes[i]
-      dangerZone(c, m, i, true)
+      dangerZone(c, dangerAreas(m, '废墟', i)[0], true)
       label(c, '封路', q.x, q.y)
     }
   const next = new Map(),
@@ -474,7 +545,8 @@ export function paint(canvas, v, now, nickname, intent) {
   function draw(q, corpse = false) {
     const key = q.me ? 'me' : q.id + '-' + q.color
     let a = previous.get(key)
-    const k = !corpse && q.id && a && distance(a, q) < 80 ? blend : 1
+    const k =
+      !corpse && !q.me && q.id && a && distance(a, q) < 80 && (q.ghost || stepClear(m, a, q)) ? blend : 1
     let x = k === 1 ? q.x : a.x + (q.x - a.x) * k,
       y = k === 1 ? q.y : a.y + (q.y - a.y) * k
     if (q.me) {

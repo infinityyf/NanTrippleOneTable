@@ -1,7 +1,8 @@
+import { dangerAreas, insideDanger } from './hazards.js'
 import { visible } from './perception.js'
 import { social, roleName } from './catalog.js'
 import { live, by, announce, tell, spawn, place, pick, mix, assignTasks } from './setup.js'
-import { maps, pos, distance, segment } from './maps.js'
+import { maps, pos, distance, segment, area, sight } from './maps.js'
 
 export function win(s, why, group) {
   if (s.phase === 'end') return
@@ -74,8 +75,7 @@ export function check(s) {
       p.cd = s.t
       announce(s, '死神乌鸦降临')
     }
-    if (all === 1 && ['crow', 'hawk', 'raven', 'falcon'].includes(p.role))
-      return solo(s, p, '最后幸存者')
+    if (all === 1 && ['crow', 'hawk', 'raven', 'falcon'].includes(p.role)) return solo(s, p, '最后幸存者')
   }
   if (tasks) return win(s, '鹅阵营完成了全部任务', '鹅')
   if (!ducks && !alive.some((p) => ['falcon', 'pelican', 'raven', 'hawk', 'crow'].includes(p.role)))
@@ -95,9 +95,8 @@ export function check(s) {
     if (couple) return win(s, '恋人携手生还', [couple.id, couple.love])
   }
   const falcon = role('falcon')
-  const last = all <= 3 && falcon && !falcon.stomach
-    ? falcon
-    : outside <= 3 && (pelican || role('survivalist'))
+  const last =
+    all <= 3 && falcon && !falcon.stomach ? falcon : outside <= 3 && (pelican || role('survivalist'))
   if (last) {
     if (s.finalist !== last.id) {
       s.finalist = last.id
@@ -123,7 +122,9 @@ export function kill(s, p, killer = null, cause = '刀击', erase = false) {
   if (cause === '刀击' && killer) {
     if (
       p.role === 'gravy' &&
-      live(s).some((q) => q !== p && q !== killer && !q.stomach && distance(q, p) < 92)
+      live(s).some(
+        (q) => q !== p && q !== killer && !q.stomach && distance(q, p) < 92 && sight(area(s, p.z), p, q),
+      )
     )
       return false
     const guard = live(s).find(
@@ -132,6 +133,8 @@ export function kill(s, p, killer = null, cause = '刀击', erase = false) {
         q.mark === p.id &&
         !q.stomach &&
         segment(q, killer, p) < 20 &&
+        sight(area(s, p.z), q, p) &&
+        sight(area(s, p.z), q, killer) &&
         distance(q, killer) < distance(killer, p) &&
         distance(q, p) < distance(killer, p),
     )
@@ -154,7 +157,7 @@ export function kill(s, p, killer = null, cause = '刀击', erase = false) {
   p.bomb = 0
   p.ride = null
   p.revenge = 0
-  const sinkhole = s.map === 12 && maps[12].tools.地陷.some((i) => distance(p, maps[12].nodes[i]) <= 49)
+  const sinkhole = s.map === 12 && insideDanger(dangerAreas(maps[12], '地陷'), p)
   if (!erase && !sinkhole)
     s.bodies.push({
       ...pos(p),
@@ -192,7 +195,7 @@ export function meeting(s, p, why, victim = 0) {
   s.reporter = p?.id || 0
   s.victim = victim
   s.sacrifice = why === '献祭会议'
-  if (s.event && !(s.event.name === '关灯' && [4, 11].includes(s.map))) s.event = null
+  if (s.event && !s.event.lower && !(s.event.name === '关灯' && [4, 11].includes(s.map))) s.event = null
   const body = s.bodies.find((b) => b.id === victim)
   s.trail = s.bodies.map((b) => ({ ...pos(b), id: b.id }))
   for (const q of s.ps) {
@@ -214,6 +217,9 @@ export function meeting(s, p, why, victim = 0) {
       dx: 0,
       dy: 0,
       ride: null,
+      departure: null,
+      food: false,
+      water: false,
       radio: 0,
       phone: 0,
       private: false,
