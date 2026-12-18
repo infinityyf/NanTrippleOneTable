@@ -42,9 +42,18 @@ function sample(track,now,rate,lead){
   if(elapsed<outMs)return {hook:'out',len:origin+elapsed*OUT_RATE,angle:p.angle}
   const remaining=edge-(elapsed-outMs)*back
   if(p.hook!=='aim' && remaining>REST)return {hook:'in',len:remaining,angle:p.angle}
-  const swing=p.hook==='aim'?elapsed:Math.max(0,elapsed-outMs-(edge-REST)/back)
+  // The confirmed cast already includes the input delay. Start the predicted
+  // swing at the exact return angle, without adding that delay a second time.
+  let swing=Math.max(0,elapsed-outMs-(edge-REST)/back)
+  if(p.hook==='aim'){
+    // Reconcile time, not angle. Even a backlog of views cannot reverse the
+    // pendulum's phase or move it faster than 1.35 times its normal speed.
+    const offset=track.offset??0
+    const duration=Math.max(100,Math.abs(offset)/.35)
+    swing=elapsed+lead+offset*Math.max(0,1-elapsed/duration)
+  }
   const phase=p.phase+swing*rate
-  return {hook:'aim',len:REST,angle:sweep(phase+lead*rate),phase}
+  return {hook:'aim',len:REST,angle:sweep(phase),phase}
 }
 
 export function createResponse(){
@@ -58,7 +67,7 @@ export function createResponse(){
     if(pending || p.hook!=='aim' || !state || self!==p.seat || stage!==state.stage)return
     const old=tracks.get(self)
     const aim=old.drawn?.hook==='aim'?old.drawn:sample(old,now,rate,lead??0)
-    pending={shot:p.shot,at:now,phase:aim.phase}
+    pending={shot:p.shot,at:now,phase:aim.phase-(lead??0)*rate}
     const cast={...p,shot:p.shot+1,angle:aim.angle,phase:aim.phase,hook:'out',len:REST+4}
     tracks.set(self,path(cast,state,now,cast.len,now-stamp))
     return pending
@@ -100,23 +109,27 @@ export function createResponse(){
       }
       const same=sameShot && old.p.hook===p.hook
       const flight=same && p.hook==='out'
-      if(same && p.hook==='aim'){
-        // Slew the clock a little under jitter instead of resetting each frame.
-        const error=(p.phase-old.p.phase)/rate-(now-old.at)
-        if(Math.abs(error)<300){
-          old.at-=Math.max(-3,Math.min(3,error*.12))
-          continue
-        }
-      }
       if(same && p.hook==='in' && old.p.load?.id===p.load?.id)continue
       if(flight && !changed && p.angle===old.p.angle && p.len<=old.edge)continue
       // A flight confirmation retains the local start time. An authoritative
       // catch, miss, blast or contested item changes the path immediately.
       const next=flight?path(p,s,old.at,old.origin):path(p,s,now)
-      if(sameShot && old.drawn){
+      if(sameShot && (old.drawn || !flight)){
+        next.drawn=old.drawn
         const prior=pose(p,now)
-        const target=sample(next,now,rate,local?lead??0:0)
-        next.correction={at:now,len:prior.len-target.len,angle:prior.angle-target.angle}
+        const advance=local?lead??0:0
+        if(p.hook==='aim'){
+          next.offset=((prior.phase??old.p.phase)-p.phase)/rate-advance
+        }
+        // A late angle confirmation or blast can change the direction of the
+        // claw or its reel speed, but cannot let out the same rope again.
+        if(p.hook==='in' && prior.hook!=='out' && (same || old.target===(p.load?.id??null))){
+          if(prior.hook==='aim')continue
+          next.edge=Math.min(next.edge,prior.len)
+        }
+        const target=sample(next,now,rate,advance)
+        if(prior.len!==target.len || Math.abs(prior.angle-target.angle)>1e-9)
+          next.correction={at:now,len:prior.len-target.len,angle:prior.angle-target.angle}
       }
       tracks.set(p.seat,next)
     }

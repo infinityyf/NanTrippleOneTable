@@ -511,6 +511,78 @@ test('a late turnaround on the expected item cannot extend a returning rope a se
   assert(later.len<before.len)
   assert(motion.pose(back,260).len<later.len)
 })
+test('a delayed drop resumes the swing without a jump or a backwards correction',()=>{
+  const motion=createResponse(),s=setup(),p=s.crew[0]
+  s.objects=[]
+  const sync=now=>motion.sync({...s,crew:[{...p}]},1,now)
+  sync(0)
+  motion.pose(p,0)
+  motion.start(p,1,0)
+  // The host receives the press 120 ms later. Send real 50 ms rule frames.
+  let previous,returned=false,confirmed=false
+  for(let t=10;t<=1800;t+=10){
+    if(t%50===0){
+      if(t===150){
+        tick(s,20)
+        send(s,'drop',{shot:0})
+        tick(s,30)
+      }else tick(s,50)
+      sync(t)
+    }
+    const pose=motion.pose(p,t)
+    if(pose.hook==='aim'){
+      returned ||= p.hook==='in'
+      confirmed ||= p.hook==='aim' && p.shot===1
+      // This shot is still within the increasing part of the first sweep.
+      const step=pose.angle-previous.angle
+      assert(step>=0 && step<.03,'unexpected swing at '+t+' ms: '+step)
+    }
+    previous=pose
+  }
+  assert(returned && confirmed)
+  // After eight updates the displayed phase is within 1 ms of the learned lead.
+  assert(Math.abs(previous.phase-p.phase-.12*speed(1))<.001*speed(1))
+  motion.start(p,1,1800)
+  assert.equal(motion.pose(p,1801).angle,previous.angle)
+})
+test('a burst of delayed aim snapshots cannot wind the swing clock backwards',()=>{
+  const motion=createResponse(),s=setup(),p=s.crew[0]
+  motion.sync(s,null,0)
+  const before=motion.pose(p,480)
+  for(const t of [100,150,200,250,300,350,400,450]){
+    const phase=t*.001*speed(1)
+    motion.sync({...s,crew:[{...p,phase,angle:sweep(phase)}]},null,480)
+  }
+  assert(Math.abs(motion.pose(p,480).angle-before.angle)<1e-9)
+  const later=motion.pose(p,500)
+  assert(later.angle>before.angle && later.angle-before.angle<.05)
+  assert(Math.abs(motion.pose(p,700).angle-sweep(.67*speed(1)))<1e-6)
+})
+test('a missed outbound update cannot make a confirmed empty reel extend a second time',()=>{
+  const motion=createResponse(),s=setup(),p=s.crew[0]
+  s.objects=[]
+  motion.sync(s,1,0)
+  motion.pose(p,0)
+  motion.start(p,1,0)
+  const before=motion.pose(p,800)
+  assert.equal(before.hook,'in')
+  const phase=.12*speed(1)
+  const back={...p,shot:1,hook:'in',phase,angle:sweep(phase),len:503}
+  motion.sync({...s,crew:[back]},1,800)
+  const after=motion.pose(back,890)
+  assert(after.len<before.len)
+  assert.equal(after.angle,back.angle)
+})
+test('a late blast confirmation cannot stretch a reeling rope back towards the ore',()=>{
+  const motion=createResponse(),s=setup(),p=s.crew[0]
+  Object.assign(p,{shot:1,hook:'in',len:420,load:ore('g')})
+  motion.sync(s,1,0)
+  const before=motion.pose(p,300)
+  const blasted={...p,load:null,len:410}
+  motion.sync({...s,crew:[blasted]},1,300)
+  assert(motion.pose(blasted,330).len<before.len)
+  assert.equal(motion.pose(blasted,650).hook,'aim')
+})
 test('an unanswered input stays locked until a fresh view rules out the pending shot',()=>{
   const motion=createResponse(),s=setup(),p=s.crew[0]
   s.objects=[]

@@ -75,8 +75,11 @@ function animate(now) {
     if(picture.status==='map'){
       for(const [i,p] of picture.crew.entries())p.phase=now*.00145+i*.33
     }
-    const lag=picture.status==='dig' && connection ? Math.max(0,now-stamp):0
-    board(ctx,picture,mine?.seat,now,lag,layout,response,throws.frame(now,impactSound))
+    // A view can arrive after the browser timestamps this animation frame.
+    // Sample on the same clock as accept() so a fresh track never starts in the future.
+    const drawTime=performance.now()
+    const lag=picture.status==='dig' && connection ? Math.max(0,drawTime-stamp):0
+    board(ctx,picture,mine?.seat,drawTime,lag,layout,response,throws.frame(drawTime,impactSound))
   }
 }
 requestAnimationFrame(animate)
