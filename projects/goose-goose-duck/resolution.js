@@ -1,3 +1,4 @@
+import { visible } from './perception.js'
 import { social, roleName } from './catalog.js'
 import { live, by, announce, tell, spawn, place, pick, mix, assignTasks } from './setup.js'
 import { maps, pos, distance, segment } from './maps.js'
@@ -108,6 +109,15 @@ export function check(s) {
   s.finale = 0
   s.finalist = 0
 }
+export function grantRevenge(s, avenger, victim, killer) {
+  if (avenger.role !== 'avenger' || !killer || killer === avenger.id || victim === avenger.id) return
+  // A victim may be seen dying, then discovered repeatedly or dragged past us.
+  const seen = (avenger.witnessed ??= [])
+  if (seen.includes(victim)) return
+  seen.push(victim)
+  avenger.revenge = s.t + 10000
+  avenger.cd = s.t
+}
 export function kill(s, p, killer = null, cause = '刀击', erase = false) {
   if (!p || p.dead || p.reaper > s.t || (cause === '环境' && p.role === 'adventurer')) return false
   if (cause === '刀击' && killer) {
@@ -130,11 +140,8 @@ export function kill(s, p, killer = null, cause = '刀击', erase = false) {
   if (p.anchor) place(p, p.anchor)
   if (killer && s.phase === 'roam')
     for (const q of live(s)) {
-      if (q.role === 'avenger' && !q.stomach && distance(q, p) < 145) {
-        q.revenge = s.t + 10000
-        q.cd = s.t
-        q.lastBody = p.id
-      }
+      if (q.role === 'avenger' && distance(q, p) < 145 && visible(s, q, p) && visible(s, q, killer))
+        grantRevenge(s, q, p.id, killer.id)
     }
   p.dead = true
   p.hidden = false

@@ -5,7 +5,7 @@ import { roles, modes, colors, monsters } from './catalog.js'
 import { setup, reduce, by, pick, choose, live, place, tell } from './setup.js'
 import { actions, convert, explode, visible } from './abilities.js'
 import { tickMap, solve, at, infected, night } from './events.js'
-import { check, kill, meeting, tally, resume, guess } from './resolution.js'
+import { grantRevenge, check, kill, meeting, tally, resume, guess } from './resolution.js'
 import { project, voice, discussing, skipOnly, chat } from './view.js'
 const int = (a, b) => z.int().min(a).max(b)
 const config = z.strictObject({
@@ -292,11 +292,7 @@ function personal(s, p, dt) {
   for (const b of s.bodies) {
     if (distance(p, b) > 52 || !sight(area(s, p.z), p, b)) continue
     if (b.standing) b.standing = false
-    if (p.role === 'avenger' && t - b.t < 3500 && p.lastBody !== b.id && b.killer) {
-      p.revenge = t + 10000
-      p.cd = t
-      p.lastBody = b.id
-    }
+    if (t - b.t < 3500) grantRevenge(s, p, b.id, b.killer)
     if (b.invisible && p.team === '鹅') {
       meeting(s, p, '发现隐藏遗体', b.id)
       return

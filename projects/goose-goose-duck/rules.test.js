@@ -881,3 +881,39 @@ test('规则书第 2 页 §1.3，鸭均势先于恋人，恋人先于猎鹰倒�
   check(tasks)
   assert.deepEqual(tasks.winners, [1])
 })
+test('复仇者需看见谋杀，隔墙或关灯时不会泄露，靠近新遗体仍能触发', () => {
+  for (const wall of [true, false]) {
+    const s = round(4, ['duck', 'goose', 'avenger', 'goose', 'goose'])
+    const [duck, victim, avenger] = s.ps
+    const a = { x: 56, y: 212, z: 0 }
+    place(duck, a)
+    place(victim, a)
+    place(avenger, wall ? { x: 96, y: 312, z: 0 } : { x: 56, y: 120, z: 0 })
+    if (!wall) trigger(s, '关灯', 1, duck)
+    assert.ok(distance(avenger, victim) < 145)
+    assert.ok(wall ? !sight(maps[4], avenger, victim) : distance(avenger, victim) > vision(s, avenger))
+    avenger.cd = 5000
+    kill(s, victim, duck)
+    assert.equal(avenger.cd, 5000)
+    assert.ok(!avenger.revenge)
+    place(avenger, a)
+    wait(s, 100)
+    assert.ok(avenger.revenge > s.t)
+    use(s, avenger, 'attack' + duck.alias)
+    assert.equal(avenger.revenge, 0)
+    assert.ok(duck.dead)
+  }
+})
+
+test('复仇者不会从自己的击杀或重复遇见的多具遗体恢复技能', () => {
+  const s = round(4, ['duck', 'goose', 'avenger', 'goose', 'goose', 'goose', 'goose'])
+  const [duck, a, avenger, b, c] = s.ps
+  kill(s, a, duck)
+  kill(s, b, duck)
+  assert.ok(avenger.revenge)
+  use(s, avenger, 'attack' + c.alias)
+  wait(s, 250)
+  assert.ok(c.dead)
+  assert.equal(avenger.revenge, 0)
+  assert.ok(avenger.cd > s.t)
+})

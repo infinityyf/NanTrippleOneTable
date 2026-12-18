@@ -2,12 +2,11 @@ import { hazardRegion, inHazard } from './navigation.js'
 import { danger, semi, fatal, secrets, social, tasks } from './catalog.js'
 import { maps, pos, distance, area, nearest, sight, route } from './maps.js'
 import { place, by, live, announce, tell, pick, mix, assignTasks } from './setup.js'
+import { night } from './perception.js'
+export { night, storm, dark } from './perception.js'
 import { kill, meeting } from './resolution.js'
 export const at = (s, p, i, z = 0) =>
   p.z === z && distance(p, area(s, z).nodes[i]) <= 49 && (p.dead || sight(area(s, z), p, area(s, z).nodes[i]))
-export const night = (s) => s.map === 9 && s.cycle % 80000 >= 60000
-export const storm = (s) => s.map === 8 && s.cycle % 50000 >= 38000
-export const dark = (s) => ['黑暗', '关灯', '室内断电'].includes(s.event?.name)
 export const infected = (s, p) => !!(p.z || s.event?.infect === nearest(s, p).i)
 export function trigger(s, name, i, p, upgrade = false) {
   const critical = danger.includes(name),
