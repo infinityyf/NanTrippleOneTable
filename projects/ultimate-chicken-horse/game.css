@@ -894,3 +894,25 @@ progress::-webkit-progress-value {
     font-size: 1.05em;
   }
 }
+
+#signal[aria-pressed='true'] {
+  background: var(--yellow);
+}
+#timing {
+  position: fixed;
+  right: 1.6%;
+  top: max(10%, 54px);
+  z-index: 3;
+  padding: 0.75em 1em;
+  background: #213042ee;
+  color: #fff9dc;
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(11px, 1vw, 17px);
+  white-space: pre-line;
+  line-height: 1.65;
+  border-radius: 0.8em;
+  pointer-events: none;
+}
+#timing::first-line {
+  color: #ffda59;
+}

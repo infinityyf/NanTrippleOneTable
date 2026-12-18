@@ -2,6 +2,7 @@ import { items, maps, modes, animals } from './world.js'
 import { skinURL, mapURL, itemURL } from './render.js'
 export const $ = (id) => document.getElementById(id)
 export const icons = {
+  signal: 'M4 20v-2m5 2v-6m5 6V9m5 11V4',
   sound: 'M11 4 5 9H2v6h3l6 5z M15 8q4 4 0 8M18 5q7 7 0 14',
   silent: 'M11 4 5 9H2v6h3l6 5z M16 9l6 6m0-6-6 6',
   exit: 'M14 5V3H4v18h10v-2M10 12h12m-5-5 5 5-5 5',
@@ -37,7 +38,7 @@ export function help() {
     '<p><b>① 抢一件道具</b><br>抢到就归你。两人局每轮开两盒，创意背包允许重选。</p>' +
       '<p><b>② 铺路，或者挖坑</b><br>移动鼠标预览，单击放置。触屏点选位置后确认。Q / E 旋转，红色区域禁止建造。炸弹能拆掉已放下的物件。</p>' +
       '<p><b>③ 跑到红旗</b><br>A / D 或方向键移动，Shift 冲刺，空格短按小跳、长按大跳。贴墙再跳可蹬墙，上下键调整滑墙速度，下键蹲伏，R 跳舞。</p>' +
-      '<p><b>④ 别让所有人都通过</b><br>经典派对全过或全灭没有常规分。通关 +1，第一 +0.2，三人以上独享 +0.6，带金币过关 +0.6，陷阱击杀 +0.2。多人达标会加赛 60 秒。</p>',
+      '<p><b>④ 别让所有人都通过</b><br>经典派对全过或全灭没有常规分。通关 +1，第一 +0.2，三人以上独享 +0.6，带金币过关 +0.6，陷阱击杀 +0.2。多人达标会加赛 60 秒。</p><p>点击信号图标或按 I 查看本局延迟。绘制从按键或触屏算到角色首次移动，确认视图包含联网与服务器处理时间。数据只留在当前页面。</p>',
   )
 }
 export function lobby(s, p, v, config, can, host) {

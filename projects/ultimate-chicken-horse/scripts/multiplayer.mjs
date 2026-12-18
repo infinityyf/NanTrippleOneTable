@@ -45,6 +45,7 @@ async function visit(seat, touch = false) {
       fillText = proto.fillText
     let sprite
     window.samples = []
+    window.remote = []
     window.inputs = []
     window.addEventListener(
       'keydown',
@@ -61,6 +62,8 @@ async function visit(seat, touch = false) {
       return drawImage.call(this, img, ...args)
     }
     proto.fillText = function (label, ...args) {
+      if (this.canvas.id === 'stage' && label === '1P' && sprite)
+        window.remote.push([performance.timeOrigin + sprite[0], sprite[1], sprite[2]])
       if (this.canvas.id === 'stage' && label === '我' && sprite) window.samples.push(sprite)
       return fillText.call(this, label, ...args)
     }
@@ -198,7 +201,20 @@ try {
   await waitFor(() => state().players[1].out)
   await shot(b.page, 'touch-race')
   await a.page.bringToFront()
-  const main = a.page.frames()[1]
+  const main = a.page.frames()[1],
+    watcher = b.page.frames()[1]
+  await a.f('#stage').click()
+  await a.page.keyboard.down('s')
+  await waitFor(() => state().players[0].keys === 16)
+  await a.page.keyboard.up('s')
+  await waitFor(() => state().players[0].keys === 0)
+  await sleep(410)
+  const idleSeq = state().players[0].seq
+  await sleep(400)
+  assert.equal(state().players[0].seq, idleSeq, 'idle client must stop sending release packets')
+  await watcher.evaluate(() => {
+    window.remote = []
+  })
   await main.evaluate(() => {
     window.paints = []
     window.gaps = []
@@ -216,7 +232,16 @@ try {
   const player = () => state().players[0]
   await a.page.keyboard.down('d')
   for (const x of [7.35, 13.75, 20.5]) {
-    await waitFor(() => player().x >= x && player().ground, 3000)
+    // Press where the player sees the runner, not where the server was
+    // one uplink ago. Wait for the previous landing to avoid a double jump.
+    await main.waitForFunction(
+      (x) => {
+        const sample = window.samples.at(-1)
+        return sample && sample[1] >= x && sample[2] > (x < 10 ? 11.9 : 10.93)
+      },
+      x,
+      { timeout: 3000 },
+    )
     await a.page.keyboard.down('Space')
     await waitFor(() => player().vy < 0)
     await sleep(490)
@@ -246,6 +271,12 @@ try {
       response,
     }
   })
+  const firstInput = await main.evaluate(() => performance.timeOrigin + window.inputs[0][0])
+  const remoteMs = await watcher.evaluate((start) => {
+    const first = window.remote.find((q) => q[0] > start && q[1] > 5.002)
+    return first ? +(first[0] - start).toFixed(1) : null
+  }, firstInput)
+  assert.ok(remoteMs > 0)
   const gaps = await main.evaluate(() => window.gaps.sort((a, b) => a - b))
   const paint = await main.evaluate(() =>
     window.paints
@@ -255,6 +286,13 @@ try {
   )
   assert.ok(paint.length > 90)
   await sleep(500)
+  await a.f('#signal').click()
+  const timing = await a.f('#timing').innerText()
+  assert.match(timing, /按键确认视图\s+[\d.]+/)
+  assert.match(timing, /起步与起跳绘制\s+[\d.]+/)
+  await shot(a.page, 'timing')
+  await a.page.keyboard.press('i')
+  await a.f('#timing').waitFor({ state: 'hidden' })
   await shot(a.page, 'score')
   await a.f('#ready').click()
   await b.f('#ready').tap()
@@ -265,6 +303,8 @@ try {
     delay,
     variable,
     motion,
+    remoteMs,
+    timing,
     skips,
     disconnectMessages,
     winner: state().winners,

@@ -7,6 +7,7 @@ import { compile } from './mechanisms.js'
 import { suggestion } from './match.js'
 import { render, resize, skinURL, itemURL, mapURL, load } from './render.js'
 import { meadow } from './meadow.js'
+import { Timing } from './timing.js'
 import { Playback } from './playback.js'
 import { activate, play, toggle } from './audio.js'
 import {
@@ -27,6 +28,32 @@ import {
 
 const config = { map: 0, mode: 0, target: 5, rounds: 12, seconds: 45, gravity: 1, jumps: 0 }
 const playback = new Playback()
+let timing = new Timing(),
+  nextStats = 0,
+  connection = 0
+function showTiming(now) {
+  const panel = $('timing')
+  nextStats = now + 400
+  if (!panel.hidden) {
+    const label = timing.text()
+    if (panel.textContent !== label) panel.textContent = label
+  }
+}
+function toggleTiming() {
+  const panel = $('timing')
+  panel.hidden = !panel.hidden
+  $('signal').setAttribute('aria-pressed', String(!panel.hidden))
+  showTiming(performance.now())
+}
+function streamInput(action, id, at = performance.now()) {
+  const session = connection
+  return sdk.input(action, id).then(() => {
+    if (session !== connection || !online) return
+    const elapsed = performance.now() - at
+    if (action.type !== 'keys') playback.observe(elapsed)
+    timing.receipt(elapsed)
+  })
+}
 let s,
   p,
   v,
@@ -87,7 +114,7 @@ async function send(action, stream = true) {
   // Realtime intents have phase and seat guards and must not queue behind that receipt.
   if (!stream) busy = true
   try {
-    if (stream) await sdk.input({ ...action, epoch: s.epoch }, id)
+    if (stream) await streamInput({ ...action, epoch: s.epoch }, id)
     else await sdk.act(action, win, id)
   } catch (e) {
     if (['NETWORK', 'TIMEOUT'].includes(e.code)) {
@@ -231,7 +258,11 @@ function onView(view) {
     if (dialog.open && changed) dialog.close()
     if (s.phase !== 'run' || control) resetInput()
     ghost = null
-    playback.reset()
+    if (control || previous?.matchId !== v.matchId) connection++
+    if (previous?.matchId !== v.matchId || me?.seat !== p?.seat || (control && v.status === 'active'))
+      timing = new Timing()
+    timing.clearPhase()
+    playback.reset(!control && previous?.matchId === v.matchId)
     seq = 0
     lastMask = releaseSeq = 0
     if (changed) play(s.phase)
@@ -283,6 +314,7 @@ function onView(view) {
     can !== (online && v.canAct && !!p && v.status === 'active' && v.game.realtime === 1)
   if (uiChanged) refreshUI()
   if (p && p.seq >= releaseSeq) releaseSeq = 0
+  if (can && s.phase === 'run' && !document.hidden) timing.view(p.seq, stamp)
   playback.receive(s, can ? p.seat : null, stamp)
   if (changed) {
     if (old?.phase === 'lobby' || !old) resize()
@@ -338,27 +370,38 @@ $('stage').oncontextmenu = (e) => {
   e.preventDefault()
   rotate(1)
 }
-function sendMask() {
+function sendMask(eventTime) {
   if (!can || s.phase !== 'run' || p.out || !online) return
   const now = performance.now()
-  if (mask === lastMask && (mask ? now - lastSent < 132 : !releaseSeq || now - lastSent < 165)) return
+  if (
+    mask === lastMask &&
+    (mask ? now - lastSent < 132 : !releaseSeq || now - lastSent < Math.max(165, playback.latency + 92))
+  )
+    return
   if (mask & 4 && !(lastMask & 4)) play('jump')
+  const at = eventTime > 0 && eventTime <= now && now - eventTime < 1000 ? eventTime : now
+  timing.key(++seq, mask, lastMask, at)
   lastMask = mask
   lastSent = now
-  playback.mark(++seq, mask, now)
-  releaseSeq = mask ? 0 : seq
-  sdk.input({ type: 'keys', seq, mask, epoch: s.epoch }, crypto.randomUUID()).catch((e) => {
+  playback.mark(seq, mask, now)
+  // A delayed acknowledgement of the first release must stop later retries.
+  releaseSeq = mask ? 0 : releaseSeq || seq
+  streamInput({ type: 'keys', seq, mask, epoch: s.epoch }, crypto.randomUUID(), now).catch((e) => {
     if (e.code === 'CONTROL_LOST') sdk.refresh().catch(() => {})
   })
 }
-function keyChange(id, k) {
+function keyChange(id, k, eventTime) {
   if (k) pressed.set(id, k)
   else pressed.delete(id)
   mask = 0
   for (const m of pressed.values()) mask |= m
-  sendMask()
+  sendMask(eventTime)
 }
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyI' && !dialog.open && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    if (!e.repeat) toggleTiming()
+    return
+  }
   activate()
   if (!can || dialog.open || e.ctrlKey || e.metaKey || e.altKey) return
   const k = keys[e.code]
@@ -372,19 +415,21 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault()
   } else if (['count', 'run'].includes(s.phase) && k) {
     e.preventDefault()
-    if (!e.repeat) keyChange(e.code, k)
+    if (!e.repeat) keyChange(e.code, k, e.timeStamp)
   } else if (s.phase === 'draft' && p.pick < 0 && /^Digit[1-9]$/.test(e.code)) {
     const slot = Number(e.code.slice(-1)) - 1
     if (slot < s.box.length) send({ type: 'pick', slot })
   }
 })
 window.addEventListener('keyup', (e) => {
-  if (pressed.has(e.code)) keyChange(e.code, 0)
+  if (pressed.has(e.code)) keyChange(e.code, 0, e.timeStamp)
 })
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     resetInput()
     sendMask()
+    timing.clearPhase()
+    connection++
     playback.reset()
   } else {
     drawn = 0
@@ -399,11 +444,11 @@ for (const b of document.querySelectorAll('[data-key]')) {
   b.onpointerdown = (e) => {
     e.preventDefault()
     b.setPointerCapture(e.pointerId)
-    keyChange(e.pointerId, +b.dataset.key)
+    keyChange(e.pointerId, +b.dataset.key, e.timeStamp)
     b.classList.add('held')
   }
   b.onlostpointercapture = (e) => {
-    keyChange(e.pointerId, 0)
+    keyChange(e.pointerId, 0, e.timeStamp)
     b.classList.remove('held')
   }
 }
@@ -438,6 +483,8 @@ $('rules').onclick = showRules
 $('map').onclick = () => chooser('map', p.vote >= 0 ? p.vote : config.map)
 $('prev').onclick = () => pickMap((p.vote >= 0 ? p.vote : config.map) - 1)
 $('next').onclick = () => pickMap((p.vote >= 0 ? p.vote : config.map) + 1)
+$('signal').innerHTML = icon('signal')
+$('signal').onclick = toggleTiming
 $('sound').innerHTML = icon('sound')
 $('sound').onclick = () => ($('sound').innerHTML = icon(toggle() ? 'sound' : 'silent'))
 $('help').onclick = () => {
@@ -457,6 +504,7 @@ $('back').onclick = () => {
 }
 function draw(now) {
   requestAnimationFrame(draw)
+  if (now >= nextStats) showTiming(now)
   if (!s || s.phase === 'lobby' || document.hidden) return
   sendMask()
   const live = s.phase === 'run'
@@ -474,8 +522,9 @@ function draw(now) {
     clock = seconds
   }
   if ((s.phase === 'draft' || s.phase === 'end' || s.phase === 'score' || !online) && drawn++ > 1) return
-  const poses = playback.sample(s, level, mask, now)
+  const poses = playback.sample(s, level, mask, performance.now())
   render(playback.renderState, level, poses, p?.seat, p?.placed ? null : ghost, error, now / 1000)
+  if (live && can && online) timing.rendered(poses[s.players.indexOf(p)], performance.now())
 }
 function size() {
   if (!s || s.phase === 'lobby') meadow($('meadow'))
@@ -497,6 +546,8 @@ const sdk = connect({
     if (!ok) {
       drawn = 0
       resetInput()
+      connection++
+      timing.clearPhase()
       playback.reset()
       lastMask = releaseSeq = 0
     }

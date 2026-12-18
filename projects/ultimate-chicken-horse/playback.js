@@ -29,22 +29,38 @@ export class Playback {
   history = []
   pending = []
   latency = 24
+  delays = []
   jitter = 0
+  // Use receipts already sent for picks and placements, so the first key after
+  // countdown need not wait for its own round trip to establish the replay window.
+  observe(elapsed) {
+    if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed > 700) return
+    this.delays.push(clamp(elapsed - 25, 12, 245))
+    if (this.delays.length > 9) this.delays.shift()
+    const sorted = this.delays.slice().sort((a, b) => a - b)
+    const estimate = (sorted[sorted.length >> 1] + sorted[(sorted.length - 1) >> 1]) / 2
+    this.latency = this.delays.length <= 3 ? estimate : lerp(this.latency, estimate, 0.35)
+  }
   mark(seq, mask, at = performance.now()) {
+    if (this.local && this.local.keys !== mask) this.changed = true
     this.pending.push({ seq, mask, at })
     if (this.pending.length > 32) this.pending.shift()
   }
-  reset() {
+  reset(keepLatency = false) {
     this.history.length = this.pending.length = 0
     this.local = this.sim = this.drawn = this.renderState = null
     this.remoteClock = this.clock = this.frameAt = null
     this.jitter = 0
     this.offset = null
-    this.latency = 24
+    this.changed = false
+    if (!keepLatency) {
+      this.delays.length = 0
+      this.latency = 24
+    }
   }
   receive(s, seat, at) {
     if (s.phase !== 'run') {
-      if (this.history.length) this.reset()
+      if (this.history.length) this.reset(true)
       return
     }
     const h = this.history
@@ -75,18 +91,36 @@ export class Playback {
       return
     }
     const ack = this.pending.find((m) => m.seq === me.seq)
-    // A host batch contributes 0–50ms to an input acknowledgement.
-    if (ack) this.latency = lerp(this.latency, clamp(at - ack.at - 25, 12, 150), 0.18)
+    if (ack) {
+      const cold = !this.delays.length
+      this.observe(at - ack.at)
+      if (cold && this.delays.length) this.clock = null
+    }
     while (this.pending.length && (this.pending[0].seq <= me.seq || at - this.pending[0].at > 350))
       this.pending.shift()
+    this.reconcile = true
+    this.replayFrom(s, me)
+  }
+  replayFrom(s, me) {
+    this.changed = false
     this.local = { ...me, coins: [] }
     this.sim = { ...s, elapsed: s.age, fx: { ...s.fx }, bees: [], previous: null }
     this.steps = this.edge = 0
-    this.reconcile = true
   }
   predict(s, level, at, mask, dt, ahead) {
+    if (this.changed)
+      this.replayFrom(
+        s,
+        s.players.find((q) => q.seat === this.seat),
+      )
     const p = this.local,
       sim = this.sim
+    // A control change can arrive while the last fractional tick is cached.
+    // Replay it on the next draw. Before the first ack, retain the unconfirmed
+    // action's elapsed time even when a newer snapshot contains the old pose.
+    const oldest = this.pending[0]
+    if (oldest && (!this.delays.length || this.latency > 175))
+      ahead = Math.max(ahead, clamp(at - oldest.at, 0, 300))
     const frames = ahead / ms
     while (this.steps < Math.ceil(frames)) {
       this.steps++
@@ -147,7 +181,7 @@ export class Playback {
     this.frameAt = at
     const newest = h.at(-1)
     const server = at - this.offset
-    const buffer = clamp(54 + this.jitter * 1.35, 54, 125)
+    const buffer = clamp(36 + this.jitter * 1.65, 36, 125)
     this.remoteClock = Math.min(newest.time + 65, slew(this.remoteClock, server - buffer, dt))
     // Include both the input transit time and a missed snapshot. Never
     // advance more than the host's 18-tick held-key timeout.

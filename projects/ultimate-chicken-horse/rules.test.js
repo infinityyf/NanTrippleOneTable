@@ -7,6 +7,8 @@ import { RIGHT, LEFT, JUMP, RUN, DOWN, spawn, stepPlayer } from './physics.js'
 import { setup, start, advance, score, input } from './match.js'
 import { compile, scene } from './mechanisms.js'
 import { Playback } from './playback.js'
+import { compare } from './scripts/latency.mjs'
+import { Timing } from './timing.js'
 import { measure } from './scripts/jitter.mjs'
 import { pack, unpack } from './wire.js'
 
@@ -454,4 +456,50 @@ test('崩塌之桥被踩碎的地形允许重建且不能支撑冰面或蜂蜜',
   assert.equal(place(s, honey), '')
   assert.equal(place(s, block('mini_bomb', 10, 9, 0, 1, 5)), '')
   assert.deepEqual(s.blocks, [])
+})
+
+test('高延迟首跳和起步在下一次绘制响应，不等权威包才加速', () => {
+  for (const hz of [60, 144])
+    for (const mask of [2, 4])
+      for (const warm of [true, false]) {
+        const high = compare(hz, 190, mask, warm)
+        assert.ok(high.localP95 <= 1000 / hz + 0.2)
+        assert.ok(high.confirmP95 > 220)
+        assert.ok(high.otherP95 >= 190 && high.otherP95 < 265)
+        assert.ok(high.distanceAt150 >= (mask === 2 ? 0.85 : 2.5))
+        assert.ok(Number(high.largestReversal) < 0.02)
+      }
+})
+test('抢选与建造回执用于预估传输耗时，跨阶段保留，换座清空', () => {
+  const p = new Playback()
+  p.observe(215)
+  p.observe(213)
+  p.observe(218)
+  p.observe(640)
+  p.observe(1200)
+  p.reset(true)
+  assert.ok(p.latency > 185 && p.latency < 195)
+  p.reset()
+  assert.equal(p.latency, 24)
+  assert.deepEqual(p.delays, [])
+})
+test('计时从按键开始，过滤无位移和迟到的旧视图，不把方向键长按当多次起步', () => {
+  const stats = new Timing()
+  const base = { x: 5, y: 13, ground: -1, vx: 0 }
+  stats.rendered(base, 0)
+  stats.key(1, 2, 0, 20)
+  stats.rendered(base, 24)
+  stats.rendered({ ...base, x: 5.05 }, 31)
+  stats.key(2, 2, 2, 152)
+  stats.view(2, 215)
+  assert.deepEqual(stats.motion, [11])
+  assert.deepEqual(stats.inputs, [195])
+  stats.key(3, 4, 2, 230)
+  stats.clearPhase()
+  stats.view(3, 320)
+  stats.rendered({ ...base, y: 12.7 }, 334)
+  assert.deepEqual(stats.motion, [11])
+  assert.deepEqual(stats.inputs, [195])
+  for (let i = 0; i < 200; i++) stats.receipt(i)
+  assert.equal(stats.replies.length, 96)
 })
