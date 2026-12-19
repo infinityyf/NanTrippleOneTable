@@ -34,7 +34,7 @@ const names = (s) =>
           .map((k) => k + (s.required?.includes(k) ? '' : '?'))
           .join(', ') || '无'
 const content = (ref, media = 'application/json') => ({ [media]: { schema: { $ref: '#/components/schemas/' + ref } } })
-for (const [op, { summary, input, output, access, method, media }] of Object.entries(api)) {
+for (const [op, { summary, input, output, access, method, media, prefer }] of Object.entries(api)) {
   const name = op.replaceAll('/', '_')
   schemas[name + 'Request'] = input
   schemas[name + 'Response'] = output
@@ -44,6 +44,9 @@ for (const [op, { summary, input, output, access, method, media }] of Object.ent
       summary,
       tags: [op.includes('/') ? op.split('/')[0] : 'account'],
       'x-access': access,
+      ...(prefer ? { parameters: [
+        { in: 'header', name: 'Prefer', required: false, schema: { type: 'string', enum: [prefer] } },
+      ] } : {}),
       security: ['public', 'publisher', 'signed'].includes(access)
         ? []
         : access === 'optional'

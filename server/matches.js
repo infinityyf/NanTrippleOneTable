@@ -258,7 +258,7 @@ export function playBot(c, { match, seat, ticket }) {
 }
 
 export function matchCall({ db, op, b, user, key, now, room, notify, compute, projection }) {
-  // A single synchronous clock broadcast can reuse the committed row and
+  // A single synchronous broadcast can reuse the committed row and
   // decoded projections. Session, membership, seat and controller stay per recipient.
   const cache =
     op === 'matches/view' && (!projection?.match || projection.match.id === b.matchId)

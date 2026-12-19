@@ -295,34 +295,52 @@ export function useTable(matchId, enabled) {
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const pending = useRef(null),
-    dirty = useRef(false)
+    dirty = useRef(false),
+    active = useRef()
+  active.current = enabled ? matchId : null
   function reload(force = false) {
+    if (active.current !== matchId) return Promise.resolve([])
     if (pending.current) {
       if (force) dirty.current = true
-      return pending.current
+      return pending.current.done
     }
-    pending.current = call('matches/people', { matchId })
+    const job = pending.current = { cancel: {} }
+    job.done = call('matches/people', { matchId }, { cancel: job.cancel })
       .then(({ players }) => {
+        if (pending.current !== job || active.current !== matchId) return []
         setError('')
         setPlayers(players)
         return players
       })
       .catch((e) => {
-        setError(e.message)
+        if (pending.current === job && active.current === matchId) setError(e.message)
         return []
       })
       .finally(() => {
+        if (pending.current !== job) return
         pending.current = null
         if (dirty.current) {
           dirty.current = false
           reload()
         }
       })
-    return pending.current
+    return job.done
   }
   useEffect(() => {
-    if (enabled) reload()
-  }, [enabled])
+    if (!enabled) {
+      setPlayers([])
+      show(null)
+      return
+    }
+    active.current = matchId
+    reload()
+    return () => {
+      active.current = null
+      dirty.current = false
+      pending.current?.cancel.abort?.()
+      pending.current = null
+    }
+  }, [enabled, matchId])
   const incoming = players.filter((p) => p.status === 'incoming').length
   function open(seat = 0) {
     show(seat)

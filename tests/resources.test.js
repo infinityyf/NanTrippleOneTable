@@ -144,6 +144,12 @@ test('signed delivery, rollback, cross-game isolation, cache, stable hashes and 
   assert.equal((await get(boot + '?v=2')).code, 404)
   assert.equal((await get(boot, oldHost)).code, 404)
   assert.equal((await get(boot, undefined, {}, 'POST')).code, 405)
+  const one = db.one
+  let bundleReads = 0
+  db.one = (sql, ...values) => {
+    if (/\bb\.files\b/.test(sql)) bundleReads++
+    return one(sql, ...values)
+  }
   const page = await get('/index.html', oldHost)
   assert.match(page.headers['content-security-policy'], /connect-src 'none'/)
   assert.match(
@@ -166,6 +172,8 @@ test('signed delivery, rollback, cross-game isolation, cache, stable hashes and 
       assert.equal((await get('/' + name, oldHost, { 'if-none-match': zipped.headers.etag })).code, 304)
     } else if (name !== 'index.html') assert.match(zipped.headers['cache-control'], /immutable/)
   }
+  db.one = one
+  assert.equal(bundleReads, 1, 'one immutable bundle decode across all entry requests')
   assert.equal((await get('/client.js', 'b-' + oldHost)).code, 403)
   const publicApp = platform({
     path: join(tmp, 'sample.db'), port: 14675, gamePort: 14676,

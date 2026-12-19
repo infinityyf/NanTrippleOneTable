@@ -2,6 +2,8 @@ import {Icon,Avatar,Person,Modal,FriendButtons,PictureEditor,PlayStats,duration}
 import { render } from 'preact'
 import { useState, useEffect, useRef } from 'preact/hooks'
 import { call, subscribe } from './api.js'
+import { createLobbySync } from './network/lobby.js'
+import { useGameConnection } from './game-connection.js'
 import { tabStore } from './tab-store.js'
 import { seatChanges } from '../server/seating.js'
 import { Art } from './art.jsx'
@@ -102,8 +104,9 @@ function App() {
     [toast, setToast] = useState(''),
     [link, setLink] = useState('connecting'),
     [readFailed, setReadFailed] = useState(false)
-  const request = useRef(0),
-    waiting = useRef(false),
+  const [creating, setCreating] = useState(false)
+  const [pendingRoom, setPendingRoom] = useState(null)
+  const waiting = useRef(false),
     afterAuth = useRef(),
     toastTimer = useRef()
   const me = data?.me,
@@ -112,6 +115,7 @@ function App() {
     guard = { roomId, revision: r?.revision }
   const owner = r && me?.id === r.host
   const entering = useRef(null)
+  const starting = useRef(false)
   const assigned = r?.matchId && r.members.some((p) => p.id === me.id && p.seat) ? r.matchId : null
   async function joinGame(id, automatic = false) {
     // Manual entry can take over another device. Automatic entry never may.
@@ -137,7 +141,7 @@ function App() {
   useEffect(() => {
     if (!assigned || tab === 'hop') return
     const follow = () => {
-      if (document.hidden || !navigator.onLine) return
+      if (starting.current || document.hidden || !navigator.onLine) return
       document.removeEventListener('visibilitychange', follow)
       window.removeEventListener('online', follow)
       joinGame(assigned, true).catch(() => {
@@ -158,81 +162,45 @@ function App() {
     clearTimeout(toastTimer.current)
     toastTimer.current = setTimeout(() => setToast(''), 3500)
   }
-  const loads=useRef({stamp:0})
-  function refresh(event){
-    const a=loads.current
-    if (event?.type === 'counts') {
-      a.latestCounts = event.gameCounts
-      setData((prev) => ({ ...prev, gameCounts: event.gameCounts }))
-      return
-    }
-    // Supersede an old frozen request. A notification after a mutation must
-    // still get a trailing read even when another request is already running.
-    if (event?.type === 'resume' && a.cancel) {
-      a.cancel.abort?.()
-      a.active=null
-      a.repeat=false
-    }
-    if(event?.type==='catalog')a.stamp=0
-    if(a.active){
-      a.repeat=true
-      return a.active
-    }
-    a.cancel = {}
-    const work = load(a.cancel).finally(() => {
-      if(a.active!==work)return
-      a.cancel = a.active = null
-      if(a.repeat){a.repeat=false;return refresh()}
-    })
-    a.active=work
-    return work
-  }
-  async function load(cancel) {
-    const n = ++request.current
-    try {
-      // Opening a match only depends on authenticated room state. The optional
-      // catalog may arrive several seconds later on a slow link.
-      const pending = call('state', undefined, { cancel })
-      const a=loads.current
-      a.latestCounts = null
-      if(!a.catalog||Date.now()-a.stamp>30000){
-        a.stamp=Date.now()
-        a.catalog=call('games/status').catch(()=>null)
-      }
-      const catalog=a.catalog
-      const state = await pending
-      if (n !== request.current) return
-      setReadFailed(false)
-      if (navigator.onLine) setLink(old => old === 'offline' ? 'retrying' : old)
-      setError(old=>old==='连接失败，请检查网络后重试'?'':old)
-      const previous = tabStore.get('nanRoomId')
-      if (state.room) {
-        tabStore.set('nanRoomId', state.room.id)
-        if (state.room.matchId) tabStore.set('nanMatchId', state.room.matchId)
-      } else {
-        if (previous && previous === state.expiredRoomId) {
-          const match = tabStore.get('nanMatchId')
-          if (match) tabStore.remove(match)
-          setModal(null)
-          setError('')
-          note('房间已连续 60 分钟无人操作，已自动释放')
-          if (location.hash === '#room') go('home')
+  useGameConnection(r?.game)
+  const session = useRef()
+  session.current = me?.id
+  const sync = useRef()
+  if (!sync.current) {
+    sync.current = createLobbySync({
+      state(state) {
+        setPendingRoom(null)
+        setReadFailed(false)
+        if (navigator.onLine) setLink(old => old === 'offline' ? 'retrying' : old)
+        setError(old => old === '连接失败，请检查网络后重试' ? '' : old)
+        const previous = tabStore.get('nanRoomId')
+        if (state.room) {
+          tabStore.set('nanRoomId', state.room.id)
+          if (state.room.matchId) tabStore.set('nanMatchId', state.room.matchId)
+        } else {
+          if (previous && previous === state.expiredRoomId) {
+            const match = tabStore.get('nanMatchId')
+            if (match) tabStore.remove(match)
+            setModal(null)
+            setError('')
+            note('房间已连续 60 分钟无人操作，已自动释放')
+            if (location.hash === '#room') go('home')
+          }
+          tabStore.remove('nanRoomId')
+          tabStore.remove('nanMatchId')
         }
-        tabStore.remove('nanRoomId')
-        tabStore.remove('nanMatchId')
-      }
-      // An in-flight state response can predate a counts push.
-      setData((prev) => ({ ...state, gameCounts: a.latestCounts ?? state.gameCounts, catalog: prev?.catalog }))
-      catalog.then((info) => {
-        if (!info && catalog===a.catalog)a.stamp=0
-        if (info && n === request.current) setData((prev) => ({ ...prev, catalog: info.games }))
-      })
-    } catch {
-      if (n !== request.current) return
-      if (me) setReadFailed(true)
-      else setError('连接失败，请检查网络后重试')
-    }
+        setData(prev => ({ ...state, catalog: prev?.catalog }))
+      },
+      counts: gameCounts => setData(prev => ({ ...prev, gameCounts })),
+      onRoom: room => setData(prev => prev.room?.id === room.id ? { ...prev, room } : prev),
+      catalog: games => setData(prev => prev?.catalog === games ? prev : { ...prev, catalog: games }),
+      failure() {
+        if (session.current) setReadFailed(true)
+        else setError('连接失败，请检查网络后重试')
+      },
+    })
   }
+  const { refresh, reload } = sync.current
   useEffect(() => {
     const change = () => {
       setTab(location.hash.slice(1) || 'home')
@@ -261,7 +229,7 @@ function App() {
     // An open socket cannot repair a failed lobby read without another event.
     if (!me || !readFailed || link !== 'live') return
     const timer = setInterval(() => {
-      if (!document.hidden && navigator.onLine && !loads.current.active) refresh()
+      if (!document.hidden && navigator.onLine && !sync.current.busy) refresh()
     }, 5000)
     return () => clearInterval(timer)
   }, [me?.id, readFailed, link])
@@ -290,17 +258,38 @@ function App() {
       await fn()
     } catch (e) {
       setError(e.message || '请求失败')
-      await refresh()
+      await reload()
     } finally {
       waiting.current = false
     }
   }
   const mutate = (op, body, done) =>
     run(async () => {
-      const result = await call(op, body)
-      await refresh()
+      const result = await sync.current.mutate(op, body)
       if (done) await done(result)
     })
+  function startGame(seated) {
+    return run(async () => {
+      starting.current = true
+      try {
+        // Only the initiating tab should receive this grant. With storage
+        // disabled keep the existing manual entry / explicit takeover path.
+        const claimIfFree = seated && tabStore.set('nanRoomId', roomId)
+        const { matchId, controller } = await call('rooms/start', guard, { claimIfFree })
+        if (claimIfFree && controller) {
+          if (tabStore.set(matchId, controller)) {
+            tabStore.set('nanMatchId', matchId)
+            location.assign('/play/' + matchId)
+          } else {
+            note('无法保存控制权，请手动进入对局')
+            await reload()
+          }
+        } else if (!(await joinGame(matchId, seated))) await reload()
+      } finally {
+        starting.current = false
+      }
+    })
+  }
   useEffect(() => {
     if (!data || !tab.startsWith('invite/')) return
     if (!me) {
@@ -360,9 +349,33 @@ function App() {
     })
   }
   function moveToRoom(op, target) {
-    mutate(op, { ...target, fromRoomId: roomId }, () => {
+    const body = { ...target, fromRoomId: roomId }
+    if (op !== 'rooms/create') return mutate(op, body, () => {
       setModal(null)
       go('room')
+    })
+    return run(async () => {
+      setCreating(true)
+      try {
+        await sync.current.mutate(op, body, result => {
+          const room = result.room
+          if (session.current !== me?.id) return
+          if (room && room.id === result.roomId && room.host === session.current) {
+            tabStore.set('nanRoomId', room.id)
+            tabStore.remove('nanMatchId')
+            setPendingRoom(null)
+            setData(prev => ({ ...prev, room, pendingRoom: undefined, expiredRoomId: undefined }))
+          } else {
+            // Old servers ignore Prefer. Never resubmit a successful creation.
+            setPendingRoom(result.code)
+          }
+          setModal(null)
+          go('room')
+          return room?.id === result.roomId && room?.host === session.current
+        })
+      } finally {
+        setCreating(false)
+      }
     })
   }
   function resume(matchId) {
@@ -413,7 +426,7 @@ function App() {
       const next = afterAuth.current
       afterAuth.current = null
       setModal(null)
-      await refresh()
+      await reload()
       if (next) next()
     })
   }
@@ -427,7 +440,7 @@ function App() {
     : link === 'connecting' ? '连接中' : link === 'retrying' ? '重连中' : ''
   const notices = data.invitations.length + data.friends.filter((f) => f.status === 'incoming').length
   const maintenance = data.catalog?.find((g) => g.id === r?.game?.id && g.mode !== 'online')
-  const common = { moveToRoom, applyToRoom, maintenance, data, r, me, owner, guard, roomId, mutate, open, run, note, choose, protect, joinGame }
+  const common = { moveToRoom, applyToRoom, maintenance, data, r, me, owner, guard, roomId, mutate, open, run, note, choose, protect, joinGame, startGame }
   const home = !me || !['room', 'friends', 'account', 'hop'].includes(tab)
   return (
     <>
@@ -498,7 +511,13 @@ function App() {
         ) : tab === 'account' ? (
           <Account {...common} logout={logout} />
         ) : (
-          <Room key={roomId} {...common} />
+          pendingRoom ? (
+            <section class="pane empty" role="status">
+              <h2>房间 {pendingRoom} 已创建</h2>
+              <p>正在同步房间信息…</p>
+              {readFailed && <button onClick={() => reload()}>重新同步</button>}
+            </section>
+          ) : <Room key={roomId} {...common} />
         )}
       </main>
       <Feedback key={me?.id || 'guest'} login={!me ? () => open('login') : null}
@@ -610,7 +629,7 @@ function App() {
                 </select>
               </label>
               <p>{assigned ? '开房后原局继续进行，你可以随时回到原座位。' : r ? '创建成功后，你将离开 ' + r.code + ' 号房并进入新房间。' : '好友房仅限受邀或获得房主批准的玩家进入。'}</p>
-              <button class="primary">创建房间</button>
+              <button class="primary" disabled={creating}>{creating ? '正在创建…' : '创建房间'}</button>
             </form>
           )}
           {modal.type === 'switch' && (
@@ -797,7 +816,7 @@ function Home({ maintenance, r, data, open, protect, choose, run, joinGame }) {
   )
 }
 
-function Room({ maintenance, data, r, me, owner, roomId, guard, open, run, mutate, joinGame }) {
+function Room({ maintenance, data, r, me, owner, roomId, guard, open, run, mutate, joinGame, startGame }) {
   if (!r)
     return (
       <section class="pane empty">
@@ -957,12 +976,7 @@ function Room({ maintenance, data, r, me, owner, roomId, guard, open, run, mutat
                   <button
                     disabled={seated < r.game.minPlayers}
                     class="primary"
-                    onClick={() =>
-                      run(async () => {
-                        const { matchId } = await call('rooms/start', guard)
-                        if (!(await joinGame(matchId, !!self.seat))) await refresh()
-                      })
-                    }
+                    onClick={() => startGame(!!self.seat)}
                   >
                     开始游戏
                   </button>

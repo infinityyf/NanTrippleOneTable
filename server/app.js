@@ -1,16 +1,18 @@
+import { createGameServer } from './game-assets.js'
+import { json, mime, publicResponses, wantsGzip } from './responses.js'
+import { createConnections } from './connections.js'
 import { gzip, gzipSync } from 'node:zlib'
 import { hash, uid } from './security.js'
 import { advance } from './operations.js'
 import { publisherRequest } from './sync.js'
 import { createLogger } from './logger.js'
 import { querySignedLogs, ingestClientLog, activeInfoGames, parseEd25519PublicKey } from './logs.js'
-import { resourceView, sendResource, route as resourceRoute, immutable } from '../sdk/resource-pack.mjs'
+import { sendResource } from '../sdk/resource-pack.mjs'
 import { createServer } from 'node:http'
 import { readFileSync, existsSync, realpathSync, statSync } from 'node:fs'
 import { stat, readFile, realpath } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { promisify } from 'node:util'
-import { WebSocketServer } from 'ws'
 import { ZodError } from 'zod'
 import { root, openStore } from './db.js'
 import { api } from './schema.js'
@@ -20,26 +22,10 @@ import { generations } from './versions.js'
 import { SWEEP_MS } from './rooms.js'
 import { bundlePrefix, templates } from './catalog.js'
 import { createRuntime } from './runtime.js'
-import { realtime } from './realtime.js'
 import { feedbackInbox } from './feedback.js'
 import { voiceRelay } from './voice.js'
 import { scheduleBots } from './bots.js'
 
-const mime = {
-  html: 'text/html',
-  js: 'text/javascript',
-  mjs: 'text/javascript',
-  ts: 'text/plain',
-  css: 'text/css',
-  json: 'application/json',
-  md: 'text/plain',
-  svg: 'image/svg+xml',
-  png: 'image/png',
-}
-const json = (res, code, body) => {
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' })
-  res.end(JSON.stringify(body))
-}
 // Keep the shell and personal responses uncached. Only the exact public bytes
 // named by a digest get long-lived caching, including after a game hot update.
 function publicAssets(dir){
@@ -106,44 +92,9 @@ function lobbyDocument(db, html, onlineGames) {
     const media = index ? ' media="(min-width: 741px)"' : ''
     return '<link rel="preload" as="image" fetchpriority="low" href="/game-covers/' + id + '/' + cover + '.webp"' + media + '>'
   })
-  return html.replace('</head>', hints.join('') + '</head>')
-}
-function wantsGzip(req) {
-  const items = (req.headers['accept-encoding'] ?? '').toLowerCase().split(',').map((s) => s.trim())
-  const item = items.find((s) => /^gzip(?:\s*;|$)/.test(s)) ?? items.find((s) => /^\*(?:\s*;|$)/.test(s))
-  if (!item) return false
-  const weight = item.match(/;\s*q\s*=\s*([\d.]+)/)
-  return !weight || Number(weight[1]) > 0
-}
-
-// Check exposure and maintenance before serving even cached representations.
-// Compression runs off the main thread, with a bounded cache per platform instance.
-function gameText() {
-  const cache = new Map()
-  return (req, res, name, body, policy, key) => {
-    res.setHeader('Content-Type', mime[name.split('.').pop()] + '; charset=utf-8')
-    res.setHeader('Vary', 'Accept-Encoding')
-    res.setHeader('Cache-Control', policy)
-    if (policy === 'no-cache') {
-      const etag = 'W/"' + hash(body) + '"'
-      res.setHeader('ETag', etag)
-      if (req.headers['if-none-match'] === etag) return res.writeHead(304).end()
-    }
-    if (!wantsGzip(req)) return res.end(body)
-    const send = (bytes) => {
-      res.setHeader('Content-Encoding', 'gzip')
-      res.end(bytes)
-    }
-    if (key && cache.has(key)) return send(cache.get(key))
-    gzip(body, (err, bytes) => {
-      if (err) return res.end(body)
-      if (key) {
-        if (cache.size >= 64) cache.delete(cache.keys().next().value)
-        cache.set(key, bytes)
-      }
-      if (!res.destroyed) send(bytes)
-    })
-  }
+  // Start the authenticated, no-store read while the deferred app bundle downloads.
+  const preload = '<link rel="preload" as="fetch" crossorigin="anonymous" href="/api/v1/state">'
+  return html.replace('</head>', preload + hints.join('') + '</head>')
 }
 function asset(res, path) {
   const file = join(root, path)
@@ -228,7 +179,7 @@ export function platform({
   gameOrigin = 'http://localhost:' + gamePort,
 } = {}) {
   const reservation = releaseLink && join(dirname(releaseLink), '.switching')
-  const sendGameText = gameText()
+  const sendPublic = publicResponses()
   const prefix = bundlePrefix(gameOrigin)
   const db = openStore(path)
   const shell = platformShell(releaseLink, db)
@@ -271,81 +222,10 @@ export function platform({
     '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' +
     ttl +
     (url.protocol === 'https:' ? '; Secure' : '')
-  const sockets = new WebSocketServer({
-    noServer: true,
-    maxPayload: 2048,
-    // Compress large projections independently, never share a dictionary across messages.
-    perMessageDeflate: {
-      serverNoContextTakeover: true,
-      clientNoContextTakeover: true,
-      threshold: 1024,
-      concurrencyLimit: 4,
-      zlibDeflateOptions: { level: 1 },
-    },
-  })
   const audio = voiceRelay(db, voice, limit, logger)
   const inbox = feedback?.path ? feedbackInbox(db, feedback) : null
   let heicWorker
-  const clients = new Map()
-  const online = (u) => !!clients.get(u)?.size
   let roomsChanged = false, lastCounts
-  const batch = () => {
-    let checkCounts = false
-    const people = new Set()
-    const lobby = new Set()
-    const users = new Set()
-    const changed = new Set()
-    const released = new Set()
-    return {
-      people:(id)=>people.add(id),
-      voice: (id) => changed.add(id),
-      release: (id) => released.add(id),
-      user: (id) => users.add(id),
-      room(id) {
-        checkCounts = true
-        for (const p of db.all('SELECT uid FROM members WHERE room=?', id)) users.add(p.uid)
-      },
-      // A match transition changes friends' lobby displays, not their game views.
-      playing(u) {
-        if (!online(u) || db.one('SELECT 1 FROM offline_users WHERE uid=?', u)) return
-        for (const f of db.all('SELECT sender,recipient FROM friends WHERE accepted=1 AND (sender=? OR recipient=?)', u, u))
-          lobby.add(f.sender === u ? f.recipient : f.sender)
-      },
-      related(u, connection = false) {
-        users.add(u)
-        if (connection && db.one('SELECT 1 FROM offline_users WHERE uid=?', u)) return
-        // The first live message must remain the capability handshake.
-        if (!connection) people.add(u)
-        for (const p of db.all('SELECT uid FROM members WHERE room=(SELECT room FROM members WHERE uid=?)', u)) {
-          users.add(p.uid)
-          if (p.uid !== u) people.add(p.uid)
-        }
-        for (const f of db.all('SELECT sender,recipient FROM friends WHERE sender=? OR recipient=?', u, u))
-          users.add(f.sender === u ? f.recipient : f.sender)
-      },
-      flush() {
-        if (checkCounts) roomsChanged = true
-        for (const match of released) {
-          live.release(match)
-          changed.add(match)
-        }
-        for (const match of changed) audio.sync(match)
-        for (const id of lobby) {
-          if (users.has(id)) continue
-          for (const s of clients.get(id) ?? [])
-            if (!s.match && s.readyState === 1 && principal(db, s.key)) live.sync(s)
-        }
-        for (const id of users)
-          for (const s of clients.get(id) ?? []) {
-            if (!principal(db, s.key)) s.close(4001, 'signed out')
-            else if (s.readyState === 1) {
-              if (people.has(id) && s.match && s.protocol === 'nan.live.v2') s.send(JSON.stringify({ type: 'people' }))
-              live.sync(s)
-            }
-          }
-      },
-    }
-  }
   const counts = new Map()
   const logThrottle = new Map()
   function allowEventLog(key, maxPerMin = 1) {
@@ -383,6 +263,22 @@ export function platform({
       }
     }
   }
+  const connections = createConnections({
+    db, transact, limit, logger, logic, audio, origin, url, allowEventLog,
+    onRoomChange() { roomsChanged = true },
+  })
+  const { batch, online } = connections
+  const gameSite = { gameOrigin, bundlePrefix: prefix }
+  function clientConfig() {
+    return {
+      ...gameSite,
+      voice: audio.enabled,
+      feedbackMotion: !!inbox && feedback.motion === true,
+      logLevel: clientLogLevel,
+      infoGames: activeInfoGames(db),
+    }
+  }
+
   async function route(req, res, ctx) {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -432,11 +328,15 @@ export function platform({
     if (pathname === '/' || isPlay){
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'})
       const html = isPlay ? logic.page(pathname.slice(6)) : lobbyDocument(db, assets.html, logic.latest.onlineGames)
-      return res.end(inbox ? html.replace('</head>', '<meta name="nan-feedback" content="1"></head>') : html)
+      // This no-store shell already knows the game host. On /play, include
+      // the same public settings as /config.json so the iframe need not wait.
+      const config = encodeURIComponent(JSON.stringify(isPlay ? clientConfig() : gameSite))
+      const feedbackTag = inbox ? '<meta name="nan-feedback" content="1">' : ''
+      return res.end(html.replace('</head>', '<meta name="nan-config" content="' + config + '">' + feedbackTag + '</head>'))
     }
     const file = assets.files.get(pathname) ?? (pathname.startsWith('/static/') && await shell.old(pathname))
     if(file){
-      const compressed=file.gzip && /(?:^|,)\s*gzip\s*(?:,|$)/i.test(req.headers['accept-encoding']??'')
+      const compressed = file.gzip && wantsGzip(req)
       res.writeHead(200,{'Vary':'Accept-Encoding','Cache-Control':'public, max-age=31536000, immutable','Content-Type':file.type+'; charset=utf-8',...(compressed?{'Content-Encoding':'gzip'}:{})})
       return res.end(compressed?file.gzip:file.bytes)
     }
@@ -531,15 +431,7 @@ export function platform({
         platformLogic: logic.digest, platformCanRoll: logic.ready(), platformDraining: logic.draining,
       })
     }
-    if (pathname === '/config.json')
-      return json(res, 200, {
-        gameOrigin,
-        bundlePrefix: prefix,
-        voice: audio.enabled,
-        feedbackMotion: !!inbox && feedback.motion === true,
-        logLevel: clientLogLevel,
-        infoGames: activeInfoGames(db),
-      })
+    if (pathname === '/config.json') return json(res, 200, clientConfig())
     const op = pathname.startsWith('/api/v1/') ? pathname.slice(8) : ''
     ctx.op = op
     const spec = Object.hasOwn(api, op) ? api[op] : null
@@ -629,14 +521,17 @@ export function platform({
         const marker = statSync(reservation, { throwIfNoEntry: false })
         ensure(!marker || Date.now() - marker.mtimeMs > 300000, 'BUSY', '平台正在升级，请稍后重试', 503)
       }
-      const out = logic.dispatch({ db, op, b, user, key, online, notify, compute, now: Date.now() })
+      const prefer = spec.prefer && req.headers.prefer === spec.prefer ? spec.prefer : null
+      const out = logic.dispatch({ db, op, b, user, key, online, notify, compute,
+        representation: prefer === 'return=representation', claimIfFree: prefer === 'nan-claim-if-free', now: Date.now() })
       const checked = spec.output.safeParse(out)
       if (!checked.success)
         throw Error('Response mismatch ' + op + ' ' + checked.error.issues.map((i) => i.path.join('.')))
       return checked.data
     })
     if (op === 'logout') res.setHeader('Set-Cookie', cookie('', 0))
-    notify.flush()
+    notify.flush(spec.roomUpdate ? result.update : undefined)
+    if (op === 'games/status' || (op === 'state' && !user)) return sendPublic(req, res, op, result)
     json(res, 200, result)
   }
   const site = createServer((req, res) => {
@@ -679,137 +574,11 @@ export function platform({
     })
     route(req, res, ctx).catch((e) => fail(res, e, logger, ctx))
   })
-  site.on('upgrade', (req, socket, head) => {
-    const key = sessionKey(req.headers.cookie)
-    const user = principal(db, key)
-    const voiceMatch = /^\/api\/v1\/voice\?match=([0-9a-f-]{36})$/.exec(req.url)
-    if (voiceMatch && user && req.headers.origin === origin && req.headers.host === url.host)
-      return audio.upgrade(req, socket, head, user, key, voiceMatch[1])
-    const watch = /^\/api\/v1\/live\?match=([0-9a-f-]{36})$/.exec(req.url)
-    if (
-      (!watch && req.url !== '/api/v1/live') ||
-      req.headers.origin !== origin ||
-      req.headers.host !== url.host ||
-      !user ||
-      clients.get(user)?.size >= 10
-    ) {
-      const code = !user ? 'UNAUTHORIZED' : clients.get(user)?.size >= 10 ? 'WS_LIMIT' : 'BAD_UPGRADE'
-      if (allowEventLog('ws_reject:' + code, 1)) {
-        logger.warn('ws', 'ws_upgrade_rejected', {
-          scope: 'ops',
-          code,
-          userId: user || undefined,
-          meta: { path: req.url?.split('?')[0] },
-        })
-      }
-      return socket.destroy()
-    }
-    sockets.handleUpgrade(req, socket, head, (ws) => {
-      ws.game = watch ? db.one('SELECT game FROM matches WHERE id=?', watch[1])?.game : null
-      ws.key = key
-      ws.alive = true
-      const first = !online(user)
-      if (first) clients.set(user, new Set())
-      clients.get(user).add(ws)
-      if (first) db.run('UPDATE members SET seen=0 WHERE uid=?', user)
-      ws.on('error', () => ws.terminate())
-      live.connect(ws, user, watch?.[1])
-      ws.on('pong', () => {
-        ws.alive = true
-      })
-      ws.on('close', () => {
-        clients.get(user)?.delete(ws)
-        if (!online(user)) {
-          clients.delete(user)
-          if (!closing) {
-            db.run('UPDATE members SET seen=? WHERE uid=?', Date.now(), user)
-            const n = batch()
-            n.related(user, true)
-            n.flush()
-          }
-        }
-      })
-      const n = batch()
-      if (first) n.related(user, true)
-      else n.user(user)
-      n.flush()
-    })
-  })
-  const games = createServer((req, res) => {
-    res.setHeader(
-      'Content-Security-Policy',
-      `default-src 'self'; frame-ancestors ${origin}; object-src 'none'; base-uri 'none'; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'`,
-    )
-    res.setHeader('X-Content-Type-Options', 'nosniff')
-    res.setHeader('Cache-Control', 'no-store')
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
-    const host = req.headers.host ?? ''
-    const sub = host.endsWith('.' + front.host) ? host.slice(0, -front.host.length - 1) : ''
-    const site =
-      front.hostname === 'localhost' ? sub.match(/^([a-f0-9]{32})\.game-([a-z][a-z0-9-]{1,39})$/) : null
-    // Existing unprefixed URLs remain valid for tabs opened before the switch.
-    const bundle = site ? site[1] : prefix && sub.startsWith(prefix) ? sub.slice(prefix.length) : sub
-    if (host !== front.host && !/^[a-f0-9]{32}$/.test(bundle)) return res.writeHead(403).end()
-    const resource = resourceRoute.exec(req.url)
-    if (resource && !bundle) {
-      const [, id, key] = resource
-      const obj = db.one('SELECT bytes FROM resource_objects WHERE game=? AND name=?', id, key)
-      if (!obj || !db.resourceRoot) return res.writeHead(404).end()
-      return void sendResource(req, res, join(db.resourceRoot, id), key, obj.bytes)
-    }
-    if (bundle) {
-      const row = db.one(
-        'SELECT b.files,b.game,c.exposed,o.mode,o.deadline,p.manifest AS pack FROM bundles b JOIN release_checks c USING(game,version) JOIN game_ops o ON o.game=b.game LEFT JOIN resource_packs p ON p.bundle=b.id WHERE b.id=?',
-        bundle,
-      )
-      if (!row || (site && (!row.pack || site[2] !== row.game))) return res.writeHead(404).end()
-      if (req.url === '/.well-known/nan-bundle') return json(res, 200, { bundleId: bundle })
-      if (!row.exposed || row.mode === 'offline') return res.writeHead(404).end()
-      if (row.mode === 'maintenance' || (row.mode === 'draining' && Date.now() >= row.deadline))
-        return res.writeHead(503).end()
-      const name = req.url.slice(1)
-      const files = JSON.parse(row.files)
-      if (row.pack) {
-        const media = resourceView(row.game, JSON.parse(row.pack), gameOrigin)
-        const src = "'self' " + media.prefix
-        res.setHeader(
-          'Content-Security-Policy',
-          res.getHeader('Content-Security-Policy') +
-            '; img-src ' +
-            src +
-            '; media-src ' +
-            src +
-            '; font-src ' +
-            src,
-        )
-        if (name === 'index.html') files[name] = media.html(files[name])
-        if (name === 'game.css' && files[name]) files[name] = media.expand(files[name])
-        if (name === 'config.js') {
-          return sendGameText(req, res, name, media.module + 'export default ' + JSON.stringify(origin), immutable, bundle + '/' + name)
-        }
-      }
-      if (name === 'index.html') {
-        // Discover the module dependency with the document, before client.js has arrived.
-        if (files['client.js'].includes('/config.js'))
-          res.setHeader('Link', '</config.js>; rel=modulepreload; fetchpriority=high')
-        return sendGameText(req, res, name, files[name], 'no-store')
-      }
-      if (Object.hasOwn(files, name))
-        return sendGameText(req, res, name, files[name], immutable, bundle + '/' + name)
-    }
-    if (req.url === '/sdk/client.js' || req.url === '/sdk/log.js' || (bundle && req.url === '/sdk/resources.js')) {
-      // These are platform files, not part of the signed bundle digest.
-      const name = req.url.slice(1)
-      return sendGameText(req, res, name, readFileSync(join(root, name)), 'no-cache')
-    }
-    if (req.url === '/config.js')
-      return sendGameText(req, res, 'config.js', 'export default ' + JSON.stringify(origin), 'no-cache')
-    res.writeHead(404).end()
-  })
+  site.on('upgrade', connections.upgrade)
+  const games = createGameServer({ db, origin, front, prefix })
   let closing = false
   // Only a single site process owns presence. Reset lost sockets, never the idle clock.
   db.run('UPDATE members SET seen=? WHERE seen=0', Date.now())
-  const live = realtime({ db, transact, batch, limit, logger, logic })
   let continuation
   function maintainRooms() {
     if (closing) return
@@ -852,24 +621,14 @@ export function platform({
       if (roomsChanged || dirty.size) {
         const payload = JSON.stringify({ type: 'counts', gameCounts: logic.latest.gameCounts(db, Date.now()) })
         if (payload !== lastCounts) {
-          for (const ws of sockets.clients) {
-            if (ws.match || ws.protocol !== 'nan.live.v2' || ws.readyState !== 1) continue
-            if (ws.bufferedAmount > 262144) ws.terminate()
-            else ws.send(payload)
-          }
+          connections.broadcast(payload)
           lastCounts = payload
         }
         roomsChanged = false
       }
       for (const [gameId, revision] of dirty) {
         const payload = JSON.stringify({ type: 'catalog', gameId, revision })
-        for (const ws of sockets.clients)
-          if (ws.readyState === 1 && (!ws.game || ws.game === gameId)) {
-            if (ws.bufferedAmount > 262144) {
-              logger.warn('ws', 'ws_backpressure_drop', { scope: 'ops', gameId, userId: ws.user })
-              ws.terminate()
-            } else ws.send(payload)
-          }
+        connections.broadcast(payload, gameId)
       }
     } catch (e) {
       logger.error('delivery', 'catalog_tick_error', {
@@ -882,13 +641,7 @@ export function platform({
   }, 750).unref()
 
   const timer = setInterval(() => {
-    for (const socket of sockets.clients) {
-      if (!socket.alive || !principal(db, socket.key)) socket.terminate()
-      else {
-        socket.alive = false
-        socket.ping()
-      }
-    }
+    connections.heartbeat()
     for (const [k, item] of counts) if (Date.now() >= item.until) counts.delete(k)
     for (const [k, item] of logThrottle) if (Date.now() >= item.until) logThrottle.delete(k)
     maintainRooms()
@@ -921,7 +674,7 @@ export function platform({
       clearImmediate(continuation)
       clearInterval(changes)
       clearInterval(timer)
-      for (const s of sockets.clients) s.terminate()
+      connections.disconnectAll()
       await Promise.all(
         [site, games].map(
           (s) =>
@@ -932,7 +685,7 @@ export function platform({
         ),
       )
       await stopBots()
-      await live.close()
+      await connections.close()
       await inbox?.close()
       logger.close()
       db.db.close()

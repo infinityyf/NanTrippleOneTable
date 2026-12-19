@@ -22,7 +22,7 @@
 | POST | matches/people | member | 宿主查看本局真人和好友状态 | matchId | players |
 | POST | matches/time | member | 记录控制设备前台游玩时间 | matchId, controller, event | ok |
 | POST | account/time | member | 个人累计和分游戏时长（毫秒） | 无 | ms, games |
-| POST | rooms/create | member | 新建好友房，可预选游戏 | fromRoomId?, game? | roomId, code |
+| POST | rooms/create | member | 新建好友房，可预选游戏。Prefer 请求头可选取建房后的房间快照 | fromRoomId?, game? | roomId, code, room? |
 | POST | rooms/apply | member | 凭房号或已确认好友申请加入 | code, fromRoomId? 或 friendId, fromRoomId? | ok |
 | POST | rooms/resume | member | 返回本人仍在进行的对局，恢复原席位与控制权 | fromRoomId?, matchId | controller |
 | POST | rooms/cancel | member | 撤回本人入房申请 | roomId, expires | ok |
@@ -32,14 +32,14 @@
 | POST | invites/accept | member | 兑换邀请进入或切换房间 | fromRoomId?, inviteId 或 fromRoomId?, token | ok |
 | POST | invites/revoke | member | 撤销或拒绝邀请 | inviteId | ok |
 | POST | rooms/select | host | 保留真人座位并移除机器人，局中换游戏须确认当前局号 | roomId, revision, game, abortMatchId? | ok |
-| POST | rooms/seat | member | 选择空位或切换为旁观 | roomId, revision, seat | ok |
-| POST | rooms/bot | member | 在指定空席加入或移除机器人 | roomId, revision, seat, add | ok |
+| POST | rooms/seat | member | 选择空位或切换为旁观 | roomId, revision, seat | ok, update? |
+| POST | rooms/bot | member | 在指定空席加入或移除机器人 | roomId, revision, seat, add | ok, update? |
 | POST | rooms/ready | member | 兼容旧版，入座自动就绪，此请求不改变状态 | roomId, revision, ready | ok |
-| POST | rooms/chat | member | 发送同房短消息 | roomId, text | ok |
+| POST | rooms/chat | member | 发送同房短消息 | roomId, text | ok, update? |
 | POST | rooms/transfer | host | 转移房主 | roomId, revision, userId | ok |
 | POST | rooms/leave | member | 退出房间，未结束的对局保留本人席位 | roomId, revision | ok |
 | POST | rooms/close | host | 解散等待室 | roomId, revision | ok |
-| POST | rooms/start | host | 冻结版本和座次，创建唯一活动对局 | roomId, revision | matchId |
+| POST | rooms/start | host | 创建对局，已入座房主可显式请求领取本席空闲控制权 | roomId, revision | matchId, controller? |
 | POST | matches/abort | host | 中止本房当前对局 | matchId | ok |
 | POST | matches/claim | member | 取得本席控制权，自动进入仅可领取未被控制的座位 | matchId, ifFree? | controller |
 | POST | matches/view | member | 按访问者权限恢复个人视图 | matchId, controller? | matchId, roomId, gameId, version, game, window, me, players, hostSeat, status, canAct, data, results |

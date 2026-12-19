@@ -103,6 +103,10 @@ const auth = { login: handle, password: z.string().min(8).max(128) }
 const name = trimmed(18),
   avatar = int.min(0).max(7)
 const ok = obj({ ok: z.literal(true) })
+// Room deltas contain only fields visible to every current member.
+const chatChange = obj({ kind: z.literal('chat'), roomId: id, previous: int.nullable(), message: room.shape.messages.element })
+const seatChange = obj({ kind: z.literal('seat'), roomId: id, previous: int, revision: int, uid: id, seat: int.nullable() })
+const botChange = obj({ kind: z.literal('bots'), roomId: id, previous: int, revision: int, bots: room.shape.bots })
 const token = str.regex(/^[a-zA-Z0-9_-]{43}$/)
 const slot = str.regex(/^[a-zA-Z0-9_-]{1,48}$/)
 const roomId = { roomId: id },
@@ -124,6 +128,11 @@ const spec = (summary, input, output = ok, access = 'member', method = 'POST') =
   output,
   access,
   method,
+})
+const roomEdit = (summary, input, change) => ({
+  ...spec(summary, input, ok.extend({ update: change.optional() })),
+  roomUpdate: true,
+  prefer: 'return=representation',
 })
 const statusItem = obj({
   id: gameId,
@@ -271,11 +280,14 @@ export const api = {
   'matches/people':spec('宿主查看本局真人和好友状态',obj(session),obj({players:z.array(actor.extend({portrait:id.optional(),online:bool,status:z.enum(['none','self','incoming','outgoing','accepted'])}))})),
   'matches/time':spec('记录控制设备前台游玩时间',obj({...control,event:z.enum(['start','pulse','stop'])})),
   'account/time':spec('个人累计和分游戏时长（毫秒）',obj({}),obj({ms:int,games:z.array(obj({game:gameId,ms:int,sessions:int}))})),
-  'rooms/create': spec(
-    '新建好友房，可预选游戏',
-    obj({ ...move, game: choice.optional() }),
-    obj({ roomId: id, code: str }),
-  ),
+  'rooms/create': {
+    ...spec(
+      '新建好友房，可预选游戏。Prefer 请求头可选取建房后的房间快照',
+      obj({ ...move, game: choice.optional() }),
+      obj({ roomId: id, code: str, room: room.optional() }),
+    ),
+    prefer: 'return=representation',
+  },
   'rooms/apply': spec('凭房号或已确认好友申请加入', z.union([
     obj({ code: str.regex(/^[0-9]{6}$/), fromRoomId: id.optional() }),
     obj({ friendId: id, fromRoomId: id.optional() }),
@@ -301,14 +313,17 @@ export const api = {
     ok,
     'host',
   ),
-  'rooms/seat': spec('选择空位或切换为旁观', obj({ ...guarded, seat: int.positive().nullable() })),
-  'rooms/bot': spec('在指定空席加入或移除机器人', obj({ ...guarded, seat: int.min(1).max(12), add: bool })),
+  'rooms/seat': roomEdit('选择空位或切换为旁观', obj({ ...guarded, seat: int.positive().nullable() }), seatChange),
+  'rooms/bot': roomEdit('在指定空席加入或移除机器人', obj({ ...guarded, seat: int.min(1).max(12), add: bool }), botChange),
   'rooms/ready': spec('兼容旧版，入座自动就绪，此请求不改变状态', obj({ ...guarded, ready: bool })),
-  'rooms/chat': spec('发送同房短消息', obj({ ...roomId, text: trimmed(180) })),
+  'rooms/chat': roomEdit('发送同房短消息', obj({ ...roomId, text: trimmed(180) }), chatChange),
   'rooms/transfer': spec('转移房主', obj({ ...guarded, userId: id }), ok, 'host'),
   'rooms/leave': spec('退出房间，未结束的对局保留本人席位', obj(guarded)),
   'rooms/close': spec('解散等待室', obj(guarded), ok, 'host'),
-  'rooms/start': spec('冻结版本和座次，创建唯一活动对局', obj(guarded), obj(session), 'host'),
+  'rooms/start': {
+    ...spec('创建对局，已入座房主可显式请求领取本席空闲控制权', obj(guarded), obj({ ...session, controller: id.optional() }), 'host'),
+    prefer: 'nan-claim-if-free',
+  },
   'matches/abort': spec('中止本房当前对局', obj(session), ok, 'host'),
   'matches/claim': spec(
     '取得本席控制权，自动进入仅可领取未被控制的座位',

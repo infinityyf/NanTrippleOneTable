@@ -70,9 +70,13 @@ export function realtime({ db, transact, batch, limit, logger, logic = { dispatc
       return false
     }
   }
-  function sync(ws) {
+  function sync(ws, update, projection) {
+    if (ws.roomUpdates && !ws.match && update &&
+        db.one('SELECT 1 FROM members WHERE uid=? AND room=?', ws.user, update.roomId)) {
+      return send(ws, { type: 'room', update })
+    }
     if (ws.push) {
-      if (watching.get(ws.match)?.has(ws)) return snapshot(ws)
+      if (watching.get(ws.match)?.has(ws)) return snapshot(ws, projection)
       return send(ws, { type: 'sync', recover: true })
     }
     send(ws, ws.protocol === 'nan.live.v2' ? { type: 'sync', push: 1 } : { type: 'sync' })

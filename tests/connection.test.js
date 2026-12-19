@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { subscribe } from '../web/api.js'
 
-function network(t, match) {
+function network(t, match, onResume) {
   const sockets = [],
     states = [],
     reads = []
@@ -53,7 +53,10 @@ function network(t, match) {
     }
   }
   const close = subscribe(
-    (data) => reads.push(data?.type ?? 'poll'),
+    (data) => {
+      reads.push(data?.type ?? 'poll')
+      if (data?.type === 'resume') onResume?.(data)
+    },
     (up) => states.push(up),
     match,
   )
@@ -98,6 +101,47 @@ test('常规心跳不因偶发延迟断开，持续丢包时重新连接并忽�
   assert.deepEqual(states, [true, false])
   sockets[1].receive({ type: 'sync', push: 1 })
   assert.deepEqual(states, [true, false, true])
+})
+
+test('快速补读后复核静默通道，仍无响应才提前重建', (t) => {
+  let checks = 0
+  const { doc, sockets, tick } = network(t, 'match', event => event.verify(() => ++checks))
+  doc.dispatchEvent(new Event('resume'))
+  tick(800)
+  assert.equal(checks, 1)
+  assert.equal(sockets.length, 1)
+  tick(1400)
+  assert.equal(sockets.length, 2)
+})
+
+test('复核收到快照时容忍延迟心跳，但快照不能替代心跳', (t) => {
+  const { doc, socket, sockets, tick } = network(t, 'match', event => event.verify(() => true))
+  doc.dispatchEvent(new Event('resume'))
+  tick(900)
+  socket.receive({ type: 'snapshot' })
+  tick(3400)
+  assert.equal(sockets.length, 1)
+  tick(3000)
+  assert.equal(sockets.length, 2)
+})
+
+test('发送队列堵塞时重建连接，只补读一次，不重放动作', (t) => {
+  const { sockets, socket, tick, states, reads, close } = network(t, 'match')
+  socket.bufferedAmount = 65537
+  assert.equal(close.send({ type: 'input' }), false)
+  tick(3000)
+  assert.equal(sockets.length, 2)
+  assert.deepEqual(states, [true, false])
+  assert.deepEqual(reads, ['sync', 'poll'])
+  assert.deepEqual(sockets[1].sent, [])
+})
+
+test('前台恢复遇到堵塞只执行一次恢复请求', (t) => {
+  const { socket, sockets, reads, doc } = network(t, 'match')
+  socket.bufferedAmount = 65537
+  doc.dispatchEvent(new Event('resume'))
+  assert.equal(sockets.length, 2)
+  assert.deepEqual(reads, ['sync', 'resume'])
 })
 
 test('恢复前台必须收到本轮心跳，缓冲的旧快照和错误序号不能延长半开连接', (t) => {

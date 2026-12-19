@@ -373,13 +373,17 @@ test('008 升级给旧房一次宽限，服务停机期间照常计时，重复�
     INSERT INTO rooms VALUES('closed','654321','member',NULL,NULL,1,1,2);
     INSERT INTO members VALUES('member','old',NULL,0,1,1);
   `)
+  // Migration 009 timestamps rooms in SQLite. Its clock can differ from
+  // Date.now() by several milliseconds on Windows even in the same process.
+  const sqliteNow = db => db.prepare("SELECT CAST(unixepoch('subsec')*1000 AS INTEGER) AS ms").get().ms
+  const before = sqliteNow(legacy)
   legacy.close()
-  const before = Date.now()
   const upgraded = openStore(path)
   const last = upgraded.one("SELECT last_activity FROM rooms WHERE id='old'").last_activity
-  assert.ok(last >= before - 1 && last <= Date.now() + 1)
+  const after = sqliteNow(upgraded.db)
   assert.equal(upgraded.one("SELECT 1 FROM rooms WHERE code='654321'"), undefined)
   upgraded.db.close()
+  assert.ok(last >= before && last <= after)
   t.mock.timers.enable({ apis: ['Date'], now: last + IDLE_MS - 1 })
   let app = platform({ path })
   assert.equal(app.db.one("SELECT last_activity FROM rooms WHERE id='old'").last_activity, last)

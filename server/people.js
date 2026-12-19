@@ -35,8 +35,9 @@ export function setPortrait(db, user, photo) {
   db.run('INSERT OR REPLACE INTO portraits VALUES(?,?,?)', user, uid(), png)
 }
 export function lobbyPeople({ db, online, now }, state) {
-  if (!state.me) return state
-  const people = [state.me, ...state.friends, ...(state.room?.members ?? []), ...(state.room?.requests ?? [])]
+  if (!state.me && !state.room) return state
+  const people = [...(state.room?.members ?? []), ...(state.room?.requests ?? [])]
+  if (state.me) people.push(state.me, ...state.friends)
   // Resolve once per account. A reserved seat in another room is not a current game.
   const profiles = new Map(
     db
@@ -66,6 +67,18 @@ export function lobbyPeople({ db, online, now }, state) {
   }
   return state
 }
+// A socket can outlive its table. Don't ask a former spectator to fetch a
+// roster they can no longer see. The HTTP handler still checks access itself.
+export function canNotifyPeople(db, user, match) {
+  return !!db.one(
+    `SELECT 1 FROM matches m JOIN rooms r ON r.id=m.room JOIN members b ON b.room=r.id
+     WHERE m.id=? AND b.uid=? AND r.closed IS NULL AND r.last_activity>?
+       AND m.termination IS NULL AND (m.ended IS NULL OR
+         (m.reason='finished' AND EXISTS (SELECT 1 FROM participants WHERE match=m.id AND uid=b.uid)))`,
+    match, user, Date.now() - IDLE_MS,
+  )
+}
+
 function table(c) {
   const { user, db, b } = c
   const room = currentRoom(c, user)

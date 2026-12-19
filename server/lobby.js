@@ -159,18 +159,26 @@ function getState({ db, user, room, now }) {
     if (id) state.expiredRoomId = id
     return state
   }
+  state.room = roomView(db, room, user, now)
+  return state
+}
+
+function roomBots(db, id) {
+  return db.all('SELECT seat FROM room_bots WHERE room=? ORDER BY seat', id)
+    .map(({ seat }) => ({ ...botProfile(seat), ready: true }))
+}
+
+function roomView(db, room, user, now) {
   const { id, code, host, game, version, updated } = room
   const matchId = active(db, id)
-  state.room = {
+  return {
     id,
     code,
     host,
     revision: updated,
     matchId,
     game: game ? release(db, game, version) : null,
-    bots: db
-      .all('SELECT seat FROM room_bots WHERE room=? ORDER BY seat', id)
-      .map(({ seat }) => ({ ...botProfile(seat), ready: true })),
+    bots: roomBots(db, id),
     members: [
       ...members(db, id).map((p) => ({ ...p, ready: !!p.ready })),
       ...awayPlayers(db, matchId),
@@ -194,7 +202,6 @@ function getState({ db, user, room, now }) {
       .all('SELECT id,uid,text,created FROM chat WHERE room=? ORDER BY id DESC LIMIT 60', id)
       .reverse(),
   }
-  return state
 }
 
 function invitations(c) {
@@ -316,7 +323,11 @@ export function dispatch(c) {
     )
     addMember(c, { id }, user, room)
     if (game) db.run('UPDATE members SET seat=1,ready=1 WHERE uid=?', user)
-    return { roomId: id, code }
+    if (!c.representation) return { roomId: id, code }
+    // Use the same projection as GET state after the seat and revision have been committed to this transaction.
+    const created = roomView(db, currentRoom(c, user), user, now)
+    lobbyPeople(c, { room: created })
+    return { roomId: id, code, room: created }
   }
   if (op === 'rooms/resume') {
     checkSource(room, b.fromRoomId)
@@ -426,14 +437,18 @@ export function dispatch(c) {
     ensure(!db.one('SELECT 1 FROM room_voice v JOIN matches m ON m.id=v.match WHERE v.room=? AND m.ended IS NULL', id),
       'GAME_CHAT_ONLY','本局请使用游戏内发言',403)
     recordActivity(db, id, now)
-    db.run('INSERT INTO chat(room,uid,text,created) VALUES(?,?,?,?)', id, user, b.text, now)
+    const inserted = db.run('INSERT INTO chat(room,uid,text,created) VALUES(?,?,?,?)', id, user, b.text, now)
     db.run(
       'DELETE FROM chat WHERE room=? AND id NOT IN (SELECT id FROM chat WHERE room=? ORDER BY id DESC LIMIT 60)',
       id,
       id,
     )
-    notify.room(id)
-    return ok
+    notify.room(id, { counts: false })
+    if (!c.representation) return ok
+    // Chat IDs span all rooms. Use the actual predecessor, never id - 1.
+    const previous = db.one('SELECT max(id) AS id FROM chat WHERE room=? AND id<?', id, inserted.lastInsertRowid).id
+    const message = { id: inserted.lastInsertRowid, uid: user, text: b.text, created: now }
+    return { ok: true, update: { kind: 'chat', roomId: id, previous, message } }
   }
   notify.room(id)
   const all = members(db, id)
@@ -519,13 +534,27 @@ export function dispatch(c) {
       db.run('UPDATE members SET seat=?,ready=? WHERE uid=?', b.seat, Number(b.seat !== null), user)
       break
     }
-    case 'rooms/start':
+    case 'rooms/start': {
       hostOnly(room, user)
       // A newly started match invalidates a move requested in the waiting room.
       for (const p of all) if (p.seat) cancelRequests(db, p.id, notify)
-      return startMatch(c)
+      const started = startMatch(c)
+      if (c.claimIfFree && me.seat) {
+        // The session initiating this start may only claim its own newly created seat.
+        const grant = matchCall({ ...c, op: 'matches/claim', b: { ...started, ifFree: true } })
+        if (grant.controller) return { ...started, controller: grant.controller }
+      }
+      return started
+    }
     default:
       throw Error('unknown operation')
+  }
+  if (c.representation && (op === 'rooms/bot' || op === 'rooms/seat')) {
+    const revision = db.one('SELECT updated FROM rooms WHERE id=?', id).updated
+    const change = op === 'rooms/bot'
+      ? { kind: 'bots', bots: roomBots(db, id) }
+      : { kind: 'seat', uid: user, seat: b.seat }
+    return { ok: true, update: { ...change, roomId: id, previous: room.updated, revision } }
   }
   return ok
 }
