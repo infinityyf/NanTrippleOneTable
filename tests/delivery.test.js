@@ -400,7 +400,7 @@ test('可信发布拒绝冒名、缺失构建证明及未授权的能力提升�
   assert.equal(plan(db, 'alpha').current, '3.0.0')
   assert.deepEqual(plan(db, 'beta'), beta)
 })
-for (const trustedAuthor of [23354228, 38678895])
+for (const trustedAuthor of [23354228, 38678895, 24535621])
   test('可信作者 ' + trustedAuthor + ' 可凭签名和构建证明首发带三项能力的游戏', async (t) => {
     const db = database(t)
     db.run("DELETE FROM publisher_keys WHERE game='alpha'")

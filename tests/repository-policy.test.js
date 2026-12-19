@@ -25,8 +25,8 @@ const risky = {
   games: [{ id: 'alpha', signedIds: ['alpha'], before: { id: 'alpha' }, changes: [{ path: '.npmrc' }] }],
 }
 const vote = { user: owner, state: 'APPROVED', commit_id: branch.head.sha }
-test('全仓库批准只适用于两个有当前写权限的本仓库账号和准确的构建', async () => {
-  for (const id of [23354228, 38678895, 99]) {
+test('全仓库批准要求名单内作者有当前写权限，且本仓库分支和构建准确匹配', async () => {
+  for (const id of [23354228, 38678895, 24535621, 99]) {
     const user = { id, type: 'User', login: 'infinityyf' }
     const pr = { ...branch, user }
     const run = {

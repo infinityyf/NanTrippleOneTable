@@ -3,6 +3,7 @@
 const authors = new Set([
   23354228, // infinityyf
   38678895, // jiangzuojiben
+  24535621, // HitTheFloor2
 ])
 export const capabilityNames = Object.freeze(['voice', 'realtime', 'bot'])
 export const trustedAuthor = (id) => authors.has(id)
