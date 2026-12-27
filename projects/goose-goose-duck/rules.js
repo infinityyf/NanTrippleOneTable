@@ -58,7 +58,7 @@ function navigate(s, p, i) {
   p.path = path
   p.dx = p.dy = 0
 }
-function input(s, p, a) {
+function input(s, p, a, received = s.t) {
   if (s.phase === 'end' || s.phase === 'lobby') return
   if (a.type === 'sound') {
     p[a.channel === 'mic' ? 'micOff' : 'deaf'] = a.off
@@ -100,8 +100,8 @@ function input(s, p, a) {
       p.useEnd = s.t + 150
       option.run()
     }
-  } else if (a.type === 'tap' && p.puzzle && !(p.tapEnd > s.t)) {
-    p.tapEnd = s.t + 60
+  } else if (a.type === 'tap' && p.puzzle && !(p.tapEnd > received)) {
+    p.tapEnd = received + 60
     solve(s, p, a.n)
   } else if (a.type === 'cancel') {
     p.puzzle = null
@@ -386,7 +386,9 @@ export function frame(s, { now, inputs = [] }) {
     // Do not let an input recorded in the previous decision phase operate in a later one.
     if (cmd.received < (s.entered ?? 0)) continue
     const phase = s.phase
-    input(s, p, res.data)
+    // Use the host's arrival time for tap spacing, not the quantized frame
+    // time. Cooldowns, position, puzzle validity and deadlines still use s.t.
+    input(s, p, res.data, s.t - Math.max(0, now - cmd.received))
     if (s.phase !== phase) s.entered = now
     check(s)
   }

@@ -359,6 +359,20 @@ test('中立即时、鹅任务、鸭破坏、最后三人按优先级结算', ()
   wait(a, 45001)
   assert.deepEqual(a.winners, [2])
 })
+test('任务点按按宿主收包间隔判定，跨帧和积压同帧均保留有效输入', () => {
+  const s = round(), p = s.ps[1]
+  p.jobs = [1]
+  place(p, maps[4].nodes[1])
+  use(s, p, 'job')
+  Object.assign(p.puzzle, { kind: 0, sequence: [1, 2, 3, 4] })
+  const tap = (n, received) => ({ seat: 2, action: { type: 'tap', n }, received })
+  frame(s, { now: 50, inputs: [tap(1, 10)] })
+  frame(s, { now: 100, inputs: [tap(9, 69), tap(2, 90)] })
+  assert.equal(p.puzzle.step, 2)
+  frame(s, { now: 250, inputs: [tap(3, 150), tap(9, 151), tap(4, 220)] })
+  assert.equal(p.puzzle, null)
+  assert.equal(s.progress, 1)
+})
 test('幽灵鹅任务、错误输入不生效、六种小游戏服务端完成', () => {
   const s = round(),
     p = s.ps[1]

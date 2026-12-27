@@ -41,6 +41,7 @@ input,
   padding: 9px 14px;
 }
 button {
+  touch-action: manipulation;
   transition:
     filter 0.15s,
     transform 0.15s;
@@ -50,7 +51,12 @@ button:hover:enabled {
   filter: brightness(1.23);
 }
 button:active:enabled {
+  transition: none;
   transform: translateY(2px);
+}
+button[data-do][aria-busy="true"] {
+  outline: 3px solid #ffe88b;
+  outline-offset: -4px;
 }
 :focus-visible {
   outline: 3px solid #85deff;
