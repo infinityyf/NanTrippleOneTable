@@ -6,6 +6,7 @@ import { once } from 'node:events'
 import { mkdirSync } from 'node:fs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { maps } from '../maps.js'
+import { interactions } from './interactions.mjs'
 
 const port = Number(process.env.GGD_TEST_PORT || 19648)
 const origin = 'http://127.0.0.1:' + port
@@ -25,6 +26,7 @@ try {
     }),
   ])
   browser = await chromium.launch({ channel: 'chrome', headless: true })
+  await interactions(browser, origin)
   if (!process.argv.includes('--maps-only') && !process.argv.includes('--layers-only')) await meeting()
   await atlas()
   assert.deepEqual(errors, [])

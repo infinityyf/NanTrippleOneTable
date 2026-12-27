@@ -53,16 +53,46 @@ function toast(msg) {
   $('#toast').textContent = msg
   timer = setTimeout(() => ($('#toast').textContent = ''), 3000)
 }
-function html(el, body) {
-  if (el.source !== body) {
-    el.innerHTML = body
-    el.source = body
+// Keep the pressed button connected across live snapshots. A different
+// action must get a new node so pointerup cannot activate a changed target.
+function patchControls(parent, next) {
+  const old = [...parent.childNodes]
+  const fresh = [...next.childNodes]
+  for (let i = 0; i < Math.max(old.length, fresh.length); i++) {
+    const a = old[i], b = fresh[i]
+    if (!a) parent.append(b)
+    else if (!b) a.remove()
+    else if (a.isEqualNode(b)) continue
+    else if (a.nodeType !== 1 || a.nodeName !== b.nodeName || a.dataset.do !== b.dataset.do) {
+      a.replaceWith(b)
+    } else {
+      for (const name of a.getAttributeNames()) {
+        if (name !== 'aria-busy' && !b.hasAttribute(name)) a.removeAttribute(name)
+      }
+      for (const { name, value } of b.attributes) {
+        if (a.getAttribute(name) !== value) a.setAttribute(name, value)
+      }
+      patchControls(a, b)
+    }
   }
+}
+function html(el, body, live = '') {
+  const context = live && [snap.matchId, me, v.phase, can, v.self?.dead, live].join(':')
+  if (el.source === body && el.context === context) return
+  if (context && el.context === context) {
+    const template = document.createElement('template')
+    template.innerHTML = body
+    patchControls(el, template.content)
+  } else el.innerHTML = body
+  el.source = body
+  el.context = context
 }
 function modalView(kind, title, body) {
   modal = kind
   $('dialog header b').textContent = title
-  html($('dialog article'), body)
+  const live = kind === 'puzzle' ? 'puzzle:' + v.self.puzzle.opened
+    : ['selectAction', 'sab'].includes(kind) ? kind : ''
+  html($('dialog article'), body, live)
   if (!dialog.open) {
     stop()
     dialog.showModal()
@@ -250,6 +280,7 @@ function meeting() {
    ${p?.muted ? '　本次会议你被禁言' : v.news || ''} ${p?.exams?.join('　') || ''}</div>
  ${valid && !result && ['lucid_dreamer', 'raven'].includes(p.role) ? button('away', '灵魂离席') : ''}</div>
  </section>`,
+    'meeting',
   )
 }
 
@@ -570,6 +601,7 @@ function field() {
       (p.dead ? '' : slot('report', report, 'report', 'R', '报警')) +
       slot('use', use, active(use)?.key === 'drag' ? 'drag' : 'use', 'E', '使用') +
       '</div>',
+    'actions',
   )
 
   if (p.puzzle) puzzle(p.puzzle)
@@ -687,7 +719,7 @@ function beep(hz = 510) {
   oscillator.start()
   oscillator.stop(audio.currentTime + 0.22)
 }
-async function send(action) {
+async function send(action, button) {
   if (!can || !snap) return
   if (!snap.game.realtime) return toast('当前宿主不支持实时输入')
   const id = crypto.randomUUID(),
@@ -697,6 +729,10 @@ async function send(action) {
     if (pending) return
     pending = true
     lobby()
+  }
+  if (button) {
+    button.inputId = id
+    button.setAttribute('aria-busy', 'true')
   }
   try {
     await (lobbyPhase ? sdk.act(action, win, id) : sdk.input(action, id))
@@ -711,6 +747,10 @@ async function send(action) {
     } else if (action.type !== 'move') toast(e.message)
     await sdk.refresh().catch(() => {})
   } finally {
+    if (button?.inputId === id) {
+      button.removeAttribute('aria-busy')
+      delete button.inputId
+    }
     if (lobbyPhase) {
       pending = false
       await sdk.refresh().catch(() => {})
@@ -735,7 +775,7 @@ page.onchange = (e) => {
   if (e.target.id === 'monster') config.monster = e.target.value
   lobby()
 }
-function handle(key) {
+function handle(key, source) {
   const [k, a, b] = key.split(':'),
     n = Number(a)
   switch (k) {
@@ -856,7 +896,7 @@ function handle(key) {
       send({ type: 'pick', role: a })
       break
     case 'vote':
-      send({ type: 'vote', id: n })
+      send({ type: 'vote', id: n }, source)
       break
     case 'away':
       send({ type: 'away' })
@@ -878,10 +918,10 @@ function handle(key) {
       break
     case 'use':
       if (modal === 'sab' || modal === 'selectAction') close()
-      send({ type: 'use', key: a })
+      send({ type: 'use', key: a }, source)
       break
     case 'tap':
-      send({ type: 'tap', n })
+      send({ type: 'tap', n }, source)
       break
     case 'foldTasks':
       folded = !folded
@@ -900,11 +940,12 @@ function handle(key) {
   }
 }
 document.addEventListener('click', (e) => {
-  const key = e.target.closest('[data-do]')?.dataset.do
+  const source = e.target.closest('[data-do]')
+  const key = source?.dataset.do
   if (key) {
     if (!audio && window.AudioContext) audio = new AudioContext()
     beep()
-    handle(key)
+    handle(key, source)
   }
 })
 $('#guide').onclick = rules
