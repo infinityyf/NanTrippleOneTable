@@ -8,18 +8,14 @@ const room = mount({
   async act(action, view) {
     const id = crypto.randomUUID()
     try {
-      await sdk.act(action, view.window, id)
+      return await sdk.act(action, view.window, id)
     } catch (error) {
       log.warn('act_failed', error, { window: view.window })
+      if (!['NETWORK', 'TIMEOUT'].includes(error.code)) throw error
       try {
-        await sdk.receipt(id)
+        return await sdk.receipt(id)
       } catch {
         throw error
-      } finally {
-        await sdk
-          .refresh()
-          .then(room.update)
-          .catch(() => {})
       }
     }
   },

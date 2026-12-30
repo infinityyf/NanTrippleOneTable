@@ -1,0 +1,87 @@
+async (page) => {
+  // Model the platform's window check and receipt-first delivery using the real game rules.
+  await page.route('**/chat-fixture', (route) => route.fulfill({
+    contentType: 'text/html; charset=utf-8',
+    body: `<iframe style="width:100%;height:850px"></iframe><script>
+      const frame = document.querySelector('iframe')
+      window.test = { attempts: [], receipts: 0, refreshes: 0 }
+      const step = (data) => fetch('/step', {
+        method: 'POST', body: JSON.stringify({ seat: 2, ...data }),
+      }).then((r) => r.json())
+      window.test.step = step
+      addEventListener('message', async (event) => {
+        if (event.source !== frame.contentWindow || event.data.type !== 'nan.ready' || test.port) return
+        const channel = new MessageChannel()
+        test.port = channel.port1
+        test.port.onmessage = async ({ data: { id, method, body } }) => {
+          const reply = (result, error) => test.port.postMessage({ type: 'reply', id, result, error })
+          if (method === 'log') return reply({ ok: true })
+          if (method === 'receipt') {
+            test.receipts++
+            const ack = test.ack?.commandId === body.commandId ? test.ack : null
+            return reply(ack, ack ? undefined : { code: 'NO_RECEIPT', message: 'Missing' })
+          }
+          if (method === 'view') {
+            test.refreshes++
+            return reply({ ...await step(), ...(test.viewPatch || {}) })
+          }
+          if (method !== 'act') throw Error(method)
+          test.attempts.push(body)
+          if (test.dropCommand) return reply(null, { code: 'NETWORK', message: '连接中断' })
+          const current = await step()
+          if (body.window !== current.window) return reply(null, { code: 'STALE_WINDOW', message: 'Stale' })
+          const next = await step({ action: body.action })
+          if (next.error) return reply(null, next.error)
+          test.ack = { commandId: body.commandId, window: next.window, finished: false }
+          reply(test.ack, test.loseReply ? { code: 'NETWORK', message: 'Lost reply' } : undefined)
+        }
+        const view = await step({ resetGame: true })
+        event.source.postMessage({ type: 'nan.connect', sdk: 1 }, location.origin, [channel.port2])
+        test.port.postMessage({ type: 'view', view })
+      })
+      frame.src = '/index.html'
+    </script>`,
+  }))
+  await page.goto('http://127.0.0.1:25167/chat-fixture')
+  const frame = page.frameLocator('iframe')
+  const input = frame.getByRole('textbox', { name: '聊天内容' })
+  const assert = (ok, msg) => { if (!ok) throw Error(msg) }
+  const send = async (text) => {
+    await input.fill(text)
+    await input.press('Enter')
+    await frame.locator('#messages').getByText(text, { exact: false }).waitFor({ timeout: 3000 })
+    await page.waitForFunction(() => !document.querySelector('iframe').contentDocument.querySelector('#speak input').value)
+  }
+
+  await input.waitFor({ timeout: 5000 })
+  await page.waitForFunction(() => !document.querySelector('iframe').contentDocument.querySelector('#speak input').disabled)
+  await page.evaluate(() => test.step({ seat: 1, action: { type: 'say', text: '对方先发' } }))
+  await send('后手也能发')
+  const first = await page.evaluate(() => [test.attempts, test.receipts])
+  assert(first[0].length === 2 && first[0][1].window > first[0][0].window, 'expected one retry at the new window')
+  assert(first[1] === 0, 'a rejected command cannot have a receipt')
+
+  await page.evaluate(() => { test.loseReply = true })
+  await send('回执找回')
+  const afterLoss = await page.evaluate(async () => [test.attempts.length, test.receipts, (await test.step()).data.messages])
+  assert(afterLoss[0] === 3 && afterLoss[1] === 1, 'must check the original receipt without resending')
+  assert(afterLoss[2].filter((m) => m.text === '回执找回').length === 1, 'a message was duplicated')
+
+  await page.evaluate(() => { test.dropCommand = true })
+  await input.fill('保留草稿')
+  await frame.locator('#speak button').click({ timeout: 5000 })
+  await frame.locator('output').filter({ hasText: '连接中断' }).waitFor({ timeout: 5000 })
+  assert(await input.inputValue() === '保留草稿', 'unknown result must leave the draft intact')
+  assert(await page.evaluate(() => test.attempts.length === 4 && test.receipts === 2), 'unknown result retried')
+  await page.waitForFunction(() => !document.querySelector('iframe').contentDocument.querySelector('#speak button').disabled)
+
+  await page.evaluate(async () => {
+    test.dropCommand = false
+    test.viewPatch = { canAct: false }
+    await test.step({ seat: 1, action: { type: 'say', text: '对方更新局面' } })
+  })
+  await input.press('Enter')
+  await page.waitForFunction(() => document.querySelector('iframe').contentDocument.querySelector('#speak input').disabled, null, { timeout: 5000 })
+  assert(await page.evaluate(() => test.attempts.length === 5), 'chat retried after loss of control')
+  console.log('chat: stale window, receipt-first display, lost reply, draft preservation and control loss passed')
+}
