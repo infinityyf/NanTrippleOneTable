@@ -211,6 +211,16 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
   const baseCtx = base.getContext('2d', { willReadFrequently: true })
   baseCtx.fillStyle = '#FFFFFF'
   baseCtx.fillRect(0, 0, CANVAS_W, CANVAS_H)
+  const history = document.createElement('canvas')
+  history.width = CANVAS_W
+  history.height = CANVAS_H
+  const historyCtx = history.getContext('2d', { willReadFrequently: true })
+  historyCtx.fillStyle = '#FFFFFF'
+  historyCtx.fillRect(0, 0, CANVAS_W, CANVAS_H)
+  const ink = document.createElement('canvas')
+  ink.width = CANVAS_W
+  ink.height = CANVAS_H
+  const inkCtx = ink.getContext('2d')
 
   let mode = 'readonly' // 'readonly' | 'stage' | 'whisper'
   let maxBytes = STAGE_MAX_BYTES
@@ -224,14 +234,35 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
   let localOps = []
   let remoteKey = ''
   let remoteOps = []
+  let paintedOps = []
   let active = null // in-progress gesture
   let hoverPt = null // [x, y] in logical canvas coords for live brush cursor preview
   let flushTimer = null
+  let paintFrame = null
+  let samples = []
 
   function paintBase(ops) {
-    baseCtx.fillStyle = '#FFFFFF'
-    baseCtx.fillRect(0, 0, CANVAS_W, CANVAS_H)
-    for (let i = 0; i < ops.length; i++) drawOp(baseCtx, ops[i])
+    // The server can extend the last stroke in place. Keep the preceding
+    // operations rasterized and redraw the last operation over that prefix.
+    const stable = Math.max(0, ops.length - 1)
+    const previous = Math.max(0, paintedOps.length - 1)
+    let start = previous
+    if (stable < previous || !paintedOps.every((old, i) => i >= previous || sameOp(old, ops[i]))) {
+      historyCtx.fillRect(0, 0, CANVAS_W, CANVAS_H)
+      start = 0
+    }
+    for (let i = start; i < stable; i++) drawOp(historyCtx, ops[i])
+    baseCtx.drawImage(history, 0, 0)
+    drawOp(baseCtx, ops.at(-1))
+    paintedOps = ops.slice()
+  }
+
+  function sameOp(a, b) {
+    return (
+      a === b ||
+      (a.id === b.id && a.k === b.k && a.c === b.c && a.w === b.w && a.d === b.d &&
+        a.x0 === b.x0 && a.y0 === b.y0 && a.x1 === b.x1 && a.y1 === b.y1 && a.f === b.f)
+    )
   }
 
   function drawHoverCursor() {
@@ -288,13 +319,10 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
   }
 
   function composite() {
-    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H)
     ctx.drawImage(base, 0, 0)
     if (active) {
       if (active.k === 'p' || active.k === 'e') {
-        const hex = active.k === 'e' ? '#FFFFFF' : PALETTE[active.c]
-        const w = BRUSH_SIZES[active.w]
-        drawStrokePoints(ctx, active.pts, hex, active.k === 'e' ? Math.max(8, w * 1.45) : w)
+        drawActiveStroke()
       } else if (active.k === 'l' || active.k === 'r' || active.k === 'o') {
         drawOp(ctx, {
           k: active.k,
@@ -311,11 +339,64 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
     drawHoverCursor()
   }
 
-  function pointerToLogical(e) {
-    const rect = canvas.getBoundingClientRect()
+  function drawActiveStroke() {
+    const { pts, k, c, w } = active
+    const colorHex = k === 'e' ? '#FFFFFF' : PALETTE[c]
+    const width = k === 'e' ? Math.max(8, BRUSH_SIZES[w] * 1.45) : BRUSH_SIZES[w]
+    // Only the newest segment depends on the next point. Commit the older
+    // curves to the preview bitmap once and draw the moving tip separately.
+    if (active.inkIndex < pts.length - 1) {
+      inkCtx.strokeStyle = colorHex
+      inkCtx.lineWidth = width
+      inkCtx.lineCap = inkCtx.lineJoin = 'round'
+      inkCtx.beginPath()
+      inkCtx.moveTo(...active.inkEnd)
+      for (let i = active.inkIndex; i < pts.length - 1; i++) {
+        const [x, y] = pts[i]
+        active.inkEnd = [(x + pts[i + 1][0]) / 2, (y + pts[i + 1][1]) / 2]
+        inkCtx.quadraticCurveTo(x, y, ...active.inkEnd)
+      }
+      active.inkIndex = pts.length - 1
+      inkCtx.stroke()
+    }
+    ctx.drawImage(ink, 0, 0)
+    drawStrokePoints(ctx, pts.length === 1 ? pts : [active.inkEnd, pts.at(-1)], colorHex, width)
+  }
+
+  function pointerToLogical(e, rect = canvas.getBoundingClientRect()) {
     const rx = rect.width ? (e.clientX - rect.left) / rect.width : 0
     const ry = rect.height ? (e.clientY - rect.top) / rect.height : 0
     return [clampX(rx * CANVAS_W), clampY(ry * CANVAS_H)]
+  }
+
+  function consumeSamples() {
+    if (!samples.length) return
+    const rect = canvas.getBoundingClientRect()
+    const last = samples.at(-1)
+    hoverPt = last.pointerType === 'touch' ? null : pointerToLogical(last, rect)
+    if (active) {
+      if (active.k === 'p' || active.k === 'e') {
+        for (const event of samples) {
+          const p = pointerToLogical(event, rect)
+          const [x, y] = active.pts.at(-1)
+          if ((p[0] - x) ** 2 + (p[1] - y) ** 2 >= 12) active.pts.push(p)
+        }
+      } else {
+        const [x, y] = pointerToLogical(last, rect)
+        active.x1 = x
+        active.y1 = y
+      }
+    }
+    samples = []
+  }
+
+  function requestPaint() {
+    if (paintFrame !== null) return
+    paintFrame = requestAnimationFrame(() => {
+      paintFrame = null
+      consumeSamples()
+      composite()
+    })
   }
 
   function currentOps() {
@@ -379,7 +460,7 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
         const existing = remoteOps[remoteOps.length - 1]
         if (existing && existing.id === active.id && existing.d.length + chunk.length <= 4096) {
           if (canvasBytes(remoteOps) + chunk.length <= maxBytes) {
-            existing.d += chunk
+            remoteOps[remoteOps.length - 1] = { ...existing, d: existing.d + chunk }
             onStageOp?.({
               type: 'draw',
               opId: active.id,
@@ -399,6 +480,7 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
 
   function finishGesture() {
     if (!active) return
+    consumeSamples()
     clearInterval(flushTimer)
     flushTimer = null
 
@@ -460,20 +542,22 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
       }
       if (op && canAddBytes(opBytes(op) + 1)) {
         localOps.push(op)
-        drawOp(baseCtx, op)
+        paintBase(localOps)
         onLocalOpsChange?.(localOps, canvasBytes(localOps))
       }
     }
 
     active = null
-    composite()
+    requestPaint()
   }
 
   function onPointerDown(e) {
-    if (mode === 'readonly' || e.button > 0) return
+    if (mode === 'readonly' || active || e.button > 0) return
+    samples = []
     e.preventDefault()
     canvas.setPointerCapture?.(e.pointerId)
     const [x, y] = pointerToLogical(e)
+    hoverPt = e.pointerType === 'touch' ? null : [x, y]
     const id = nextOpId++
     if (nextOpId > 9990) nextOpId = 1
 
@@ -483,19 +567,20 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
       onSplash?.({ x: e.clientX, y: e.clientY, color: PALETTE[color] })
       if (mode === 'stage') {
         remoteOps.push(op)
-        drawOp(baseCtx, op)
-        composite()
+        paintBase(remoteOps)
+        requestPaint()
         onStageOp?.({ type: 'draw', opId: id, k: 'b', c: color, w: 0, x0: x, y0: y })
       } else if (mode === 'whisper') {
         localOps.push(op)
-        drawOp(baseCtx, op)
-        composite()
+        paintBase(localOps)
+        requestPaint()
         onLocalOpsChange?.(localOps, canvasBytes(localOps))
       }
       return
     }
 
     if (tool === 'p' || tool === 'e') {
+      inkCtx.clearRect(0, 0, CANVAS_W, CANVAS_H)
       active = {
         pointerId: e.pointerId,
         id,
@@ -503,6 +588,8 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
         c: tool === 'e' ? 1 : color,
         w: size,
         pts: [[x, y]],
+        inkEnd: [x, y],
+        inkIndex: 1,
         startedSent: false,
         sentIdx: 0,
         lastSentX: x,
@@ -512,7 +599,7 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
         clearInterval(flushTimer)
         flushTimer = setInterval(() => flushStageStroke(false), 220)
       }
-      composite()
+      requestPaint()
       return
     }
 
@@ -528,41 +615,32 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
       x1: x,
       y1: y,
     }
-    composite()
+    requestPaint()
   }
 
   function onPointerMove(e) {
-    if (mode !== 'readonly' && e.pointerType !== 'touch') {
-      hoverPt = pointerToLogical(e)
-      if (!active) composite()
-    }
-    if (!active || active.pointerId !== e.pointerId) return
-    e.preventDefault()
-    const [x, y] = pointerToLogical(e)
-    if (active.k === 'p' || active.k === 'e') {
-      const last = active.pts[active.pts.length - 1]
-      const dx = x - last[0]
-      const dy = y - last[1]
-      if (dx * dx + dy * dy < 12) return
-      active.pts.push([x, y])
-      composite()
-    } else {
-      active.x1 = x
-      active.y1 = y
-      composite()
-    }
+    if (mode === 'readonly' || (active && active.pointerId !== e.pointerId)) return
+    if (active) e.preventDefault()
+    if (active?.k === 'p' || active?.k === 'e') {
+      const batch = e.getCoalescedEvents?.()
+      if (batch?.length) samples.push(...batch)
+      else samples.push(e)
+    } else samples = [e]
+    requestPaint()
   }
 
   function onPointerLeave() {
+    consumeSamples()
     if (hoverPt) {
       hoverPt = null
-      composite()
+      requestPaint()
     }
   }
 
   function onPointerUp(e) {
     if (!active || active.pointerId !== e.pointerId) return
     e.preventDefault()
+    if (e.type === 'pointerup') samples.push(e)
     finishGesture()
   }
 
@@ -577,6 +655,9 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
       if (mode !== nextMode) {
         if (active) finishGesture()
         mode = nextMode
+        samples = []
+        hoverPt = null
+        requestPaint()
       }
       maxBytes = opts.maxBytes ?? (mode === 'whisper' ? 8000 : STAGE_MAX_BYTES)
       maxOps = opts.maxOps ?? (mode === 'whisper' ? WHISPER_MAX_OPS : STAGE_MAX_OPS)
@@ -606,7 +687,7 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
       // Keep nextOpId ahead of existing server ops
       for (const o of remoteOps) if (o.id >= nextOpId) nextOpId = o.id + 1
       paintBase(remoteOps)
-      composite()
+      requestPaint()
     },
     resetLocal(ops = []) {
       if (active) {
@@ -614,10 +695,11 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
         flushTimer = null
         active = null
       }
+      samples = []
       localOps = ops.map((o) => ({ ...o }))
       nextOpId = localOps.length + 1
       paintBase(localOps)
-      composite()
+      requestPaint()
       onLocalOpsChange?.(localOps, canvasBytes(localOps))
     },
     getLocalOps() {
@@ -627,7 +709,7 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
       if (mode !== 'whisper' || !localOps.length) return false
       localOps.pop()
       paintBase(localOps)
-      composite()
+      requestPaint()
       onLocalOpsChange?.(localOps, canvasBytes(localOps))
       return true
     },
@@ -635,7 +717,7 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
       if (mode !== 'whisper' || !localOps.length) return false
       localOps = []
       paintBase(localOps)
-      composite()
+      requestPaint()
       onClearFx?.(canvas.getBoundingClientRect())
       onLocalOpsChange?.(localOps, canvasBytes(localOps))
       return true
@@ -645,6 +727,7 @@ export function createSketchBoard({ canvas, onStageOp, onLocalOpsChange, onSplas
     },
     destroy() {
       clearInterval(flushTimer)
+      if (paintFrame !== null) cancelAnimationFrame(paintFrame)
       canvas.removeEventListener('pointerdown', onPointerDown)
       canvas.removeEventListener('pointermove', onPointerMove)
       canvas.removeEventListener('pointerleave', onPointerLeave)
