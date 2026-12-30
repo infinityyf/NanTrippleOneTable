@@ -13,7 +13,7 @@ import { readFileSync, existsSync, realpathSync, statSync } from 'node:fs'
 import { stat, readFile, realpath } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { promisify } from 'node:util'
-import { ZodError } from 'zod'
+import { z, ZodError } from 'zod'
 import { root, openStore } from './db.js'
 import { api } from './schema.js'
 import { signIn, ensure, Problem, principal, sessionKey, duration } from './security.js'
@@ -45,6 +45,7 @@ function publicAssets(dir){
 // The host atomically points its trusted link at a verified release. Health checks
 // change the shell and the verified platform handlers together. No game code is loaded.
 const compress = promisify(gzip)
+const matchId = z.uuid()
 function platformShell(link, db) {
   let current = publicAssets(link ? realpathSync(link) : root)
   const logic = generations(db, current, !!link)
@@ -287,7 +288,8 @@ export function platform({
     ensure(req.headers.host === url.host, 'HOST', '请使用配置的大厅地址', 403)
     const pathname = new URL(req.url, origin).pathname
     ctx.path = pathname
-    const isPlay = /^\/play\/[a-f0-9-]{36}$/.test(pathname)
+    const playPath = /^\/play\/[a-f0-9-]{36}$/.test(pathname)
+    const isPlay = playPath && matchId.safeParse(pathname.slice(6)).success
     res.setHeader(
       'Content-Security-Policy',
       `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self' ${origin.replace(/^http/, 'ws')}; frame-src ${isPlay ? gameOrigin + ' ' + front.protocol + '//*.' + front.host + ' https:' : "'none'"}`,
@@ -325,13 +327,16 @@ export function platform({
     }
     if (pathname === '/voice.md') return asset(res, 'docs/voice.md')
     const assets = shell.active
-    if (pathname === '/' || isPlay){
+    if (pathname === '/' || playPath) {
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'})
+      const feedbackTag = inbox ? '<meta name="nan-feedback" content="1">' : ''
+      // A non-UUID path has no match context. Serve the current static shell
+      // that the host verifies byte for byte, including its feedback opt-in.
+      if (playPath && !isPlay) return res.end(assets.html.replace('</head>', feedbackTag + '</head>'))
       const html = isPlay ? logic.page(pathname.slice(6)) : lobbyDocument(db, assets.html, logic.latest.onlineGames)
       // This no-store shell already knows the game host. On /play, include
       // the same public settings as /config.json so the iframe need not wait.
       const config = encodeURIComponent(JSON.stringify(isPlay ? clientConfig() : gameSite))
-      const feedbackTag = inbox ? '<meta name="nan-feedback" content="1">' : ''
       return res.end(html.replace('</head>', '<meta name="nan-config" content="' + config + '">' + feedbackTag + '</head>'))
     }
     const file = assets.files.get(pathname) ?? (pathname.startsWith('/static/') && await shell.old(pathname))
