@@ -350,7 +350,8 @@ export function mount(api) {
   }
   async function submit(action, dragged = false) {
     if (!active() || busy) return
-    if (action.type !== 'say') clear()
+    const speaking = action.type === 'say'
+    if (!speaking) clear()
     const command = { move: action.type === 'move', window: view.window }
     if (command.move) {
       // Only the canvas sees this provisional position. Keep history, turns,
@@ -360,17 +361,32 @@ export function mount(api) {
     }
     busy = command
     render(command.move && !dragged ? 125 : 0)
+    async function refresh() {
+      const latest = await api.refresh?.().catch(() => null)
+      if (busy === command && latest?.matchId === view.matchId) update(latest)
+    }
     try {
-      await api.act(action, view)
-      if (busy !== command) return
-      if (action.type !== 'say' && api.refresh && view.window === command.window) {
-        // Receipt arrived first. Fetch the current decision without resending it.
-        const latest = await api.refresh()
-        if (busy === command && latest.matchId === view.matchId) update(latest)
+      let ack
+      try {
+        ack = await api.act(action, view)
+      } catch (error) {
+        if (!speaking || error.code !== 'STALE_WINDOW' || !api.refresh) throw error
+        // The host rejected this command before applying it. Chat is valid
+        // across turns, so retry once if this seat still controls the same game.
+        await refresh()
+        if (busy !== command || !active() || view.window <= command.window) throw error
+        ack = await api.act(action, view)
       }
-      if (action.type === 'say' && input.value.trim() === action.text) input.value = ''
+      if (busy !== command) return
+      if (speaking && input.value.trim() === action.text) input.value = ''
+      // The receipt can arrive ahead of the broadcast snapshot.
+      if (speaking ? view.window < ack?.window : view.window === command.window) await refresh()
     } catch (error) {
-      if (busy === command) notify(error.code === 'STALE_WINDOW' ? '局面已更新，请重新操作' : error.message)
+      if (busy === command) {
+        const staleNotice = speaking ? '局面已更新，消息未发送，请重试' : '局面已更新，请重新操作'
+        notify(error.code === 'STALE_WINDOW' ? staleNotice : error.message)
+        await refresh()
+      }
     } finally {
       if (busy === command) {
         busy = null
