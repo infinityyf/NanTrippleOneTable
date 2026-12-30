@@ -1,0 +1,105 @@
+async (page) => {
+  // Run from the game directory. Serve the unbundled canvas on a local fixture origin.
+  const origin = 'http://127.0.0.1:18084'
+  await page.route(origin + '/', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body style="margin:0"></body>' }))
+  for (const file of ['canvas.js', 'codec.js']) {
+    await page.route(origin + '/' + file, (route) => route.fulfill({ contentType: 'text/javascript', path: file }))
+  }
+  await page.goto(origin + '/')
+  const measure = await page.evaluate(async () => {
+    const { createSketchBoard, renderOpsToCanvas } = await import('/canvas.js')
+    const { encodePoints } = await import('/codec.js')
+    const canvas = document.createElement('canvas')
+    document.body.append(canvas)
+    canvas.setPointerCapture = () => {}
+    const history = Array.from({ length: 80 }, (_, i) => ({
+      id: i + 1, k: 'p', c: i % 24, w: 1,
+      d: encodePoints([[i * 5, 30], [i * 5 + 5, 55], [i * 5 + 8, 80]]),
+    }))
+    const board = createSketchBoard({ canvas })
+    board.setMode('stage')
+    board.syncRemote(80, history, 'round')
+    const rect = canvas.getBoundingClientRect()
+    const pointer = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, {
+      pointerId: 1, pointerType: 'pen', clientX: rect.left + x, clientY: rect.top + y, cancelable: true,
+    }))
+    const proto = CanvasRenderingContext2D.prototype
+    const originals = { quad: proto.quadraticCurveTo, stroke: proto.stroke, rect: canvas.getBoundingClientRect }
+    let quads = 0, strokes = 0, layoutReads = 0
+    proto.quadraticCurveTo = function (...args) { quads++; return originals.quad.apply(this, args) }
+    proto.stroke = function (...args) { strokes++; return originals.stroke.apply(this, args) }
+    canvas.getBoundingClientRect = function () { layoutReads++; return originals.rect.call(this) }
+    function samePixels(actual, expected) {
+      const a = actual.getContext('2d').getImageData(0, 0, actual.width, actual.height).data
+      const b = expected.getContext('2d').getImageData(0, 0, expected.width, expected.height).data
+      let different = 0
+      for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 16) different++
+      return different < 50
+    }
+    const nextFrame = () => new Promise(requestAnimationFrame)
+    try {
+      pointer('pointerdown', 15, 100)
+      let inputMs = 0
+      for (let batch = 0; batch < 8; batch++) {
+        const start = performance.now()
+        for (let i = 0; i < 120; i++) pointer('pointermove', 20 + i * 4, 100 + (i % 2) * 16)
+        inputMs += performance.now() - start
+        await nextFrame()
+      }
+      const gesture = { quads, strokes, layoutReads, inputMs: Math.round(inputMs) }
+      pointer('pointerup', 496, 116)
+      await nextFrame()
+
+      quads = 0
+      const last = { id: 81, k: 'p', c: 4, w: 1, d: encodePoints([[22, 200], [40, 210], [60, 200]]) }
+      const confirmed = [...history, last]
+      board.syncRemote(81, confirmed, 'round')
+      await nextFrame()
+      const snapshotQuads = quads
+      pointer('pointerleave', 0, 0)
+      board.setMode('readonly')
+      await nextFrame()
+      const expected = renderOpsToCanvas(document.createElement('canvas'), confirmed)
+      if (!samePixels(canvas, expected)) throw Error('incremental result differs from full render')
+      board.syncRemote(82, history, 'round')
+      await nextFrame()
+      if (!samePixels(canvas, renderOpsToCanvas(document.createElement('canvas'), history))) {
+        throw Error('undo differs from full render')
+      }
+
+      board.syncRemote(0, [], 'next round')
+      board.setMode('whisper')
+      board.resetLocal()
+      const point = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, {
+        pointerId: 2, pointerType: 'touch', clientX: rect.left + x, clientY: rect.top + y, cancelable: true,
+      }))
+      board.setTool('r')
+      point('pointerdown', 48, 60)
+      point('pointermove', 70, 90)
+      point('pointerup', 88, 96)
+      if (board.getLocalOps().at(-1)?.x1 !== 88 || board.getLocalOps().at(-1)?.y1 !== 96) {
+        throw Error('the last sample was lost before the animation frame')
+      }
+      board.setTool('b')
+      board.setColor(4)
+      point('pointerdown', 60, 70)
+      await nextFrame()
+      if (!samePixels(canvas, renderOpsToCanvas(document.createElement('canvas'), board.getLocalOps()))) {
+        throw Error('bucket fill did not use the composed drawing')
+      }
+      board.localClear()
+      await nextFrame()
+      if (!samePixels(canvas, renderOpsToCanvas(document.createElement('canvas'), []))) throw Error('clear retained ink')
+      return { gesture, snapshotQuads }
+    } finally {
+      proto.quadraticCurveTo = originals.quad
+      proto.stroke = originals.stroke
+      board.destroy()
+    }
+  })
+  console.log(JSON.stringify(measure))
+  if (measure.gesture.quads > 1500 || measure.gesture.layoutReads > 32) {
+    throw Error('live stroke work grew with the entire gesture or checked layout per point')
+  }
+  if (measure.snapshotQuads > 4) throw Error('appending a snapshot replayed the stable drawing history')
+}
