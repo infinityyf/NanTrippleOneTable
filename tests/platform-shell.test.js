@@ -1,10 +1,45 @@
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdtempDisposableSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { copyFileSync, mkdtempDisposableSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { game, lab } from './update-lab.js'
 import { createRoom, until } from './voice-lab.js'
 import { hash } from '../server/security.js'
+import { platform } from '../server/app.js'
+
+test('部署验收取得精确的静态入口，真实对局保留内联配置', async () => {
+  // The hot-swap fixture below has no </head>, so it cannot exercise meta injection.
+  let shell = readFileSync('web/index.html', 'utf8')
+  for (const name of ['app.js', 'app.css', 'icons.svg']) {
+    const digest = hash(readFileSync(join('dist', name)))
+    shell = shell.replace('/' + name, '/static/' + digest + '/' + name)
+  }
+  for (const enabled of [false, true]) {
+    const feedback = enabled ? { path: ':memory:', motion: true } : undefined
+    const port = enabled ? 15755 : 15753
+    const app = platform({ path: ':memory:', port, gamePort: port + 1, releaseLink: resolve('.'), feedback })
+    try {
+      await app.start()
+      const get = async path => {
+        const response = await fetch(app.origin + path)
+        assert.equal(response.status, 200)
+        return response.text()
+      }
+      const tag = enabled ? '<meta name="nan-feedback" content="1">' : ''
+      const expected = shell.replace('</head>', tag + '</head>')
+      for (const id of ['0'.repeat(36), 'a'.repeat(36)]) {
+        assert.equal(await get('/play/' + id), expected)
+      }
+      const config = JSON.parse(await get('/config.json'))
+      const inline = '<meta name="nan-config" content="' + encodeURIComponent(JSON.stringify(config)) + '">'
+      assert.equal(await get('/play/' + randomUUID()), shell.replace('</head>', inline + tag + '</head>'))
+      assert.match(await get('/'), /<meta name="nan-config"/)
+    } finally {
+      await app.close()
+    }
+  }
+})
 
 test('前端换版保持原局、语音和旧页面静态资源，失败恢复旧入口，后端切换窗口阻止新建房间', async (t) => {
   mkdirSync('output', { recursive: true })

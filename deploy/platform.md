@@ -26,6 +26,8 @@
 
 safe 要求主机签名验证和精确制品绑定。纯前端仅允许 web/index.html 和 dist 下的 app.js、app.css、icons.svg。业务热换另外允许 server 下的 lobby、people、seating、matches 四个 JS 源文件及配对的 dist/handlers.cjs。主机复核其余字节相同后原子替换 current，健康检查触发当前服务重新读取入口，逐个核对静态资源和页面。失败时指回旧版再验收。不会产生第二个常驻服务。运行期间保留本次进程用过的旧发布目录，旧页的散列路径按需从原目录读取并复核摘要。
 
+主机用 `/play/` 加 36 个零读取当前版本的静态入口。这个路径没有合法的对局 UUID，响应只替换资源哈希路径，并按主机开关加入 `nan-feedback`。部署器仍逐字节比对整页。大厅和合法 UUID 的对局入口保留各自的内联 `nan-config`。修改页面渲染时，构建后运行 `node --test tests/platform-shell.test.js` 同时检查两类入口。仅运行 preview 无法覆盖热切换时的页面比对。
+
 业务更新在同一个 Node 进程按未结束的 match ID 保留原处理函数和页面，新局直接使用新版。SQLite、WebSocket、语音、计时器和机器人调度共用一份。核实 /health 的 platformLogic 与制品 SHA-256 一致。两版都有对局时返回 draining，助手等 platformCanRoll 再试，不开第三版。旧局结束后巡检回收旧模块。只替换前端不占业务版本名额。重启后只加载当前版本，禁止将破坏兼容的持久化、协议或权限变更放入热换模块。
 
 其他兼容变动在有房间或对局时返回 waiting。只有飞书助手管理自动等待，GitHub 手动触发只检查本次。/health 的 platformIdle 仅是调度提示。主机最终以 SQLite 为准，切换前通过 /opt/nan-table/.switching 临时阻止创建新房，等已进入事务的请求结束再查一次。标记在结束后移除，异常中断留下的标记五分钟后失效。等待和预检不能记为上线。
