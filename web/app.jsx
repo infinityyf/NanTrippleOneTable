@@ -715,22 +715,26 @@ function Home({ maintenance, r, data, open, protect, choose, run, joinGame }) {
   return (
     <>
       <section class="hero">
-        <div class="artBox">
+        <div class="artBox" aria-hidden="true">
+          <span class="firework firework-gold" />
+          <span class="firework firework-rose" />
           <Art kind="hero" />
         </div>
         <div class="intro">
-          <div class="eyebrow">
-            <i />
-            NAN TABLE CLUB
-          </div>
+          {r && (
+            <div class="eyebrow">
+              <i />
+              新年快乐！
+            </div>
+          )}
           <h1>
-            {r ? (r.matchId ? '回到对局' : '房间 ' + r.code) : '今晚，开一桌'}
-            <span>。</span>
+            {r ? (r.matchId ? '回到对局' : '房间 ' + r.code) : '新年快乐'}
+            <span>{r ? '。' : '！'}</span>
           </h1>
           <p>
             {r
               ? (r.game?.name || '尚未选择游戏') + ' · ' + r.members.length + ' 位成员'
-              : '和好友一起下棋、出牌，或是掷一把骰子。'}
+              : '新年第一局，约上好友一起开桌。'}
           </p>
           <div class="actions">
             {r ? (

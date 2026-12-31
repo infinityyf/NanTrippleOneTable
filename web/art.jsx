@@ -189,18 +189,18 @@ export function Art({ kind }) {
           <g transform="translate(102 117) scale(.72)">
             <Board g={g} />
           </g>
-          <Card x={274} y={132} angle={-17} suit="♠" value="A" color="#123831" />
-          <Card x={394} y={130} angle={13} suit="♦" value="6" color="#fff3cf" bg="#ed674a" />
-          <Dice x={455} y={222} angle={14} size={1.07} dot="#17342c" />
+          <Card x={274} y={132} angle={-17} suit="♠" value="A" color="#652431" />
+          <Card x={394} y={130} angle={13} suit="♦" value="6" color="#fff3cf" bg="#bf2f49" />
+          <Dice x={455} y={222} angle={14} size={1.07} dot="#692536" />
           <Dice
             x={192}
             y={234}
             angle={-18}
             size={0.83}
-            dot="#143d2b"
-            tint="#eaffad"
-            face="#c5f36e"
-            side="#8bb944"
+            dot="#fff2cf"
+            tint="#fa7a68"
+            face="#d44548"
+            side="#a5263d"
           />
           <Stone x={319} y={296} white={false} g={g} />
           <Stone x={366} y={292} white={true} g={g} />
